@@ -28,10 +28,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -280,7 +280,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = strings.navLogs) },
+                                icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = strings.navLogs) },
                                 label = { Text(strings.navLogs) },
                                 modifier = Modifier.testTag("nav_logs")
                             )

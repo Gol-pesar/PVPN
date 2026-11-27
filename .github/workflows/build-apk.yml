@@ -82,7 +82,7 @@ jobs:
           CERT_SHA256="$("$KEYTOOL_BIN" -list -v -keystore "$RELEASE_KEYSTORE" -storepass "$STORE_PASS" -alias upload 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' || echo "unknown")"
 
           VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
-          VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+          VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
 
           {
             echo "KEYSTORE_PATH=${RELEASE_KEYSTORE}"
@@ -99,7 +99,7 @@ jobs:
         shell: bash
         run: gradle :app:assembleRelease --stacktrace --no-daemon
 
-      - name: Verify signed Release APK
+      - name: Sign (v1+v2+v3) and verify Release APK
         shell: bash
         run: |
           set -euo pipefail
@@ -111,8 +111,22 @@ jobs:
             exit 1
           fi
 
+          BT_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}/build-tools/$(ls "${ANDROID_SDK_ROOT:-${ANDROID_HOME}}/build-tools" | sort -V | tail -n1)"
+          "${BT_DIR}/apksigner" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias upload \
+            --ks-pass "pass:${STORE_PASSWORD}" \
+            --key-pass "pass:${KEY_PASSWORD}" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            "$EXPECTED_APK"
+
+          "${BT_DIR}/apksigner" verify --verbose --print-certs "$EXPECTED_APK"
+          "${BT_DIR}/zipalign" -c -P 16 4 "$EXPECTED_APK"
+
           APK_SIZE="$(wc -c < "$EXPECTED_APK")"
-          echo "Verified signed release APK: ${EXPECTED_APK} (${APK_SIZE} bytes)"
+          echo "Verified v1+v2+v3 signed release APK: ${EXPECTED_APK} (${APK_SIZE} bytes)"
 
       - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
