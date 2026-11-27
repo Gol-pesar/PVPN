@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "TwilightVPN"
+rootProject.name = "PNG"
 
 include(":app")

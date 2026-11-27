@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.model.AmirConfigCodec
+import com.example.model.VpnProfile
 import com.example.vpn.PacketCodec
 import com.example.vpn.WorkerProtocol
 import org.junit.Assert.assertArrayEquals
@@ -127,5 +129,59 @@ class WorkerProtocolTest {
         val synAckIp = PacketCodec.parseIpv4Header(synAckRaw, synAckRaw.size)!!
         val parsedSynAck = PacketCodec.parseTcp(synAckRaw, synAckIp)!!
         assertEquals(4, parsedSynAck.windowScaleOption)
+    }
+
+    @Test
+    fun amirConfigCodec_roundTripsExactFormat() {
+        val profile = VpnProfile(
+            id = "amir-1",
+            name = "PalaNG Fast",
+            uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd",
+            workerHost = "twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev",
+            workerUrl = "wss://twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev/",
+            cleanIp = "172.67.70.244",
+            useCleanIp = true
+        )
+
+        val encoded = AmirConfigCodec.encode(profile)
+        assertEquals(
+            "amir://63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd?wss://twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev/&172.67.70.244#PalaNG%20Fast",
+            encoded
+        )
+
+        val decoded = AmirConfigCodec.decode(encoded).getOrThrow()
+        assertEquals(profile.uuid, decoded.uuid)
+        assertEquals(profile.workerHost, decoded.workerHost)
+        assertEquals(profile.workerUrl, decoded.workerUrl)
+        assertEquals(profile.cleanIp, decoded.cleanIp)
+        assertTrue(decoded.useCleanIp)
+        assertEquals("PalaNG Fast", decoded.name)
+
+        // Multi-line clipboard import
+        val batchText = """
+            $encoded
+            amir://11111111-2222-3333-4444-555555555555?myworker.workers.dev&104.16.1.1#Server2
+        """.trimIndent()
+        val parsedBatch = AmirConfigCodec.decodeMany(batchText)
+        assertEquals(2, parsedBatch.size)
+        assertEquals("Server2", parsedBatch[1].name)
+        assertEquals("myworker.workers.dev", parsedBatch[1].workerHost)
+        assertEquals("wss://myworker.workers.dev/", parsedBatch[1].workerUrl)
+        assertEquals("104.16.1.1", parsedBatch[1].cleanIp)
+    }
+
+    @Test
+    fun xorBytesInPlace_matchesAllocatingXor() {
+        val key = ByteArray(16) { (0x5A xor it).toByte() }
+        val original = "PalaNG AMIR high-speed zero-copy payload!".toByteArray(Charsets.UTF_8)
+        val expected = WorkerProtocol.xorBytes(original, original.size, key)
+
+        val inPlace = original.copyOf()
+        WorkerProtocol.xorBytesInPlace(inPlace, inPlace.size, key)
+        assertArrayEquals(expected, inPlace)
+
+        // XOR again restores original
+        WorkerProtocol.xorBytesInPlace(inPlace, inPlace.size, key)
+        assertArrayEquals(original, inPlace)
     }
 }

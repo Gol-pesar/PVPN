@@ -40,19 +40,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +68,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -87,20 +86,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.TunnelMode
 import com.example.model.VpnConnectionState
+import com.example.model.VpnProfile
 import com.example.ui.VpnUiState
 import com.example.ui.i18n.AppStrings
-import com.example.ui.theme.AmberConnecting
-import com.example.ui.theme.CoralError
-import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.EmeraldBright
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.LocalPalaNgColors
 import com.example.ui.theme.SpaceGroteskFontFamily
-import com.example.ui.theme.TwilightIndigo
-import com.example.ui.theme.TwilightIndigoSoft
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -112,30 +103,32 @@ fun HomeScreen(
     onSelectMode: (TunnelMode) -> Unit,
     onRunPingTest: () -> Unit,
     onOpenConfig: () -> Unit,
+    onToggleTheme: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val colors = LocalPalaNgColors.current
     val scrollState = rememberScrollState()
 
     val accentColor by animateColorAsState(
         targetValue = when (uiState.connectionState) {
-            is VpnConnectionState.Connected -> EmeraldPrimary
-            is VpnConnectionState.Connecting -> AmberConnecting
-            is VpnConnectionState.Error -> CoralError
-            is VpnConnectionState.Disconnected -> TwilightIndigo
+            is VpnConnectionState.Connected -> colors.connected
+            is VpnConnectionState.Connecting -> colors.connecting
+            is VpnConnectionState.Error -> colors.error
+            is VpnConnectionState.Disconnected -> colors.pumpkin
         },
-        animationSpec = tween(450),
+        animationSpec = tween(400),
         label = "accent_color"
     )
 
     val secondaryAccent by animateColorAsState(
         targetValue = when (uiState.connectionState) {
-            is VpnConnectionState.Connected -> CyanAccent
-            is VpnConnectionState.Connecting -> Color(0xFFFBBF24)
-            is VpnConnectionState.Error -> Color(0xFFFB7185)
-            is VpnConnectionState.Disconnected -> TwilightIndigoSoft
+            is VpnConnectionState.Connected -> colors.pumpkin
+            is VpnConnectionState.Connecting -> colors.pumpkin
+            is VpnConnectionState.Error -> colors.error
+            is VpnConnectionState.Disconnected -> colors.pumpkinText
         },
-        animationSpec = tween(450),
+        animationSpec = tween(400),
         label = "secondary_accent"
     )
 
@@ -155,78 +148,118 @@ fun HomeScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accentColor.copy(alpha = 0.20f),
-                            secondaryAccent.copy(alpha = 0.06f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.5f, size.height * 0.22f),
-                        radius = size.maxDimension * 0.62f
-                    )
-                )
-            }
             .verticalScroll(scrollState)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Header bar
-        Row(
+        // Top Header: PalaNG / ALAAN + Status + Theme Switch
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            shape = MaterialTheme.shapes.medium,
+            color = colors.cardBg,
+            border = BorderStroke(1.dp, colors.cardBorder)
         ) {
-            Column {
-                Text(
-                    text = strings.appTitle,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontFamily = SpaceGroteskFontFamily,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = strings.appSubtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = accentColor.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = strings.appTitle,
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("header_title_palang")
+                        )
+                        Text(
+                            text = strings.appSubtitle,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = SpaceGroteskFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 3.sp
+                            ),
+                            color = colors.pumpkinText,
+                            modifier = Modifier.testTag("header_subtitle_alaan")
+                        )
+                    }
+                }
+
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                    )
-                    Text(
-                        text = when (uiState.connectionState) {
-                            is VpnConnectionState.Connected -> strings.statusConnected
-                            is VpnConnectionState.Connecting -> strings.statusConnecting
-                            is VpnConnectionState.Error -> strings.statusError
-                            is VpnConnectionState.Disconnected -> strings.statusDisconnected
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accentColor
-                    )
+                    val statusTextColor = when (uiState.connectionState) {
+                        is VpnConnectionState.Connected -> colors.connected
+                        is VpnConnectionState.Connecting -> colors.pumpkinText
+                        is VpnConnectionState.Error -> colors.error
+                        is VpnConnectionState.Disconnected -> colors.pumpkinText
+                    }
+                    val statusBgColor = when (uiState.connectionState) {
+                        is VpnConnectionState.Connected -> colors.connectedBg
+                        is VpnConnectionState.Error -> colors.errorBg
+                        else -> colors.pumpkinContainer
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = statusBgColor,
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                            Text(
+                                text = when (uiState.connectionState) {
+                                    is VpnConnectionState.Connected -> strings.statusConnected
+                                    is VpnConnectionState.Connecting -> strings.statusConnecting
+                                    is VpnConnectionState.Error -> strings.statusError
+                                    is VpnConnectionState.Disconnected -> strings.statusDisconnected
+                                },
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = statusTextColor
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.pumpkinContainer,
+                        border = BorderStroke(1.dp, colors.pumpkinBorder)
+                    ) {
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("theme_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = if (colors.isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = strings.toggleThemeDesc,
+                                tint = colors.pumpkinText
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(22.dp))
 
-        // Hero Power Core
+        // Hero Orbital Power Button
         OrbitalPowerButton(
             state = uiState.connectionState,
             accentColor = accentColor,
@@ -234,40 +267,56 @@ fun HomeScreen(
             onClick = onToggleConnection
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Timer & Action hint
-        if (uiState.isConnected) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Text(
-                    text = formatDuration(elapsedSec),
-                    style = MaterialTheme.typography.displaySmall.copy(
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontSize = 28.sp
-                    ),
-                    color = EmeraldBright
-                )
+        // Timer & Action Hint pill (high contrast over leopard pattern)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = colors.cardBg,
+            border = BorderStroke(1.dp, colors.cardBorder)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (uiState.isConnected) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            text = formatDuration(elapsedSec),
+                            style = MaterialTheme.typography.displaySmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 26.sp
+                            ),
+                            color = colors.connected
+                        )
+                    }
+                    Text(
+                        text = strings.tapToDisconnect,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    val hint = when (val st = uiState.connectionState) {
+                        is VpnConnectionState.Connecting -> strings.connectingHint
+                        is VpnConnectionState.Error -> st.message
+                        else -> strings.tapToConnect
+                    }
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = if (uiState.connectionState is VpnConnectionState.Error) {
+                            colors.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = strings.tapToDisconnect,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            val hint = when (val st = uiState.connectionState) {
-                is VpnConnectionState.Connecting -> strings.connectingHint
-                is VpnConnectionState.Error -> st.message
-                else -> strings.tapToConnect
-            }
-            Text(
-                text = hint,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (uiState.connectionState is VpnConnectionState.Error) CoralError else MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         // Live Speed & Traffic Row
         Row(
@@ -277,7 +326,7 @@ fun HomeScreen(
             TelemetryCard(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Rounded.ArrowDownward,
-                iconTint = EmeraldBright,
+                iconTint = colors.connected,
                 title = strings.downloadLabel,
                 primaryValue = "${formatBytes(uiState.stats.rxSpeedBps)}/s",
                 secondaryValue = formatBytes(uiState.stats.rxBytes)
@@ -285,7 +334,7 @@ fun HomeScreen(
             TelemetryCard(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Rounded.ArrowUpward,
-                iconTint = CyanAccent,
+                iconTint = colors.pumpkinText,
                 title = strings.uploadLabel,
                 primaryValue = "${formatBytes(uiState.stats.txSpeedBps)}/s",
                 secondaryValue = formatBytes(uiState.stats.txBytes)
@@ -294,12 +343,12 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Latency & Active Tunnels Card
+        // Latency & Active Flows Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-            border = BorderStroke(1.dp, ObsidianBorder)
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.dp, colors.cardBorder)
         ) {
             Row(
                 modifier = Modifier
@@ -314,15 +363,15 @@ fun HomeScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(42.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(CyanAccent.copy(alpha = 0.12f)),
+                            .background(colors.pumpkinContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Speed,
                             contentDescription = strings.pingLabel,
-                            tint = CyanAccent
+                            tint = colors.pumpkinText
                         )
                     }
                     Column {
@@ -332,11 +381,12 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            val pingText = uiState.stats.lastPingMs?.let { "${it} ms" } ?: "-- ms"
+                            val pingText = uiState.stats.lastPingMs?.let { "$it ms" } ?: "-- ms"
                             Text(
                                 text = "$pingText  •  ${uiState.stats.activeTunnels} ${if (uiState.stats.activeTunnels == 1) "flow" else "flows"}",
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
                                 ),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -351,28 +401,34 @@ fun HomeScreen(
                         .heightIn(min = 48.dp)
                         .testTag("ping_test_button"),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = ObsidianSurfaceElevated,
-                        contentColor = CyanAccent
+                        containerColor = colors.pumpkin,
+                        contentColor = Color(0xFF1A0E00)
                     )
                 ) {
                     if (uiState.isTestingPing) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = CyanAccent
+                            color = Color(0xFF1A0E00)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = strings.testingPing, style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = strings.testingPing,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
                     } else {
-                        Text(text = strings.testPingAction, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = strings.testPingAction,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
-        // Active Worker Profile Summary Card
+        // Active AMIR Profile Summary Card
         val profile = uiState.activeProfile
         Card(
             modifier = Modifier
@@ -381,8 +437,8 @@ fun HomeScreen(
                 .clickable(onClick = onOpenConfig)
                 .testTag("active_server_card"),
             shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-            border = BorderStroke(1.dp, ObsidianBorder)
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.5.dp, colors.pumpkinBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -396,31 +452,49 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Public,
                             contentDescription = strings.activeServerTitle,
-                            tint = EmeraldBright,
+                            tint = colors.pumpkinText,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = profile.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (profile.useCleanIp) EmeraldPrimary.copy(alpha = 0.14f) else TwilightIndigo.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = if (profile.useCleanIp) strings.cleanIpTag else strings.directRouteTag,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (profile.useCleanIp) EmeraldBright else TwilightIndigoSoft,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.pumpkinContainer,
+                            border = BorderStroke(1.dp, colors.pumpkinBorder)
+                        ) {
+                            Text(
+                                text = VpnProfile.PROTOCOL_NAME,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = colors.pumpkinText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (profile.useCleanIp) colors.connectedBg else colors.cardElevated
+                        ) {
+                            Text(
+                                text = if (profile.useCleanIp) strings.cleanIpTag else strings.directRouteTag,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (profile.useCleanIp) colors.connected else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
 
@@ -428,20 +502,23 @@ fun HomeScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = profile.workerHost,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         val routeInfo = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) {
-                            "Edge: ${profile.cleanIp}  •  Proto: ${profile.subprotocol}  •  DNS: ${profile.dnsServer}"
+                            "Edge: ${profile.cleanIp}  •  AMIR (${profile.subprotocol})  •  DNS: ${profile.dnsServer}"
                         } else {
-                            "Direct TLS  •  Proto: ${profile.subprotocol}  •  DNS: ${profile.dnsServer}"
+                            "Direct TLS  •  AMIR (${profile.subprotocol})  •  DNS: ${profile.dnsServer}"
                         }
                         Text(
                             text = routeInfo,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CyanAccent.copy(alpha = 0.85f),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = colors.pumpkinText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -452,15 +529,21 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Tunnel Mode Selector
-        Text(
-            text = strings.tunnelModeTitle,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // Tunnel Mode Selector Header
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = colors.cardBg,
             modifier = Modifier
-                .fillMaxWidth()
+                .align(Alignment.Start)
                 .padding(bottom = 8.dp)
-        )
+        ) {
+            Text(
+                text = strings.tunnelModeTitle,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -495,8 +578,8 @@ fun HomeScreen(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-            border = BorderStroke(1.dp, ObsidianBorder)
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.dp, colors.cardBorder)
         ) {
             Row(
                 modifier = Modifier
@@ -512,7 +595,7 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Rounded.Hub,
                         contentDescription = strings.localSocksTitle,
-                        tint = TwilightIndigoSoft
+                        tint = colors.pumpkinText
                     )
                     Column {
                         Text(
@@ -524,7 +607,8 @@ fun HomeScreen(
                             Text(
                                 text = "socks5://$socksEndpoint",
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold
                                 ),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -540,7 +624,7 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Rounded.ContentCopy,
                         contentDescription = strings.copyAction,
-                        tint = EmeraldBright
+                        tint = colors.pumpkinText
                     )
                 }
             }
@@ -557,6 +641,7 @@ private fun OrbitalPowerButton(
     secondaryAccent: Color,
     onClick: () -> Unit
 ) {
+    val colors = LocalPalaNgColors.current
     val isConnecting = state is VpnConnectionState.Connecting
     val isConnected = state is VpnConnectionState.Connected
 
@@ -566,7 +651,7 @@ private fun OrbitalPowerButton(
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
             animation = tween(
-                durationMillis = if (isConnecting) 1600 else if (isConnected) 7000 else 14000,
+                durationMillis = if (isConnecting) 1400 else if (isConnected) 6500 else 12000,
                 easing = LinearEasing
             ),
             repeatMode = RepeatMode.Restart
@@ -577,20 +662,20 @@ private fun OrbitalPowerButton(
         initialValue = 0.92f,
         targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isConnecting) 900 else 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = if (isConnecting) 850 else 2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_scale"
     )
 
     val coreScale by animateFloatAsState(
-        targetValue = if (isConnected) 1.03f else 1.0f,
+        targetValue = if (isConnected) 1.04f else 1.0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "core_scale"
     )
 
     Box(
-        modifier = Modifier.size(216.dp),
+        modifier = Modifier.size(214.dp),
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -598,11 +683,10 @@ private fun OrbitalPowerButton(
             val outerRadius = (size.minDimension / 2f) - 10.dp.toPx()
             val midRadius = outerRadius - 14.dp.toPx()
 
-            // Outer ambient halo
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = if (isConnected) 0.28f else 0.14f),
+                        accentColor.copy(alpha = if (isConnected) 0.30f else 0.20f),
                         Color.Transparent
                     ),
                     center = center,
@@ -612,57 +696,51 @@ private fun OrbitalPowerButton(
                 center = center
             )
 
-            // Subtle static orbital track
             drawCircle(
-                color = accentColor.copy(alpha = 0.18f),
+                color = accentColor.copy(alpha = 0.25f),
                 radius = outerRadius,
                 center = center,
-                style = Stroke(width = 1.5.dp.toPx())
+                style = Stroke(width = 2.dp.toPx())
             )
 
-            // Rotating active orbital arc 1
             drawArc(
                 brush = Brush.sweepGradient(
                     colors = listOf(Color.Transparent, accentColor, secondaryAccent, Color.Transparent)
                 ),
                 startAngle = rotation,
-                sweepAngle = if (isConnecting) 220f else 130f,
+                sweepAngle = if (isConnecting) 220f else 140f,
                 useCenter = false,
                 topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
                 size = Size(outerRadius * 2f, outerRadius * 2f),
-                style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Counter-rotating inner telemetry arc
             drawArc(
-                color = secondaryAccent.copy(alpha = if (isConnected) 0.55f else 0.25f),
+                color = secondaryAccent.copy(alpha = if (isConnected) 0.65f else 0.32f),
                 startAngle = -rotation * 1.3f,
-                sweepAngle = 80f,
+                sweepAngle = 85f,
                 useCenter = false,
                 topLeft = Offset(center.x - midRadius, center.y - midRadius),
                 size = Size(midRadius * 2f, midRadius * 2f),
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
             )
         }
 
-        // Tactile circular connect core
+        val coreTop = if (colors.isDark) colors.cardElevated else Color.White
+        val coreBottom = if (colors.isDark) colors.cardBg else colors.pumpkinContainer
+
         Box(
             modifier = Modifier
                 .size(144.dp)
                 .scale(coreScale)
                 .clip(CircleShape)
                 .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            ObsidianSurfaceElevated,
-                            ObsidianSurface
-                        )
-                    )
+                    brush = Brush.verticalGradient(colors = listOf(coreTop, coreBottom))
                 )
                 .border(
-                    width = 2.dp,
+                    width = 3.dp,
                     brush = Brush.linearGradient(
-                        colors = listOf(accentColor, secondaryAccent.copy(alpha = 0.6f))
+                        colors = listOf(accentColor, secondaryAccent)
                     ),
                     shape = CircleShape
                 )
@@ -681,7 +759,7 @@ private fun OrbitalPowerButton(
                     imageVector = Icons.Rounded.PowerSettingsNew,
                     contentDescription = if (isConnected) "Disconnect VPN" else "Connect VPN",
                     tint = accentColor,
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(58.dp)
                 )
             }
         }
@@ -697,11 +775,12 @@ private fun TelemetryCard(
     secondaryValue: String,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalPalaNgColors.current
     Card(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(1.dp, ObsidianBorder)
+        colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+        border = BorderStroke(1.dp, colors.cardBorder)
     ) {
         Column(
             modifier = Modifier
@@ -721,7 +800,7 @@ private fun TelemetryCard(
                 )
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -737,7 +816,7 @@ private fun TelemetryCard(
                 )
                 Text(
                     text = secondaryValue,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
@@ -757,8 +836,9 @@ private fun ModeChoiceCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (selected) EmeraldPrimary else ObsidianBorder
-    val bgColor = if (selected) EmeraldPrimary.copy(alpha = 0.12f) else ObsidianSurface
+    val colors = LocalPalaNgColors.current
+    val borderColor = if (selected) colors.pumpkin else colors.cardBorder
+    val bgColor = if (selected) colors.pumpkinContainer else colors.cardBg
     Card(
         modifier = modifier
             .heightIn(min = 96.dp)
@@ -767,7 +847,7 @@ private fun ModeChoiceCard(
             .testTag(testTag),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = bgColor),
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor)
+        border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -776,13 +856,13 @@ private fun ModeChoiceCard(
             Icon(
                 imageVector = icon,
                 contentDescription = title,
-                tint = if (selected) EmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) colors.pumpkinText else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

@@ -1,6 +1,7 @@
 package com.example.vpn
 
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import com.example.data.VpnRuntimeStore
 import com.example.model.LogLevel
 import com.example.model.VpnProfile
@@ -13,6 +14,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -28,19 +31,19 @@ import java.net.Proxy
 import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.TreeMap
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * High-speed user-space TUN packet engine:
- * - 4096-byte TUN MTU (4000-byte TCP MSS) for 3x fewer syscalls & packet headers.
- * - Optimistic 0ms local SYN-ACK with RFC 7323 TCP Window Scaling (up to 256 KB in-flight window).
- * - Non-blocking TUN read loop decoupled from TUN writes (dedicated tunWriterJob) and WS sends.
- * - Zero-sleep event-driven window wakeup (Channel.CONFLATED) + Fast Retransmit + RTO timer.
- * - Coalesced DNS-over-HTTPS via persistent Worker SOCKS5 tunnel + 5-minute DNS cache.
- * - Instant ICMP Port Unreachable for QUIC (UDP:443) -> immediate TCP fallback.
+ * High-priority, ultra-low-latency AMIR TUN packet engine:
+ * - Dedicated OS high-priority threads (THREAD_PRIORITY_URGENT_DISPLAY) for TUN read & write (zero thread-pool starvation!)
+ * - 4096-byte TUN MTU (4000-byte TCP MSS) + RFC 7323 WScale=6 (4 MB receive window, 512 KB in-flight)
+ * - Optimistic 0ms SYN-ACK + zero-copy single-segment upstream path + zero-sleep event-driven window wakeup
+ * - High-concurrency DoH over persistent AMIR SOCKS5 (64/host, 10-min cache, 20s keepalive, coalesced queries)
+ * - Instant TCP RST for Cloudflare DoT/DNS (1.1.1.1/1.0.0.1:53,853) + ICMP Port Unreachable for QUIC UDP:443
  */
 class TunPacketEngine(
     private val tunFd: ParcelFileDescriptor,
@@ -51,17 +54,20 @@ class TunPacketEngine(
     companion object {
         const val TUN_MTU = 4096
         private const val TCP_MSS = 4000
-        private const val LOCAL_WSCALE = 4 // Advertise 65535 << 4 (~1 MB) receive window
-        private const val MAX_IN_FLIGHT_BYTES = 256 * 1024
+        private const val LOCAL_WSCALE = 6 // Advertise 65535 << 6 (~4 MB) receive window
+        private const val MAX_IN_FLIGHT_BYTES = 512 * 1024
         private const val MAX_PACKET_SIZE = 32_768
         private const val SESSION_IDLE_TIMEOUT_MS = 120_000L
-        private const val DNS_TIMEOUT_MS = 6_000L
-        private const val DNS_CACHE_TTL_MS = 300_000L // 5 minutes
-        private const val BASE_RTO_MS = 300L
-        private const val MAX_RTO_MS = 3_500L
+        private const val DNS_TIMEOUT_MS = 4_000L
+        private const val DNS_CACHE_TTL_MS = 600_000L // 10 minutes
+        private const val BASE_RTO_MS = 250L
+        private const val MAX_RTO_MS = 3_000L
         private const val MAX_RETRANSMITS = 8
-        private const val MAX_OOO_SEGMENTS = 48
+        private const val MAX_OOO_SEGMENTS = 64
         private val DNS_MSG_MEDIA_TYPE = "application/dns-message".toMediaType()
+
+        private val CF_DNS_IP_1 = (1 shl 24) or (1 shl 16) or (1 shl 8) or 1 // 1.1.1.1
+        private val CF_DNS_IP_2 = (1 shl 24) or 1 // 1.0.0.1
     }
 
     private data class TcpFlowKey(
@@ -127,16 +133,15 @@ class TunPacketEngine(
         val sendQueue = ArrayDeque<ByteArray>()
         val oooBuffer = TreeMap<Long, ByteArray>()
 
-        // Zero-latency event-driven signals (no delay() polling!)
         val windowWakeup = Channel<Unit>(Channel.CONFLATED)
-        val upstreamChannel = Channel<ByteArray>(capacity = 128)
+        val upstreamChannel = Channel<ByteArray>(capacity = 256)
     }
 
     private val random = SecureRandom()
     private val running = AtomicBoolean(false)
     private val tunInput = FileInputStream(tunFd.fileDescriptor)
     private val tunOutput = FileOutputStream(tunFd.fileDescriptor)
-    private val tunWriteChannel = Channel<ByteArray>(capacity = 2048)
+    private val tunWriteQueue = ArrayBlockingQueue<ByteArray>(4096)
 
     private val tcpSessions = ConcurrentHashMap<TcpFlowKey, TcpSession>()
     private val ipToDomainCache = ConcurrentHashMap<String, String>()
@@ -144,8 +149,15 @@ class TunPacketEngine(
     private val inFlightDns = ConcurrentHashMap<String, CompletableDeferred<ByteArray?>>()
     private val lastErrorLogMs = AtomicLong(0L)
 
-    // Pooled DNS-over-HTTPS client routed through our local SOCKS5 -> Worker WebSocket tunnel
+    // High-concurrency pooled DoH client through AMIR SOCKS5 (64/host, 3s fast timeout)
+    private val dohDispatcher = Dispatcher().apply {
+        maxRequests = 64
+        maxRequestsPerHost = 64
+    }
+
     private val dohClient: OkHttpClient = OkHttpClient.Builder()
+        .dispatcher(dohDispatcher)
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", profile.socksPort)))
         .dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
@@ -155,90 +167,100 @@ class TunPacketEngine(
                 )
             }
         })
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
-        .writeTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .writeTimeout(3, TimeUnit.SECONDS)
         .build()
 
-    private var readLoopJob: Job? = null
-    private var writeLoopJob: Job? = null
+    private var readerThread: Thread? = null
+    private var writerThread: Thread? = null
     private var timerLoopJob: Job? = null
+    private var dohKeepaliveJob: Job? = null
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
         VpnRuntimeStore.log(
             LogLevel.SUCCESS,
-            "TUN",
-            "Turbo TUN active (MTU $TUN_MTU, WScale, 0ms SYN-ACK, Pooled WS + DoH)"
+            "AMIR",
+            "Turbo TUN active (MTU $TUN_MTU, WScale=6, Priority IO, 10x WS Pool + DoH)"
         )
 
-        // Dedicated non-blocking TUN writer coroutine (single writer, zero lock contention)
-        writeLoopJob = scope.launch(Dispatchers.IO) {
-            try {
-                for (pkt in tunWriteChannel) {
+        // Dedicated OS-level high-priority TUN writer thread (zero coroutine dispatcher jitter!)
+        writerThread = Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
+            while (running.get()) {
+                try {
+                    val pkt = tunWriteQueue.poll(250, TimeUnit.MILLISECONDS) ?: continue
+                    tunOutput.write(pkt)
+                } catch (_: InterruptedException) {
                     if (!running.get()) break
-                    try {
-                        tunOutput.write(pkt)
-                    } catch (_: IOException) {
-                        if (!running.get()) break
-                    }
+                } catch (_: IOException) {
+                    if (!running.get()) break
                 }
-            } catch (_: Exception) {
-                // Shutdown
             }
+        }, "png-tun-writer").apply {
+            isDaemon = true
+            start()
         }
 
-        // Dedicated non-blocking TUN reader coroutine
-        readLoopJob = scope.launch(Dispatchers.IO) {
+        // Dedicated OS-level high-priority TUN reader thread
+        readerThread = Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
             val packet = ByteArray(MAX_PACKET_SIZE)
-            while (isActive && running.get()) {
+            while (running.get()) {
                 val len = try {
                     tunInput.read(packet)
                 } catch (_: IOException) {
                     if (!running.get()) break
-                    delay(5)
                     continue
                 }
                 if (len <= 0) continue
                 handleRawPacket(packet, len)
             }
+        }, "png-tun-reader").apply {
+            isDaemon = true
+            start()
         }
 
-        // Retransmission & cleanup timer loop
+        // Fast retransmission & cleanup timer
         timerLoopJob = scope.launch(Dispatchers.IO) {
             var tickCount = 0
             while (isActive && running.get()) {
-                delay(150L)
+                delay(120L)
                 tickCount++
                 val now = System.currentTimeMillis()
                 for (session in tcpSessions.values) {
                     processSessionTimers(session, now)
                 }
-                if (tickCount % 200 == 0) {
+                if (tickCount % 250 == 0) {
                     dnsCache.entries.removeIf { it.value.expiresAtMs < now }
                 }
             }
         }
 
-        // Pre-warm the DoH HTTP/2 connection so the very first DNS query is instant
-        scope.launch(Dispatchers.IO) {
-            runCatching {
-                val warmupReq = Request.Builder()
-                    .url("https://dns.google/dns-query?name=google.com&type=A")
-                    .header("Accept", "application/dns-json")
-                    .get()
-                    .build()
-                dohClient.newCall(warmupReq).execute().close()
+        // Pre-warm and keep the pooled DoH HTTP/2 connection hot every 20s
+        dohKeepaliveJob = scope.launch(Dispatchers.IO) {
+            while (isActive && running.get()) {
+                runCatching {
+                    val warmupReq = Request.Builder()
+                        .url("https://dns.google/dns-query?name=google.com&type=A")
+                        .header("Accept", "application/dns-json")
+                        .get()
+                        .build()
+                    dohClient.newCall(warmupReq).execute().close()
+                }
+                delay(20_000L)
             }
         }
     }
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
-        readLoopJob?.cancel()
         timerLoopJob?.cancel()
-        tunWriteChannel.close()
-        writeLoopJob?.cancel()
+        dohKeepaliveJob?.cancel()
+        readerThread?.interrupt()
+        writerThread?.interrupt()
+        tunWriteQueue.clear()
         for (session in tcpSessions.values) {
             session.upstreamChannel.close()
             session.windowWakeup.close()
@@ -265,7 +287,7 @@ class TunPacketEngine(
                 val udp = PacketCodec.parseUdp(buf, ip) ?: return
                 if (udp.dstPort == 53 && udp.payloadLength > 0) {
                     val query = buf.copyOfRange(udp.payloadOffset, udp.payloadOffset + udp.payloadLength)
-                    scope.launch(Dispatchers.IO) {
+                    scope.launch {
                         handleDnsQuery(udp, query)
                     }
                 } else {
@@ -295,7 +317,6 @@ class TunPacketEngine(
             }
         }
 
-        // Coalesce concurrent identical DNS queries into a single upstream DoH call
         val response: ByteArray? = if (cacheKey != null) {
             val existing = inFlightDns[cacheKey]
             if (existing != null) {
@@ -428,6 +449,24 @@ class TunPacketEngine(
         }
 
         if (isSyn && !isAck) {
+            // Fast-fail Cloudflare DoT/DNS TCP (1.1.1.1/1.0.0.1:53,853) so Android/Chrome instantly uses our fast UDP DNS
+            if ((key.remoteIp == CF_DNS_IP_1 || key.remoteIp == CF_DNS_IP_2) &&
+                (key.remotePort == 53 || key.remotePort == 853)
+            ) {
+                enqueueTunWrite(
+                    PacketCodec.buildTcpPacket(
+                        srcIp = key.remoteIp,
+                        dstIp = key.clientIp,
+                        srcPort = key.remotePort,
+                        dstPort = key.clientPort,
+                        seqNum = 0L,
+                        ackNum = PacketCodec.wrapUInt32(tcp.seqNum + 1L),
+                        flags = PacketCodec.TCP_RST or PacketCodec.TCP_ACK
+                    )
+                )
+                return
+            }
+
             val existing = tcpSessions[key]
             if (existing != null) {
                 synchronized(existing.lock) {
@@ -450,7 +489,7 @@ class TunPacketEngine(
             )
             if (tcpSessions.putIfAbsent(key, session) != null) return
 
-            // OPTIMISTIC 0ms SYN-ACK: let Android immediately send TLS ClientHello while Worker connects in parallel!
+            // OPTIMISTIC 0ms SYN-ACK so Android sends ClientHello in parallel with AMIR Worker handshake
             synchronized(session.lock) {
                 val synAckSeg = SentSegment(
                     seq = session.serverSeq,
@@ -464,7 +503,7 @@ class TunPacketEngine(
                 transmitSegment(session, synAckSeg)
             }
 
-            scope.launch(Dispatchers.IO) {
+            scope.launch {
                 openWorkerForTcpSession(session)
             }
             return
@@ -513,7 +552,7 @@ class TunPacketEngine(
                         }
                     }
                     drainSendQueueLocked(session)
-                    if (session.sendQueue.size < 32) {
+                    if (session.sendQueue.size < 48) {
                         wakeDownstream = true
                     }
                     if (session.serverFinQueued && session.unackedSegments.isEmpty() && session.clientFinReceived) {
@@ -539,7 +578,7 @@ class TunPacketEngine(
             }
         }
 
-        // 2. Process incoming upstream payload (buffered cleanly in upstreamChannel so TUN read loop never blocks!)
+        // 2. Process incoming upstream payload (buffered cleanly in upstreamChannel so TUN reader never blocks)
         if (tcp.payloadLength > 0 && !session.clientFinReceived) {
             val orderedChunks = mutableListOf<ByteArray>()
             synchronized(session.lock) {
@@ -614,23 +653,31 @@ class TunPacketEngine(
                 session.workerSession = ws
             }
 
-            // Upstream writer coroutine: coalesces queued TCP segments into larger WS frames!
-            session.writerJob = scope.launch(Dispatchers.IO) {
+            // Upstream writer coroutine: zero-copy fast path for single segments, coalesced up to 64 KB on bursts
+            session.writerJob = scope.launch {
                 val batchBuf = ByteArrayOutputStream(32_768)
                 try {
                     for (first in session.upstreamChannel) {
                         if (!running.get() || session.state == TcpState.CLOSED) break
-                        batchBuf.reset()
-                        batchBuf.write(first)
-                        // Opportunistically coalesce any immediately available buffered segments up to 64 KB
-                        while (batchBuf.size() < 65_536) {
-                            val next = session.upstreamChannel.tryReceive().getOrNull() ?: break
-                            batchBuf.write(next)
-                        }
-                        val payload = batchBuf.toByteArray()
-                        if (!ws.sendPlaintext(payload, payload.size)) {
-                            closeTcpSession(session, sendRst = true)
-                            break
+                        val second = session.upstreamChannel.tryReceive().getOrNull()
+                        if (second == null) {
+                            if (!ws.sendPlaintext(first, first.size)) {
+                                closeTcpSession(session, sendRst = true)
+                                break
+                            }
+                        } else {
+                            batchBuf.reset()
+                            batchBuf.write(first)
+                            batchBuf.write(second)
+                            while (batchBuf.size() < 65_536) {
+                                val next = session.upstreamChannel.tryReceive().getOrNull() ?: break
+                                batchBuf.write(next)
+                            }
+                            val payload = batchBuf.toByteArray()
+                            if (!ws.sendPlaintext(payload, payload.size)) {
+                                closeTcpSession(session, sendRst = true)
+                                break
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -638,8 +685,8 @@ class TunPacketEngine(
                 }
             }
 
-            // Downstream reader coroutine: zero-sleep event-driven paced TCP emission into TUN!
-            session.readerJob = scope.launch(Dispatchers.IO) {
+            // Downstream reader coroutine: zero-sleep event-driven paced TCP emission into TUN
+            session.readerJob = scope.launch {
                 try {
                     for (chunk in ws.incomingPlaintext) {
                         if (!running.get() || session.state == TcpState.CLOSED) break
@@ -649,19 +696,22 @@ class TunPacketEngine(
                         var offset = 0
                         while (offset < chunk.size && running.get() && session.state != TcpState.CLOSED) {
                             val sliceLen = minOf(TCP_MSS, chunk.size - offset)
-                            val slice = chunk.copyOfRange(offset, offset + sliceLen)
+                            val slice = if (offset == 0 && sliceLen == chunk.size) {
+                                chunk
+                            } else {
+                                chunk.copyOfRange(offset, offset + sliceLen)
+                            }
                             var mustWait = false
                             synchronized(session.lock) {
                                 session.sendQueue.addLast(slice)
                                 drainSendQueueLocked(session)
-                                mustWait = session.sendQueue.size >= 48
+                                mustWait = session.sendQueue.size >= 64
                             }
                             if (mustWait) {
-                                // Instant event-driven wakeup when Android ACKs packets (0ms polling delay!)
                                 while (running.get() && session.state != TcpState.CLOSED) {
                                     val qSize = synchronized(session.lock) { session.sendQueue.size }
-                                    if (qSize < 24) break
-                                    val woke = withTimeoutOrNull(1_500L) {
+                                    if (qSize < 32) break
+                                    val woke = withTimeoutOrNull(1_200L) {
                                         session.windowWakeup.receive()
                                     }
                                     if (woke == null && session.state == TcpState.CLOSED) break
@@ -671,7 +721,6 @@ class TunPacketEngine(
                         }
                     }
 
-                    // Remote closed cleanly: queue FIN/ACK after remaining data drains
                     synchronized(session.lock) {
                         if (running.get() && session.state != TcpState.CLOSED && !session.serverFinQueued) {
                             session.serverFinQueued = true
@@ -812,7 +861,7 @@ class TunPacketEngine(
 
     private fun enqueueTunWrite(packet: ByteArray) {
         if (!running.get()) return
-        tunWriteChannel.trySend(packet)
+        tunWriteQueue.offer(packet)
     }
 
     private fun logRateLimited(level: LogLevel, tag: String, msg: String) {

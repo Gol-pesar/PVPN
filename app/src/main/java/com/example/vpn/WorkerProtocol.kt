@@ -121,6 +121,19 @@ object WorkerProtocol {
         return out
     }
 
+    fun xorBytesInPlace(buffer: ByteArray, length: Int = buffer.size, key: ByteArray) {
+        if (key.size == 16) {
+            for (i in 0 until length) {
+                buffer[i] = (buffer[i].toInt() xor key[i and 15].toInt()).toByte()
+            }
+        } else {
+            val keyLen = key.size
+            for (i in 0 until length) {
+                buffer[i] = (buffer[i].toInt() xor key[i % keyLen].toInt()).toByte()
+            }
+        }
+    }
+
     fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(key, "HmacSHA256"))

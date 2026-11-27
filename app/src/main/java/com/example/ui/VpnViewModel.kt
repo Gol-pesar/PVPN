@@ -8,7 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.StoredVpnSettings
 import com.example.data.VpnPreferencesRepository
 import com.example.data.VpnRuntimeStore
+import com.example.model.AmirConfigCodec
 import com.example.model.AppLanguage
+import com.example.model.AppThemeMode
 import com.example.model.LogEntry
 import com.example.model.LogLevel
 import com.example.model.TunnelMode
@@ -91,7 +93,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     fun saveProfile(profile: VpnProfile) {
         viewModelScope.launch {
             repository.saveProfile(profile)
-            VpnRuntimeStore.log(LogLevel.INFO, "CONFIG", "Saved profile: ${profile.name}")
+            VpnRuntimeStore.log(LogLevel.INFO, "AMIR", "Saved profile: ${profile.name}")
         }
     }
 
@@ -104,7 +106,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     fun resetDefaultProfile() {
         viewModelScope.launch {
             repository.resetDefaultProfile()
-            VpnRuntimeStore.log(LogLevel.INFO, "CONFIG", "Restored default Twilight Dream profile")
+            VpnRuntimeStore.log(LogLevel.INFO, "AMIR", "Restored default AMIR profile")
         }
     }
 
@@ -120,6 +122,32 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setThemeMode(themeMode: AppThemeMode) {
+        viewModelScope.launch {
+            repository.setThemeMode(themeMode)
+        }
+    }
+
+    fun toggleLightDark(isCurrentlyDark: Boolean) {
+        setThemeMode(if (isCurrentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK)
+    }
+
+    fun exportAmirConfig(profile: VpnProfile): String = AmirConfigCodec.encode(profile)
+
+    fun importAmirConfigText(rawText: String): Int {
+        val imported = AmirConfigCodec.decodeMany(rawText)
+        if (imported.isEmpty()) return 0
+        viewModelScope.launch {
+            repository.addProfiles(imported)
+            VpnRuntimeStore.log(
+                LogLevel.SUCCESS,
+                "AMIR",
+                "Imported ${imported.size} AMIR config(s): ${imported.joinToString { it.name }}"
+            )
+        }
+        return imported.size
+    }
+
     fun runLatencyTest() {
         if (_isTestingPing.value) return
         val profile = uiState.value.activeProfile
@@ -129,7 +157,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             VpnRuntimeStore.log(
                 LogLevel.INFO,
                 "PING",
-                "Testing Worker handshake -> ${profile.workerHost} (Clean IP: ${if (profile.useCleanIp) profile.cleanIp else "off"})"
+                "Testing AMIR handshake -> ${profile.workerHost} (Clean IP: ${if (profile.useCleanIp) profile.cleanIp else "off"})"
             )
             val result = pingClient.measureLatency(profile)
             result.fold(
@@ -138,7 +166,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     VpnRuntimeStore.log(
                         LogLevel.SUCCESS,
                         "PING",
-                        "Handshake verified in ${res.latencyMs}ms via ${res.endpoint}"
+                        "AMIR ACK verified in ${res.latencyMs}ms via ${res.endpoint}"
                     )
                 },
                 onFailure = { err ->

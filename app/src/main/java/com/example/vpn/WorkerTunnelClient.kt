@@ -7,8 +7,12 @@ import com.example.model.VpnProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -34,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.net.SocketFactory
 
 /**
- * Active encrypted Worker WebSocket tunnel session.
+ * Active encrypted AMIR WebSocket tunnel session.
  */
 class WorkerTunnelSession(
     private val webSocket: WebSocket,
@@ -82,22 +86,23 @@ class WorkerTunnelSession(
 }
 
 /**
- * High-performance Worker WebSocket tunnel client featuring:
- * - Pre-warmed WebSocket connection pool (eliminates TCP+TLS+WS upgrade RTT on new flows!)
- * - Clean IP circuit-breaker (avoids repeated timeouts when Clean IP is unreachable)
- * - High-concurrency Dispatcher (256/host) + 256 KB TCP socket buffers + TCP_NODELAY
- * - Zero-drop backpressure channel for decrypted frames
+ * Ultra-low-latency AMIR WebSocket tunnel client:
+ * - 10-connection pre-warmed WebSocket pool maintained continuously (0ms TCP+TLS+WS upgrade on bursts!)
+ * - Happy Eyeballs (RFC 8305) Clean IP vs Direct racing (650ms head start -> instant failover)
+ * - Zero-allocation fast path on incoming WS frames (trySend + in-place XOR before blocking backpressure)
+ * - 256 KB TCP socket buffers + TCP_NODELAY + 256/host OkHttp Dispatcher
  */
 class WorkerTunnelClient(
     private val socketProtector: ((Socket) -> Boolean)? = null
 ) {
     companion object {
-        private const val CLEAN_IP_CONNECT_TIMEOUT_MS = 3_500L
-        private const val DIRECT_CONNECT_TIMEOUT_MS = 10_000L
-        private const val ACK_TIMEOUT_MS = 8_000L
-        private const val CLEAN_IP_COOLDOWN_MS = 45_000L
-        private const val POOL_TARGET_SIZE = 4
-        private const val POOL_MAX_AGE_MS = 12_000L
+        private const val CLEAN_IP_CONNECT_TIMEOUT_MS = 3_000L
+        private const val HAPPY_EYEBALLS_DELAY_MS = 650L
+        private const val DIRECT_CONNECT_TIMEOUT_MS = 8_000L
+        private const val ACK_TIMEOUT_MS = 6_000L
+        private const val CLEAN_IP_COOLDOWN_MS = 60_000L
+        private const val POOL_TARGET_SIZE = 10
+        private const val POOL_MAX_AGE_MS = 24_000L
         private const val SOCKET_BUFFER_BYTES = 262_144 // 256 KB
         private const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -137,7 +142,7 @@ class WorkerTunnelClient(
             if (active.ackReceived.compareAndSet(false, true)) {
                 val valid = WorkerProtocol.verifyAck(raw, active.key)
                 if (!valid) {
-                    active.ackDeferred.completeExceptionally(IOException("Invalid HMAC ACK from worker"))
+                    active.ackDeferred.completeExceptionally(IOException("Invalid AMIR HMAC ACK"))
                     webSocket.close(1002, "bad ack")
                 } else {
                     active.ackDeferred.complete(true)
@@ -145,13 +150,23 @@ class WorkerTunnelClient(
                 return
             }
             if (raw.isEmpty()) return
-            val decrypted = WorkerProtocol.xorBytes(raw, raw.size, active.key)
-            VpnRuntimeStore.addRxBytes(decrypted.size.toLong())
-            val sent = runCatching {
-                runBlocking { active.incomingChannel.send(decrypted) }
+
+            // Decrypt directly in-place (zero extra allocation!)
+            WorkerProtocol.xorBytesInPlace(raw, raw.size, active.key)
+            VpnRuntimeStore.addRxBytes(raw.size.toLong())
+
+            // Zero-allocation fast path via trySend; only suspend via runBlocking when buffer is full
+            val fast = active.incomingChannel.trySend(raw)
+            if (fast.isSuccess) return
+            if (fast.isClosed) {
+                webSocket.close(1000, "consumer closed")
+                return
+            }
+            val slowSent = runCatching {
+                runBlocking { active.incomingChannel.send(raw) }
                 true
             }.getOrDefault(false)
-            if (!sent) {
+            if (!slowSent) {
                 webSocket.close(1000, "consumer closed")
             }
         }
@@ -228,19 +243,20 @@ class WorkerTunnelClient(
 
     private val directClient: OkHttpClient = OkHttpClient.Builder()
         .dispatcher(wsDispatcher)
-        .connectionPool(ConnectionPool(32, 2, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(48, 3, TimeUnit.MINUTES))
         .protocols(listOf(Protocol.HTTP_1_1))
         .socketFactory(baseSocketFactory)
         .connectTimeout(DIRECT_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
 
     @Volatile private var cachedCleanIp: String? = null
     @Volatile private var cachedCleanClient: OkHttpClient? = null
     @Volatile private var poolScope: CoroutineScope? = null
+    private var poolMaintainerJob: Job? = null
 
     private val cleanIpCooldownUntilMs = AtomicLong(0L)
     private val prewarmedPool = ConcurrentLinkedDeque<PrewarmedWs>()
@@ -250,6 +266,14 @@ class WorkerTunnelClient(
     fun attachPoolScope(scope: CoroutineScope, profile: VpnProfile) {
         poolScope = scope
         triggerPoolRefill(profile)
+        poolMaintainerJob?.cancel()
+        poolMaintainerJob = scope.launch(Dispatchers.IO) {
+            while (isActive && !isShutdown.get()) {
+                delay(8_000L)
+                pruneExpiredPool(profilePoolKey(profile))
+                triggerPoolRefill(profile)
+            }
+        }
     }
 
     private fun getCleanIpClient(cleanIp: String): OkHttpClient {
@@ -344,6 +368,11 @@ class WorkerTunnelClient(
         }
     }
 
+    /**
+     * Happy Eyeballs (RFC 8305) dialer:
+     * Gives Clean IP a 650ms head start; if Clean IP hasn't connected yet, launches Direct in parallel
+     * and returns whichever completes first, cancelling the loser cleanly.
+     */
     private suspend fun openRawWebSocket(
         profile: VpnProfile,
         ignoreCooldown: Boolean = false
@@ -354,39 +383,80 @@ class WorkerTunnelClient(
             cleanIp.isNotEmpty() &&
             (ignoreCooldown || now >= cleanIpCooldownUntilMs.get())
 
-        var lastError: Throwable? = null
-        if (cleanEligible) {
-            try {
-                val res = dialWebSocket(
-                    client = getCleanIpClient(cleanIp),
-                    profile = profile,
-                    timeoutMs = CLEAN_IP_CONNECT_TIMEOUT_MS,
-                    viaCleanIp = true,
-                    routeLabel = "Clean IP ($cleanIp)"
-                )
-                cleanIpCooldownUntilMs.set(0L)
-                return res
-            } catch (e: Throwable) {
-                lastError = e
-                cleanIpCooldownUntilMs.set(System.currentTimeMillis() + CLEAN_IP_COOLDOWN_MS)
-                VpnRuntimeStore.log(
-                    LogLevel.WARN,
-                    "WS",
-                    "Clean IP ($cleanIp) paused 45s (${e.message}) -> using Direct"
-                )
-            }
-        }
-
-        return try {
-            dialWebSocket(
+        if (!cleanEligible) {
+            return dialWebSocket(
                 client = directClient,
                 profile = profile,
                 timeoutMs = DIRECT_CONNECT_TIMEOUT_MS,
                 viaCleanIp = false,
                 routeLabel = "Direct (${profile.workerHost})"
             )
-        } catch (e: Throwable) {
-            throw IOException("Worker dial failed: ${e.message ?: lastError?.message}", e)
+        }
+
+        return coroutineScope {
+            val winner = CompletableDeferred<PrewarmedWs>()
+            val failures = AtomicInteger(0)
+            val lastErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+
+            val cleanJob = launch(Dispatchers.IO) {
+                try {
+                    val ws = dialWebSocket(
+                        client = getCleanIpClient(cleanIp),
+                        profile = profile,
+                        timeoutMs = CLEAN_IP_CONNECT_TIMEOUT_MS,
+                        viaCleanIp = true,
+                        routeLabel = "Clean IP ($cleanIp)"
+                    )
+                    if (winner.complete(ws)) {
+                        cleanIpCooldownUntilMs.set(0L)
+                    } else {
+                        runCatching { ws.ws.close(1000, "raced") }
+                    }
+                } catch (e: Throwable) {
+                    lastErr.set(e)
+                    cleanIpCooldownUntilMs.set(System.currentTimeMillis() + CLEAN_IP_COOLDOWN_MS)
+                    if (failures.incrementAndGet() >= 2) {
+                        winner.completeExceptionally(IOException("AMIR dial failed: ${e.message}", e))
+                    }
+                }
+            }
+
+            val directJob = launch(Dispatchers.IO) {
+                // Give Clean IP a 650ms head-start, or start immediately if Clean IP already failed
+                var waited = 0L
+                while (waited < HAPPY_EYEBALLS_DELAY_MS && !winner.isCompleted && cleanJob.isActive) {
+                    delay(50L)
+                    waited += 50L
+                }
+                if (winner.isCompleted) return@launch
+                try {
+                    val ws = dialWebSocket(
+                        client = directClient,
+                        profile = profile,
+                        timeoutMs = DIRECT_CONNECT_TIMEOUT_MS,
+                        viaCleanIp = false,
+                        routeLabel = "Direct (${profile.workerHost})"
+                    )
+                    if (winner.complete(ws)) {
+                        cleanIpCooldownUntilMs.set(System.currentTimeMillis() + CLEAN_IP_COOLDOWN_MS)
+                    } else {
+                        runCatching { ws.ws.close(1000, "raced") }
+                    }
+                } catch (e: Throwable) {
+                    if (failures.incrementAndGet() >= 2) {
+                        winner.completeExceptionally(
+                            IOException("AMIR dial failed: ${e.message ?: lastErr.get()?.message}", e)
+                        )
+                    }
+                }
+            }
+
+            try {
+                winner.await()
+            } finally {
+                cleanJob.cancel()
+                directJob.cancel()
+            }
         }
     }
 
@@ -437,7 +507,7 @@ class WorkerTunnelClient(
     ): WorkerTunnelSession {
         val initFrame = WorkerProtocol.buildInitPacket(profile.uuid.trim(), targetHost, targetPort)
         val ackDeferred = CompletableDeferred<Boolean>()
-        val incomingChannel = Channel<ByteArray>(capacity = 96)
+        val incomingChannel = Channel<ByteArray>(capacity = 256)
         val tunnelCounted = AtomicBoolean(false)
         val binding = SessionBinding(initFrame.key, ackDeferred, incomingChannel, tunnelCounted)
 
@@ -493,6 +563,18 @@ class WorkerTunnelClient(
         }
     }
 
+    private fun pruneExpiredPool(profileKey: String) {
+        val now = System.currentTimeMillis()
+        val iter = prewarmedPool.iterator()
+        while (iter.hasNext()) {
+            val item = iter.next()
+            if ((now - item.createdAtMs) > POOL_MAX_AGE_MS || item.listener.isDead.get() || item.profileKey != profileKey) {
+                iter.remove()
+                runCatching { item.ws.close(1000, "expired") }
+            }
+        }
+    }
+
     private fun triggerPoolRefill(profile: VpnProfile) {
         val scope = poolScope ?: return
         if (isShutdown.get()) return
@@ -535,6 +617,7 @@ class WorkerTunnelClient(
 
     fun shutdown() {
         isShutdown.set(true)
+        poolMaintainerJob?.cancel()
         while (true) {
             val item = prewarmedPool.pollFirst() ?: break
             runCatching { item.ws.close(1000, "shutdown") }

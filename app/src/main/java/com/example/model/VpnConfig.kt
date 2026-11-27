@@ -20,6 +20,17 @@ enum class AppLanguage(val code: String) {
     }
 }
 
+enum class AppThemeMode(val id: String) {
+    LIGHT("light"),
+    DARK("dark"),
+    SYSTEM("system");
+
+    companion object {
+        fun fromId(id: String?): AppThemeMode =
+            entries.firstOrNull { it.id == id } ?: LIGHT
+    }
+}
+
 data class VpnProfile(
     val id: String,
     val name: String,
@@ -33,7 +44,8 @@ data class VpnProfile(
     val dnsServer: String = DEFAULT_DNS_SERVER
 ) {
     companion object {
-        const val DEFAULT_ID = "twilight-default"
+        const val PROTOCOL_NAME = "AMIR"
+        const val DEFAULT_ID = "amir-default"
         const val DEFAULT_UUID = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
         const val DEFAULT_WORKER_HOST = "twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev"
         const val DEFAULT_WORKER_URL = "wss://twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev/"
@@ -44,7 +56,7 @@ data class VpnProfile(
 
         val DEFAULT = VpnProfile(
             id = DEFAULT_ID,
-            name = "Twilight Dream (Default)",
+            name = "AMIR Default",
             uuid = DEFAULT_UUID,
             workerHost = DEFAULT_WORKER_HOST,
             workerUrl = DEFAULT_WORKER_URL,

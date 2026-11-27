@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
+import com.example.model.AppThemeMode
 import com.example.model.TunnelMode
 import com.example.model.VpnProfile
 import kotlinx.coroutines.flow.Flow
@@ -15,13 +16,14 @@ import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val Context.vpnDataStore: DataStore<Preferences> by preferencesDataStore(name = "twilight_vpn_prefs")
+private val Context.vpnDataStore: DataStore<Preferences> by preferencesDataStore(name = "png_vpn_prefs")
 
 data class StoredVpnSettings(
     val profiles: List<VpnProfile> = listOf(VpnProfile.DEFAULT),
     val selectedProfileId: String = VpnProfile.DEFAULT_ID,
     val tunnelMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5,
-    val language: AppLanguage = AppLanguage.PERSIAN
+    val language: AppLanguage = AppLanguage.PERSIAN,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT
 ) {
     val activeProfile: VpnProfile
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull() ?: VpnProfile.DEFAULT
@@ -34,6 +36,7 @@ class VpnPreferencesRepository(private val context: Context) {
         val SELECTED_PROFILE_ID = stringPreferencesKey("selected_profile_id")
         val TUNNEL_MODE = stringPreferencesKey("tunnel_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val settingsFlow: Flow<StoredVpnSettings> = context.vpnDataStore.data.map { prefs ->
@@ -44,7 +47,8 @@ class VpnPreferencesRepository(private val context: Context) {
             profiles = profiles,
             selectedProfileId = resolvedSelectedId,
             tunnelMode = TunnelMode.fromId(prefs[Keys.TUNNEL_MODE]),
-            language = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE])
+            language = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]),
+            themeMode = AppThemeMode.fromId(prefs[Keys.THEME_MODE])
         )
     }
 
@@ -67,6 +71,18 @@ class VpnPreferencesRepository(private val context: Context) {
             }
             prefs[Keys.PROFILES_JSON] = encodeProfiles(current)
             prefs[Keys.SELECTED_PROFILE_ID] = profile.id
+        }
+    }
+
+    suspend fun addProfiles(newProfiles: List<VpnProfile>) {
+        if (newProfiles.isEmpty()) return
+        context.vpnDataStore.edit { prefs ->
+            val current = parseProfiles(prefs[Keys.PROFILES_JSON]).toMutableList()
+            for (p in newProfiles) {
+                current.add(p)
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(current)
+            prefs[Keys.SELECTED_PROFILE_ID] = newProfiles.last().id
         }
     }
 
@@ -109,6 +125,12 @@ class VpnPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setThemeMode(themeMode: AppThemeMode) {
+        context.vpnDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.id
+        }
+    }
+
     private fun parseProfiles(json: String?): List<VpnProfile> {
         if (json.isNullOrBlank()) return listOf(VpnProfile.DEFAULT)
         return try {
@@ -118,8 +140,8 @@ class VpnPreferencesRepository(private val context: Context) {
                 val obj = array.getJSONObject(i)
                 list.add(
                     VpnProfile(
-                        id = obj.optString("id").ifBlank { "profile-$i" },
-                        name = obj.optString("name", "Worker Profile"),
+                        id = obj.optString("id").ifBlank { "amir-$i" },
+                        name = obj.optString("name", "AMIR Profile"),
                         uuid = obj.optString("uuid", VpnProfile.DEFAULT_UUID),
                         workerHost = obj.optString("workerHost", VpnProfile.DEFAULT_WORKER_HOST),
                         workerUrl = obj.optString("workerUrl", VpnProfile.DEFAULT_WORKER_URL),

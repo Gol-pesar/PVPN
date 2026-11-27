@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,11 +24,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.AlertDialog
@@ -51,100 +62,211 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.AppLanguage
+import com.example.model.AppThemeMode
 import com.example.model.VpnProfile
 import com.example.ui.VpnUiState
+import com.example.ui.components.QrExportDialog
 import com.example.ui.i18n.AppStrings
-import com.example.ui.theme.CoralError
-import com.example.ui.theme.CyanAccent
-import com.example.ui.theme.EmeraldBright
-import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
-import com.example.ui.theme.TwilightIndigoSoft
+import com.example.ui.theme.LocalPalaNgColors
 import java.util.UUID
 
 @Composable
 fun ConfigScreen(
     uiState: VpnUiState,
     strings: AppStrings,
+    isBatteryExempt: Boolean,
     onSelectProfile: (String) -> Unit,
     onSaveProfile: (VpnProfile) -> Unit,
     onDeleteProfile: (String) -> Unit,
     onResetDefault: () -> Unit,
     onSetLanguage: (AppLanguage) -> Unit,
+    onSetThemeMode: (AppThemeMode) -> Unit,
+    onExportAmirUri: (VpnProfile) -> String,
+    onImportClipboard: () -> Unit,
+    onRequestScanQr: () -> Unit,
+    onRequestPickQrFromGallery: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val colors = LocalPalaNgColors.current
     val scrollState = rememberScrollState()
     var editingProfile by remember { mutableStateOf<VpnProfile?>(null) }
     var isCreatingNew by remember { mutableStateOf(false) }
+    var qrExportProfile by remember { mutableStateOf<VpnProfile?>(null) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Header + Add button
-        Row(
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            shape = MaterialTheme.shapes.medium,
+            color = colors.cardBg,
+            border = BorderStroke(1.dp, colors.cardBorder)
         ) {
-            Text(
-                text = strings.profilesTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            FilledTonalButton(
-                onClick = {
-                    isCreatingNew = true
-                    editingProfile = VpnProfile(
-                        id = "worker-${UUID.randomUUID().toString().take(8)}",
-                        name = "",
-                        uuid = VpnProfile.DEFAULT_UUID,
-                        workerHost = VpnProfile.DEFAULT_WORKER_HOST,
-                        workerUrl = VpnProfile.DEFAULT_WORKER_URL,
-                        cleanIp = VpnProfile.DEFAULT_CLEAN_IP,
-                        useCleanIp = true,
-                        subprotocol = VpnProfile.DEFAULT_SUBPROTO,
-                        socksPort = VpnProfile.DEFAULT_SOCKS_PORT,
-                        dnsServer = VpnProfile.DEFAULT_DNS_SERVER
-                    )
-                },
+            Row(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("add_profile_button"),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = EmeraldPrimary.copy(alpha = 0.16f),
-                    contentColor = EmeraldBright
-                )
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = strings.addProfileAction, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(text = strings.addProfileAction, style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = strings.profilesTitle,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FilledTonalButton(
+                    onClick = {
+                        isCreatingNew = true
+                        editingProfile = VpnProfile(
+                            id = "amir-${UUID.randomUUID().toString().take(8)}",
+                            name = "",
+                            uuid = VpnProfile.DEFAULT_UUID,
+                            workerHost = VpnProfile.DEFAULT_WORKER_HOST,
+                            workerUrl = VpnProfile.DEFAULT_WORKER_URL,
+                            cleanIp = VpnProfile.DEFAULT_CLEAN_IP,
+                            useCleanIp = true,
+                            subprotocol = VpnProfile.DEFAULT_SUBPROTO,
+                            socksPort = VpnProfile.DEFAULT_SOCKS_PORT,
+                            dnsServer = VpnProfile.DEFAULT_DNS_SERVER
+                        )
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("add_profile_button"),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = colors.pumpkin,
+                        contentColor = Color(0xFF1A0E00)
+                    )
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = strings.addProfileAction, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = strings.addProfileAction,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+            }
+        }
+
+        // AMIR Import Toolbar (Clipboard + Camera QR + Gallery QR)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.5.dp, colors.pumpkinBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = strings.importExportTitle,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onImportClipboard,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("import_clipboard_button"),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colors.pumpkinContainer,
+                            contentColor = colors.pumpkinText
+                        )
+                    ) {
+                        Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = strings.importClipboardAction,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = onRequestScanQr,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("scan_qr_button"),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = colors.pumpkinContainer,
+                            contentColor = colors.pumpkinText
+                        )
+                    ) {
+                        Icon(Icons.Rounded.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = strings.scanQrAction,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onRequestPickQrFromGallery,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("import_qr_gallery_button"),
+                        border = BorderStroke(1.dp, colors.pumpkinBorder)
+                    ) {
+                        Icon(
+                            Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            tint = colors.pumpkinText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = strings.importQrGalleryAction,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.pumpkinText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
         if (uiState.isConnected) {
             Surface(
                 shape = MaterialTheme.shapes.small,
-                color = CyanAccent.copy(alpha = 0.12f),
-                border = BorderStroke(1.dp, CyanAccent.copy(alpha = 0.35f))
+                color = colors.pumpkinContainer,
+                border = BorderStroke(1.dp, colors.pumpkinBorder)
             ) {
                 Text(
                     text = strings.reconnectToApplyHint,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CyanAccent,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                    color = colors.pumpkinText,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp)
@@ -161,6 +283,13 @@ fun ConfigScreen(
                 canDelete = uiState.settings.profiles.size > 1,
                 strings = strings,
                 onSelect = { onSelectProfile(profile.id) },
+                onCopyAmir = {
+                    val uri = onExportAmirUri(profile)
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("AMIR Config", uri))
+                    Toast.makeText(context, "${strings.copiedToClipboard} (AMIR)", Toast.LENGTH_SHORT).show()
+                },
+                onShowQr = { qrExportProfile = profile },
                 onEdit = {
                     isCreatingNew = false
                     editingProfile = profile
@@ -176,19 +305,87 @@ fun ConfigScreen(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .testTag("reset_default_profile_button"),
-            border = BorderStroke(1.dp, ObsidianBorder)
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.dp, colors.cardBorder)
         ) {
-            Icon(Icons.Rounded.Restore, contentDescription = strings.resetDefaultAction, modifier = Modifier.size(18.dp))
+            Icon(
+                Icons.Rounded.Restore,
+                contentDescription = strings.resetDefaultAction,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(18.dp)
+            )
             Spacer(modifier = Modifier.width(8.dp))
-            Text(text = strings.resetDefaultAction)
+            Text(
+                text = strings.resetDefaultAction,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.labelLarge
+            )
+        }
+
+        // Theme Mode Card (Light / Dark / System)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.dp, colors.cardBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = strings.themeTitle,
+                        tint = colors.pumpkinText
+                    )
+                    Text(
+                        text = strings.themeTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OptionChip(
+                        label = strings.themeLight,
+                        selected = uiState.settings.themeMode == AppThemeMode.LIGHT,
+                        testTag = "theme_light_button",
+                        onClick = { onSetThemeMode(AppThemeMode.LIGHT) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OptionChip(
+                        label = strings.themeDark,
+                        selected = uiState.settings.themeMode == AppThemeMode.DARK,
+                        testTag = "theme_dark_button",
+                        onClick = { onSetThemeMode(AppThemeMode.DARK) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OptionChip(
+                        label = strings.themeSystem,
+                        selected = uiState.settings.themeMode == AppThemeMode.SYSTEM,
+                        testTag = "theme_system_button",
+                        onClick = { onSetThemeMode(AppThemeMode.SYSTEM) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
 
         // Language Switcher Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-            border = BorderStroke(1.dp, ObsidianBorder)
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.dp, colors.cardBorder)
         ) {
             Row(
                 modifier = Modifier
@@ -204,23 +401,23 @@ fun ConfigScreen(
                     Icon(
                         imageVector = Icons.Rounded.Language,
                         contentDescription = strings.languageTitle,
-                        tint = TwilightIndigoSoft
+                        tint = colors.pumpkinText
                     )
                     Text(
                         text = strings.languageTitle,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LanguageChip(
+                    OptionChip(
                         label = "فارسی",
                         selected = uiState.settings.language == AppLanguage.PERSIAN,
                         testTag = "lang_persian_button",
                         onClick = { onSetLanguage(AppLanguage.PERSIAN) }
                     )
-                    LanguageChip(
+                    OptionChip(
                         label = "English",
                         selected = uiState.settings.language == AppLanguage.ENGLISH,
                         testTag = "lang_english_button",
@@ -230,12 +427,50 @@ fun ConfigScreen(
             }
         }
 
-        // Protocol Info Card
+        // Battery Optimization Status Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .clickable(onClick = onOpenBatterySettings)
+                .testTag("battery_status_card"),
+            shape = MaterialTheme.shapes.medium,
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.dp, if (isBatteryExempt) colors.connected else colors.error)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.BatteryChargingFull,
+                    contentDescription = strings.batteryStatusTitle,
+                    tint = if (isBatteryExempt) colors.connected else colors.error
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = strings.batteryStatusTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isBatteryExempt) strings.batteryStatusExempt else strings.batteryStatusRequired,
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isBatteryExempt) colors.connected else colors.error
+                    )
+                }
+            }
+        }
+
+        // AMIR Protocol Info Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-            border = BorderStroke(1.dp, ObsidianBorder)
+            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+            border = BorderStroke(1.dp, colors.cardBorder)
         ) {
             Row(
                 modifier = Modifier
@@ -247,12 +482,12 @@ fun ConfigScreen(
                 Icon(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = strings.protocolSpecTitle,
-                    tint = EmeraldBright
+                    tint = colors.pumpkinText
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = strings.protocolSpecTitle,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
@@ -279,6 +514,21 @@ fun ConfigScreen(
             }
         )
     }
+
+    qrExportProfile?.let { profile ->
+        val amirUri = remember(profile) { onExportAmirUri(profile) }
+        QrExportDialog(
+            profileName = profile.name,
+            amirUri = amirUri,
+            strings = strings,
+            onCopyUri = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("AMIR Config", amirUri))
+                Toast.makeText(context, "${strings.copiedToClipboard} (AMIR)", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { qrExportProfile = null }
+        )
+    }
 }
 
 @Composable
@@ -288,11 +538,15 @@ private fun ProfileItemCard(
     canDelete: Boolean,
     strings: AppStrings,
     onSelect: () -> Unit,
+    onCopyAmir: () -> Unit,
+    onShowQr: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val border = if (selected) EmeraldPrimary else ObsidianBorder
-    val bg = if (selected) EmeraldPrimary.copy(alpha = 0.08f) else ObsidianSurface
+    val colors = LocalPalaNgColors.current
+    val border = if (selected) colors.pumpkin else colors.cardBorder
+    val bg = if (selected) colors.pumpkinContainer else colors.cardBg
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -301,12 +555,12 @@ private fun ProfileItemCard(
             .testTag("profile_card_${profile.id}"),
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = bg),
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, border)
+        border = BorderStroke(if (selected) 2.dp else 1.dp, border)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -317,44 +571,33 @@ private fun ProfileItemCard(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                         contentDescription = if (selected) "Selected profile" else "Select profile",
-                        tint = if (selected) EmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (selected) colors.pumpkinText else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = profile.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.testTag("edit_profile_${profile.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = strings.editProfileTitle,
-                            tint = CyanAccent
-                        )
-                    }
-                    if (canDelete) {
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("delete_profile_${profile.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = strings.deleteProfileAction,
-                                tint = CoralError
-                            )
-                        }
-                    }
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = colors.cardBg,
+                    border = BorderStroke(1.dp, colors.pumpkinBorder)
+                ) {
+                    Text(
+                        text = VpnProfile.PROTOCOL_NAME,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = colors.pumpkinText,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
 
@@ -362,18 +605,71 @@ private fun ProfileItemCard(
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
                         text = profile.workerUrl,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Clean IP: ${if (profile.useCleanIp) profile.cleanIp else "Disabled"}  •  SOCKS5 :${profile.socksPort}  •  ${profile.subprotocol}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldBright.copy(alpha = 0.85f),
+                        text = "Clean IP: ${if (profile.useCleanIp && profile.cleanIp.isNotBlank()) profile.cleanIp else "Direct"}  •  SOCKS5 :${profile.socksPort}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = colors.pumpkinText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            // Action row: Copy amir://, QR Export, Edit, Delete (all 48dp touch targets)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onCopyAmir,
+                    modifier = Modifier.testTag("export_copy_profile_${profile.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = strings.exportCopyAction,
+                        tint = colors.pumpkinText
+                    )
+                }
+                IconButton(
+                    onClick = onShowQr,
+                    modifier = Modifier.testTag("export_qr_profile_${profile.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QrCode2,
+                        contentDescription = strings.exportQrAction,
+                        tint = colors.pumpkinText
+                    )
+                }
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("edit_profile_${profile.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = strings.editProfileTitle,
+                        tint = colors.info
+                    )
+                }
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.testTag("delete_profile_${profile.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = strings.deleteProfileAction,
+                            tint = colors.error
+                        )
+                    }
                 }
             }
         }
@@ -381,30 +677,34 @@ private fun ProfileItemCard(
 }
 
 @Composable
-private fun LanguageChip(
+private fun OptionChip(
     label: String,
     selected: Boolean,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val colors = LocalPalaNgColors.current
     Surface(
-        modifier = Modifier
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(10.dp))
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) EmeraldPrimary.copy(alpha = 0.2f) else ObsidianSurfaceElevated,
-        border = BorderStroke(1.dp, if (selected) EmeraldPrimary else ObsidianBorder)
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) colors.pumpkin else colors.cardElevated,
+        border = BorderStroke(1.dp, if (selected) colors.pumpkin else colors.cardBorder)
     ) {
         Box(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) EmeraldBright else MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = if (selected) Color(0xFF1A0E00) else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -418,6 +718,7 @@ private fun ProfileEditorDialog(
     onDismiss: () -> Unit,
     onSave: (VpnProfile) -> Unit
 ) {
+    val colors = LocalPalaNgColors.current
     var name by remember { mutableStateOf(initial.name) }
     var workerHost by remember { mutableStateOf(initial.workerHost) }
     var workerUrl by remember { mutableStateOf(initial.workerUrl) }
@@ -431,11 +732,12 @@ private fun ProfileEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ObsidianSurface,
+        containerColor = colors.cardBg,
         title = {
             Text(
                 text = if (isNew) strings.newProfileTitle else strings.editProfileTitle,
-                style = MaterialTheme.typography.titleLarge
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
             )
         },
         text = {
@@ -514,7 +816,11 @@ private fun ProfileEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = strings.fieldUseCleanIp, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = strings.fieldUseCleanIp,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         Text(
                             text = strings.fieldUseCleanIpDesc,
                             style = MaterialTheme.typography.bodyMedium,
@@ -566,7 +872,7 @@ private fun ProfileEditorDialog(
                     Text(
                         text = err,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = CoralError
+                        color = colors.error
                     )
                 }
             }
@@ -603,14 +909,18 @@ private fun ProfileEditorDialog(
                         }
                     }
                 },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.pumpkin,
+                    contentColor = Color(0xFF1A0E00)
+                ),
                 modifier = Modifier.testTag("save_profile_button")
             ) {
-                Text(strings.saveAction)
+                Text(strings.saveAction, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(strings.cancelAction)
+                Text(strings.cancelAction, color = MaterialTheme.colorScheme.onSurface)
             }
         }
     )

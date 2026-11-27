@@ -21,13 +21,14 @@ import com.example.model.TunnelMode
 import com.example.model.VpnConnectionState
 import com.example.model.VpnProfile
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 
 class WorkerVpnService : VpnService() {
 
@@ -36,7 +37,7 @@ class WorkerVpnService : VpnService() {
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
 
         private const val EXTRA_MODE = "extra_mode"
-        private const val NOTIFICATION_CHANNEL_ID = "twilight_vpn_channel"
+        private const val NOTIFICATION_CHANNEL_ID = "png_amir_vpn_channel"
         private const val NOTIFICATION_ID = 40446
 
         fun createConnectIntent(context: Context, mode: TunnelMode): Intent =
@@ -51,7 +52,9 @@ class WorkerVpnService : VpnService() {
             }
     }
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val vpnExecutor = Executors.newCachedThreadPool()
+    private val vpnDispatcher = vpnExecutor.asCoroutineDispatcher()
+    private val serviceScope = CoroutineScope(SupervisorJob() + vpnDispatcher)
     private lateinit var preferencesRepo: VpnPreferencesRepository
 
     private var tunnelClient: WorkerTunnelClient? = null
@@ -77,7 +80,7 @@ class WorkerVpnService : VpnService() {
                 val requestedMode = TunnelMode.fromId(intent?.getStringExtra(EXTRA_MODE))
                 promoteToForeground(
                     title = getString(R.string.vpn_notification_title_connecting),
-                    detail = "Worker WebSocket Tunnel"
+                    detail = "AMIR Tunnel"
                 )
                 startJob?.cancel()
                 startJob = serviceScope.launch {
@@ -97,6 +100,8 @@ class WorkerVpnService : VpnService() {
     override fun onDestroy() {
         teardownEngines()
         serviceScope.cancel()
+        runCatching { vpnDispatcher.close() }
+        runCatching { vpnExecutor.shutdown() }
         super.onDestroy()
     }
 
