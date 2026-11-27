@@ -67,7 +67,9 @@ data class AppStrings(
     val invalidConfigToast: String,
     val qrPickFromGallery: String,
     val qrExportTitle: String,
-    val qrScannerTitle: String
+    val qrScannerTitle: String,
+    val connectTelegramSocksAction: String,
+    val telegramNotFoundToast: String
 )
 
 fun stringsFor(lang: AppLang): AppStrings = when (lang) {
@@ -136,7 +138,9 @@ fun stringsFor(lang: AppLang): AppStrings = when (lang) {
         invalidConfigToast = "فرمت لینک amir:// معتبر نیست",
         qrPickFromGallery = "انتخاب تصویر QR از گالری",
         qrExportTitle = "خروجی QR کانفیگ AMIR",
-        qrScannerTitle = "اسکن QR کد AMIR"
+        qrScannerTitle = "اسکن QR کد AMIR",
+        connectTelegramSocksAction = "اتصال مستقیم SOCKS5 در تلگرام",
+        telegramNotFoundToast = "آدرس پروکسی SOCKS5 کپی شد"
     )
 
     AppLang.EN -> AppStrings(
@@ -204,6 +208,8 @@ fun stringsFor(lang: AppLang): AppStrings = when (lang) {
         invalidConfigToast = "Invalid amir:// config format",
         qrPickFromGallery = "Pick QR Image from Gallery",
         qrExportTitle = "AMIR Config QR",
-        qrScannerTitle = "Scan AMIR QR Code"
+        qrScannerTitle = "Scan AMIR QR Code",
+        connectTelegramSocksAction = "Connect SOCKS5 in Telegram",
+        telegramNotFoundToast = "SOCKS5 proxy address copied"
     )
 }

@@ -7,10 +7,10 @@ import com.example.model.AmirConfigCodec
 import com.example.model.PingResult
 import com.example.model.VpnProfile
 import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -25,25 +25,26 @@ import javax.net.ssl.SSLSocketFactory
 
 /**
  * High-speed direct RFC 6455 WebSocket session over native Android BoringSSL SSLSocket.
- * - Zero OkHttp overhead, zero ByteString copies, zero TaskRunner single-thread bottleneck
- * - Fused single-pass AMIR XOR + WebSocket masking straight into kernel TCP socket
- * - True synchronous kernel TCP backpressure on both upload & download
+ * - Zero OkHttp overhead, zero BufferedOutputStream double-copy, lazy-grown frame buffer
+ * - Fused single-pass AMIR XOR + WebSocket masking written in one syscall directly to SSLSocket
+ * - True synchronous kernel TCP backpressure matching Rust main.rs
  */
 class DirectAmirSession(
     private val socket: Socket,
     private val input: BufferedInputStream,
-    private val output: BufferedOutputStream,
+    private val rawOutput: OutputStream,
     val key: ByteArray,
     val viaCleanIp: Boolean,
-    val routeLabel: String,
-    private val countAsActiveTunnel: Boolean
+    val routeLabel: String
 ) {
     private val closed = AtomicBoolean(false)
+    private val countedAsTunnel = AtomicBoolean(false)
     private val writeLock = Any()
-    private var txFrameBuf = ByteArray(14 + AmirProtocol.MAX_CHUNK)
+    // Start small (16 KB) to avoid 256 KB heap churn on control connections; grows up to MAX_CHUNK+14 on demand
+    private var txFrameBuf = ByteArray(16_384)
 
-    init {
-        if (countAsActiveTunnel) {
+    internal fun markActiveTunnel() {
+        if (!closed.get() && countedAsTunnel.compareAndSet(false, true)) {
             VpnStateStore.onTunnelOpened(routeLabel)
         }
     }
@@ -55,7 +56,7 @@ class DirectAmirSession(
 
     /**
      * Encrypts plaintext with AMIR key + RFC 6455 mask in a single pass and writes directly
-     * to BoringSSL/kernel socket. Blocks naturally on kernel TCP backpressure.
+     * into BoringSSL/kernel socket with zero intermediate BufferedOutputStream copy.
      */
     fun sendPlaintext(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): Boolean {
         if (closed.get() || length <= 0) return false
@@ -82,14 +83,7 @@ class DirectAmirSession(
         return true
     }
 
-    /**
-     * Reads the next complete binary WebSocket message, decrypts AMIR XOR in-place,
-     * and returns the plaintext ByteArray (or null on clean close/EOF).
-     * Automatically answers server PING frames with PONG.
-     */
-    fun readPlaintext(): ByteArray? {
-        return readBinaryMessage(decryptWithKey = key)
-    }
+    fun readPlaintext(): ByteArray? = readBinaryMessage(decryptWithKey = key)
 
     internal fun sendRawBinary(payload: ByteArray) {
         writeFrameLocked(
@@ -101,9 +95,7 @@ class DirectAmirSession(
         )
     }
 
-    internal fun readRawBinary(): ByteArray? {
-        return readBinaryMessage(decryptWithKey = null)
-    }
+    internal fun readRawBinary(): ByteArray? = readBinaryMessage(decryptWithKey = null)
 
     private fun writeFrameLocked(
         opcode: Int,
@@ -121,7 +113,8 @@ class DirectAmirSession(
             }
             val totalLen = headerLen + length
             if (txFrameBuf.size < totalLen) {
-                txFrameBuf = ByteArray(totalLen)
+                val targetSize = maxOf(totalLen, minOf(txFrameBuf.size * 2, 14 + AmirProtocol.MAX_CHUNK))
+                txFrameBuf = ByteArray(targetSize)
             }
             val buf = txFrameBuf
             buf[0] = (0x80 or (opcode and 0x0F)).toByte()
@@ -167,8 +160,8 @@ class DirectAmirSession(
                     m3 = m3
                 )
             }
-            output.write(buf, 0, totalLen)
-            output.flush()
+            // Single direct write into SSLSocket (no redundant BufferedOutputStream memcpy)
+            rawOutput.write(buf, 0, totalLen)
         }
     }
 
@@ -220,15 +213,11 @@ class DirectAmirSession(
             }
 
             when (opcode) {
-                0x8 -> { // Close
-                    return null
-                }
+                0x8 -> return null // Close
                 0x9 -> { // Ping -> reply Pong
-                    runCatching {
-                        writeFrameLocked(0xA, payload, 0, payloadLen, null)
-                    }
+                    runCatching { writeFrameLocked(0xA, payload, 0, payloadLen, null) }
                 }
-                0xA -> { // Pong -> ignore
+                0xA -> { // Pong
                 }
                 0x2, 0x0 -> { // Binary or Continuation
                     if (fin && fragmented == null) {
@@ -251,9 +240,6 @@ class DirectAmirSession(
                             return full
                         }
                     }
-                }
-                else -> {
-                    // Text or unknown opcode; ignore payload
                 }
             }
         }
@@ -278,7 +264,7 @@ class DirectAmirSession(
     fun close() {
         if (closed.compareAndSet(false, true)) {
             runCatching { socket.close() }
-            if (countAsActiveTunnel) {
+            if (countedAsTunnel.compareAndSet(true, false)) {
                 VpnStateStore.onTunnelClosed()
             }
         }
@@ -286,10 +272,10 @@ class DirectAmirSession(
 }
 
 /**
- * Direct BoringSSL dialer matching main.rs:
+ * Direct BoringSSL dialer matching Rust main.rs:
  * - Tries CLEAN_IP first (with SNI & Host = WORKER_HOST), falls back to WORKER_URL on failure
- * - Shared SSLContext enables automatic BoringSSL TLS session resumption (1-RTT reconnects)
- * - Zero idle connection spam, zero OkHttp overhead, full Linux TCP autotuning
+ * - Shared SSLContext enables automatic BoringSSL TLS 1.3 session resumption (1-RTT reconnects)
+ * - Zero duplicate allocations, direct SSLSocket writes, full Linux TCP autotuning
  */
 class DirectAmirDialer(
     private val socketProtector: ((Socket) -> Boolean)? = null
@@ -298,9 +284,8 @@ class DirectAmirDialer(
         private const val CLEAN_CONNECT_TIMEOUT_MS = 5_000
         private const val DIRECT_CONNECT_TIMEOUT_MS = 8_000
         private const val ACK_TIMEOUT_MS = 8_000
+        private const val INPUT_BUFFER_BYTES = 65_536
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        private const val USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
 
     private val sslSocketFactory: SSLSocketFactory = SSLContext.getInstance("TLS").apply {
@@ -375,26 +360,19 @@ class DirectAmirDialer(
         }
     }
 
+    /**
+     * Measures true end-to-end AMIR tunnel latency using 8.8.8.8:443 (never blocked by Cloudflare
+     * Workers' self-IP egress filter, unlike 1.1.1.1).
+     */
     fun measureLatency(profile: VpnProfile): Result<PingResult> {
         return runCatching {
-            val primaryHost = profile.dnsServer.trim().ifEmpty { VpnProfile.DEFAULT_DNS }
             val start = System.currentTimeMillis()
-            val session = try {
-                openTunnel(
-                    profile = profile,
-                    targetHost = primaryHost,
-                    targetPort = 443,
-                    countAsActiveTunnel = false
-                )
-            } catch (primaryErr: Exception) {
-                if (primaryHost == "8.8.8.8") throw primaryErr
-                openTunnel(
-                    profile = profile,
-                    targetHost = "8.8.8.8",
-                    targetPort = 443,
-                    countAsActiveTunnel = false
-                )
-            }
+            val session = openTunnel(
+                profile = profile,
+                targetHost = "8.8.8.8",
+                targetPort = 443,
+                countAsActiveTunnel = false
+            )
             val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
             val viaClean = session.viaCleanIp
             val route = session.routeLabel
@@ -439,6 +417,7 @@ class DirectAmirDialer(
             if (isTls) {
                 val sslSocket = sslSocketFactory.createSocket(rawSocket, sniHost, port, true) as SSLSocket
                 activeSocket = sslSocket
+                sslSocket.tcpNoDelay = true
                 sslSocket.soTimeout = connectTimeoutMs
                 val params = sslSocket.sslParameters
                 if (AmirProtocol.parseIpv4Literal(sniHost) == null && AmirProtocol.parseIpv6Literal(sniHost) == null) {
@@ -452,14 +431,14 @@ class DirectAmirDialer(
                 sslSocket.startHandshake()
             }
 
-            val input = BufferedInputStream(activeSocket.getInputStream(), AmirProtocol.MAX_CHUNK)
-            val output = BufferedOutputStream(activeSocket.getOutputStream(), AmirProtocol.MAX_CHUNK)
+            val input = BufferedInputStream(activeSocket.getInputStream(), INPUT_BUFFER_BYTES)
+            val rawOutput = activeSocket.getOutputStream()
 
-            // RFC 6455 HTTP/1.1 WebSocket Upgrade
+            // Minimal RFC 6455 HTTP/1.1 Upgrade matching tokio-tungstenite in main.rs
             val wsKeyBytes = ByteArray(16).also { ThreadLocalRandom.current().nextBytes(it) }
             val wsKey = Base64.encodeToString(wsKeyBytes, Base64.NO_WRAP)
             val hostHeader = if ((isTls && port == 443) || (!isTls && port == 80)) sniHost else "$sniHost:$port"
-            val req = buildString {
+            val req = buildString(256) {
                 append("GET ").append(pathAndQuery).append(" HTTP/1.1\r\n")
                 append("Host: ").append(hostHeader).append("\r\n")
                 append("Upgrade: websocket\r\n")
@@ -467,11 +446,10 @@ class DirectAmirDialer(
                 append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
                 append("Sec-WebSocket-Version: 13\r\n")
                 append("Sec-WebSocket-Protocol: ").append(subprotocol).append("\r\n")
-                append("User-Agent: ").append(USER_AGENT).append("\r\n")
                 append("\r\n")
             }
-            output.write(req.toByteArray(Charsets.US_ASCII))
-            output.flush()
+            rawOutput.write(req.toByteArray(Charsets.US_ASCII))
+            rawOutput.flush()
 
             val statusLine = readHttpLine(input)
                 ?: throw IOException("Empty WebSocket upgrade response")
@@ -495,16 +473,15 @@ class DirectAmirDialer(
                 throw IOException("Invalid Sec-WebSocket-Accept header")
             }
 
-            // AMIR Init + HMAC ACK handshake (exact match to main.rs)
+            // Single DirectAmirSession allocation reused for handshake + streaming
             val initFrame = AmirProtocol.buildInitFrame(uuid, targetHost, targetPort)
             val session = DirectAmirSession(
                 socket = activeSocket,
                 input = input,
-                output = output,
+                rawOutput = rawOutput,
                 key = initFrame.key,
                 viaCleanIp = viaCleanIp,
-                routeLabel = routeLabel,
-                countAsActiveTunnel = false
+                routeLabel = routeLabel
             )
             activeSocket.soTimeout = ACK_TIMEOUT_MS
             session.sendRawBinary(initFrame.payload)
@@ -514,17 +491,11 @@ class DirectAmirDialer(
                 throw IOException("Invalid AMIR HMAC ACK")
             }
 
-            // Switch to infinite read timeout for active tunnel
             activeSocket.soTimeout = 0
-            return DirectAmirSession(
-                socket = activeSocket,
-                input = input,
-                output = output,
-                key = initFrame.key,
-                viaCleanIp = viaCleanIp,
-                routeLabel = routeLabel,
-                countAsActiveTunnel = countAsActiveTunnel
-            )
+            if (countAsActiveTunnel) {
+                session.markActiveTunnel()
+            }
+            return session
         } catch (e: Exception) {
             runCatching { activeSocket.close() }
             runCatching { rawSocket.close() }

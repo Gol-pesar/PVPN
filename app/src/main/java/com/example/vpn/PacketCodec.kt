@@ -245,6 +245,37 @@ object PacketCodec {
         return out
     }
 
+    /**
+     * Builds a 0ms RFC 1035 DNS A-record response pointing directly to a Fake-IP (198.18.x.x),
+     * letting the VPN tunnel dial the Worker directly by domain name (identical to SOCKS5).
+     */
+    fun buildDnsFakeIpResponse(
+        query: ByteArray,
+        questionEndOffset: Int,
+        ipv4: Int,
+        ttlSeconds: Int = 1
+    ): ByteArray {
+        val qEnd = minOf(questionEndOffset, query.size)
+        val out = ByteArray(qEnd + 16)
+        System.arraycopy(query, 0, out, 0, qEnd)
+        val rd = query[2].toInt() and 0x01
+        out[2] = (0x80 or rd).toByte() // QR=1, Opcode=0, RD preserved
+        out[3] = 0x80.toByte() // RA=1, RCODE=0 (NOERROR)
+        writeShort(out, 4, 1) // QDCOUNT=1
+        writeShort(out, 6, 1) // ANCOUNT=1
+        writeShort(out, 8, 0) // NSCOUNT=0
+        writeShort(out, 10, 0) // ARCOUNT=0
+        // Answer RR: pointer to QNAME at offset 12 (0xC00C)
+        out[qEnd] = 0xC0.toByte()
+        out[qEnd + 1] = 0x0C.toByte()
+        writeShort(out, qEnd + 2, 1) // TYPE=A
+        writeShort(out, qEnd + 4, 1) // CLASS=IN
+        writeInt(out, qEnd + 6, ttlSeconds)
+        writeShort(out, qEnd + 10, 4) // RDLENGTH=4
+        writeInt(out, qEnd + 12, ipv4)
+        return out
+    }
+
     fun patchDnsTransactionId(response: ByteArray, txId: Int): ByteArray {
         if (response.size < 2) return response
         val copy = response.copyOf()

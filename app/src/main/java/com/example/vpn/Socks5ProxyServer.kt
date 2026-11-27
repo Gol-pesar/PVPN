@@ -4,11 +4,6 @@ import com.example.data.VpnStateStore
 import com.example.model.LogLevel
 import com.example.model.VpnProfile
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -17,49 +12,71 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Local SOCKS5 server (127.0.0.1:<socksPort>, default 40446) matching main.rs 1:1,
- * powered directly by DirectAmirDialer (BoringSSL + RFC 6455).
+ * Unbounded cached-thread-pool SOCKS5 server on 127.0.0.1:<socksPort> (default 40446),
+ * matching Rust main.rs 1:1 with zero Dispatchers.IO 64-thread starvation.
  */
 class Socks5ProxyServer(
     private val profile: VpnProfile,
     private val dialer: DirectAmirDialer,
-    private val scope: CoroutineScope
+    @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope
 ) {
     companion object {
         private const val HANDSHAKE_TIMEOUT_MS = 5_000
+        private const val LOCAL_BUF_BYTES = 65_536
     }
 
     private var serverSocket: ServerSocket? = null
-    private var acceptJob: Job? = null
+    private var acceptThread: Thread? = null
+    private var executor: ExecutorService? = null
     private val running = AtomicBoolean(false)
+    private val threadCounter = AtomicInteger(1)
 
     val listenEndpoint: String
         get() = "127.0.0.1:${profile.socksPort}"
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
+        val pool = Executors.newCachedThreadPool(ThreadFactory { r ->
+            Thread(r, "palang-socks-${threadCounter.getAndIncrement()}").apply { isDaemon = true }
+        })
+        executor = pool
+
         val ss = ServerSocket().apply {
             reuseAddress = true
-            bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), profile.socksPort))
+            bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), profile.socksPort), 256)
         }
         serverSocket = ss
-        VpnStateStore.log(LogLevel.SUCCESS, "SOCKS5", "Listening on $listenEndpoint")
+        VpnStateStore.log(LogLevel.SUCCESS, "SOCKS5", "Listening on $listenEndpoint (direct Telegram-ready)")
 
-        acceptJob = scope.launch(Dispatchers.IO) {
-            while (isActive && running.get()) {
+        acceptThread = Thread({
+            while (running.get()) {
                 val client = try {
                     ss.accept()
                 } catch (_: IOException) {
                     if (!running.get()) break
                     continue
                 }
-                launch(Dispatchers.IO) {
-                    handleClient(client)
+                if (!running.get()) {
+                    runCatching { client.close() }
+                    break
+                }
+                runCatching {
+                    pool.execute { handleClient(client, pool) }
+                }.onFailure {
+                    runCatching { client.close() }
                 }
             }
+        }, "palang-socks-accept").apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -67,19 +84,21 @@ class Socks5ProxyServer(
         if (!running.compareAndSet(true, false)) return
         runCatching { serverSocket?.close() }
         serverSocket = null
-        acceptJob?.cancel()
-        acceptJob = null
+        acceptThread?.interrupt()
+        acceptThread = null
+        executor?.shutdownNow()
+        executor = null
     }
 
-    private suspend fun handleClient(socket: Socket) {
+    private fun handleClient(socket: Socket, pool: ExecutorService) {
         var session: DirectAmirSession? = null
         try {
             socket.tcpNoDelay = true
             socket.keepAlive = true
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
-            val rawIn = BufferedInputStream(socket.getInputStream(), AmirProtocol.MAX_CHUNK)
+            val rawIn = BufferedInputStream(socket.getInputStream(), LOCAL_BUF_BYTES)
             val dataIn = DataInputStream(rawIn)
-            val rawOut = BufferedOutputStream(socket.getOutputStream(), AmirProtocol.MAX_CHUNK)
+            val rawOut = BufferedOutputStream(socket.getOutputStream(), LOCAL_BUF_BYTES)
 
             val target = socks5Handshake(dataIn, rawOut) ?: return
             socket.soTimeout = 0
@@ -91,45 +110,48 @@ class Socks5ProxyServer(
             rawOut.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
             rawOut.flush()
 
-            coroutineScope {
-                val up = launch(Dispatchers.IO) {
-                    val buf = ByteArray(AmirProtocol.MAX_CHUNK)
-                    try {
-                        while (isActive && activeSession.isOpen) {
-                            val n = rawIn.read(buf)
-                            if (n <= 0) break
-                            if (!activeSession.sendPlaintext(buf, 0, n)) break
-                        }
-                    } catch (_: IOException) {
-                    } finally {
-                        activeSession.close()
-                    }
-                }
+            val done = CountDownLatch(2)
 
-                val down = launch(Dispatchers.IO) {
-                    var pendingFlush = 0
-                    val flushThreshold = AmirProtocol.MAX_CHUNK / 2
-                    try {
-                        while (isActive && activeSession.isOpen) {
-                            val data = activeSession.readPlaintext() ?: break
-                            if (data.isEmpty()) continue
-                            rawOut.write(data)
-                            pendingFlush += data.size
-                            if (pendingFlush >= flushThreshold || !activeSession.hasBufferedInput()) {
-                                rawOut.flush()
-                                pendingFlush = 0
-                            }
-                        }
-                    } catch (_: IOException) {
-                    } finally {
-                        runCatching { rawOut.flush() }
-                        runCatching { socket.shutdownOutput() }
+            // Upstream: local TCP -> AMIR WebSocket (reads up to MAX_CHUNK per syscall)
+            pool.execute {
+                val buf = ByteArray(AmirProtocol.MAX_CHUNK)
+                try {
+                    while (running.get() && activeSession.isOpen) {
+                        val n = rawIn.read(buf)
+                        if (n <= 0) break
+                        if (!activeSession.sendPlaintext(buf, 0, n)) break
                     }
+                } catch (_: IOException) {
+                } finally {
+                    activeSession.close()
+                    done.countDown()
                 }
-
-                up.join()
-                down.join()
             }
+
+            // Downstream: AMIR WebSocket -> local TCP (hybrid flush: 0ms interactive + batched bulk)
+            pool.execute {
+                var pendingFlush = 0
+                val flushThreshold = AmirProtocol.MAX_CHUNK / 2
+                try {
+                    while (running.get() && activeSession.isOpen) {
+                        val data = activeSession.readPlaintext() ?: break
+                        if (data.isEmpty()) continue
+                        rawOut.write(data)
+                        pendingFlush += data.size
+                        if (pendingFlush >= flushThreshold || !activeSession.hasBufferedInput()) {
+                            rawOut.flush()
+                            pendingFlush = 0
+                        }
+                    }
+                } catch (_: IOException) {
+                } finally {
+                    runCatching { rawOut.flush() }
+                    runCatching { socket.shutdownOutput() }
+                    done.countDown()
+                }
+            }
+
+            done.await()
         } catch (_: Exception) {
         } finally {
             session?.close()

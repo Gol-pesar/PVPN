@@ -192,4 +192,25 @@ class AmirEngineTest {
         assertEquals(1500, com.example.vpn.TunBridge.TUN_MTU)
         assertEquals(262_144, AmirProtocol.MAX_CHUNK)
     }
+
+    @Test
+    fun `packetCodec builds valid 0ms Fake-IP DNS A response`() {
+        // Minimal DNS query for "example.com" (Type A=1, Class IN=1)
+        val query = byteArrayOf(
+            0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+            3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(), 0,
+            0x00, 0x01, 0x00, 0x01
+        )
+        val q = PacketCodec.parseDnsQuestion(query)
+        assertNotNull(q)
+        assertEquals("example.com", q!!.qName)
+        assertEquals(1, q.qType)
+
+        val fakeIp = (198 shl 24) or (18 shl 16) or (0 shl 8) or 42
+        val resp = PacketCodec.buildDnsFakeIpResponse(query, q.questionEndOffset, fakeIp, ttlSeconds = 1)
+        val records = PacketCodec.extractDnsARecords(resp)
+        assertEquals(1, records.size)
+        assertEquals("198.18.0.42" to "example.com", records[0])
+    }
 }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bolt
@@ -95,7 +96,8 @@ fun HomeScreen(
     onRequestBatteryExempt: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onDismissUpdate: () -> Unit,
-    onOpenConfigs: () -> Unit
+    onOpenConfigs: () -> Unit,
+    onOpenTelegramSocks: (Int) -> Unit
 ) {
     val connectedColor = if (isDark) StatusConnectedDark else StatusConnectedLight
     val connectingColor = if (isDark) StatusConnectingDark else StatusConnectingLight
@@ -303,6 +305,25 @@ fun HomeScreen(
                         .weight(1f)
                         .testTag("mode_socks5_chip")
                 )
+            }
+
+            if (isConnected) {
+                val socksPort = activeProfile?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT
+                FilledTonalButton(
+                    onClick = { onOpenTelegramSocks(socksPort) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("telegram_socks5_button"),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = strings.connectTelegramSocksAction,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("${strings.connectTelegramSocksAction} (:$socksPort)")
+                }
             }
 
             // Live Speed Telemetry Cards

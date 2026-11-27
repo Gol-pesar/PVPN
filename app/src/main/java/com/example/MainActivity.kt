@@ -312,7 +312,19 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 },
                                 onOpenUpdateDialog = { showUpdateDialog = true },
                                 onDismissUpdate = { vm.dismissUpdateBanner() },
-                                onOpenConfigs = { selectedTab = 1 }
+                                onOpenConfigs = { selectedTab = 1 },
+                                onOpenTelegramSocks = { port ->
+                                    val tgUri = Uri.parse("tg://socks?server=127.0.0.1&port=$port")
+                                    val opened = runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, tgUri))
+                                    }.isSuccess
+                                    if (!opened) {
+                                        copyToClipboard(context, "127.0.0.1:$port")
+                                        uiScope.launch {
+                                            snackbar.showSnackbar("${strings.telegramNotFoundToast}: 127.0.0.1:$port")
+                                        }
+                                    }
+                                }
                             )
 
                             1 -> ConfigsScreen(
