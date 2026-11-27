@@ -1,0 +1,198 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AppLang
+import com.example.model.PerAppMode
+import com.example.model.ThemePref
+import com.example.model.TunnelMode
+import com.example.model.VpnProfile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.vpnPrefsDataStore by preferencesDataStore(name = "palang_vpn_fresh_v1")
+
+data class StoredSettings(
+    val profiles: List<VpnProfile> = listOf(VpnProfile.DEFAULT_FROM_SPEC),
+    val activeProfileId: String = VpnProfile.DEFAULT_FROM_SPEC.id,
+    val tunnelMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5,
+    val perAppMode: PerAppMode = PerAppMode.ALL,
+    val perAppPackages: Set<String> = emptySet(),
+    val themePref: ThemePref = ThemePref.LIGHT,
+    val lang: AppLang = AppLang.FA
+) {
+    val activeProfile: VpnProfile?
+        get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
+}
+
+class VpnPrefsRepo(private val context: Context) {
+
+    private object Keys {
+        val PROFILES_JSON = stringPreferencesKey("profiles_json")
+        val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
+        val TUNNEL_MODE = stringPreferencesKey("tunnel_mode")
+        val PER_APP_MODE = stringPreferencesKey("per_app_mode")
+        val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
+        val THEME_PREF = stringPreferencesKey("theme_pref")
+        val LANG = stringPreferencesKey("lang")
+    }
+
+    val settingsFlow: Flow<StoredSettings> = context.vpnPrefsDataStore.data.map { decode(it) }
+
+    suspend fun getCurrentSettings(): StoredSettings = settingsFlow.first()
+
+    suspend fun saveProfile(profile: VpnProfile, setActive: Boolean = true) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val list = current.profiles.toMutableList()
+            val idx = list.indexOfFirst { it.id == profile.id }
+            if (idx >= 0) list[idx] = profile else list.add(0, profile)
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(list)
+            if (setActive || current.activeProfileId.isBlank()) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = profile.id
+            }
+        }
+    }
+
+    suspend fun importProfiles(imported: List<VpnProfile>) {
+        if (imported.isEmpty()) return
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val list = current.profiles.toMutableList()
+            for (p in imported) {
+                list.add(0, p)
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(list)
+            prefs[Keys.ACTIVE_PROFILE_ID] = imported.first().id
+        }
+    }
+
+    suspend fun deleteProfile(profileId: String) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val remaining = current.profiles.filterNot { it.id == profileId }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(remaining)
+            if (current.activeProfileId == profileId) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = remaining.firstOrNull()?.id.orEmpty()
+            }
+        }
+    }
+
+    suspend fun setActiveProfile(profileId: String) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_PROFILE_ID] = profileId
+        }
+    }
+
+    suspend fun setTunnelMode(mode: TunnelMode) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.TUNNEL_MODE] = mode.id
+        }
+    }
+
+    suspend fun setPerAppProxy(mode: PerAppMode, packages: Set<String>) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.PER_APP_MODE] = mode.id
+            prefs[Keys.PER_APP_PACKAGES] = JSONArray(packages.sorted()).toString()
+        }
+    }
+
+    suspend fun setTheme(theme: ThemePref) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.THEME_PREF] = theme.id
+        }
+    }
+
+    suspend fun setLang(lang: AppLang) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.LANG] = lang.id
+        }
+    }
+
+    private fun decode(prefs: Preferences): StoredSettings {
+        val rawProfiles = prefs[Keys.PROFILES_JSON]
+        val profiles = if (rawProfiles == null) {
+            listOf(VpnProfile.DEFAULT_FROM_SPEC)
+        } else {
+            decodeProfiles(rawProfiles)
+        }
+        val activeId = prefs[Keys.ACTIVE_PROFILE_ID] ?: profiles.firstOrNull()?.id.orEmpty()
+        val rawPkgs = prefs[Keys.PER_APP_PACKAGES]
+        val pkgSet = buildSet {
+            if (!rawPkgs.isNullOrBlank()) {
+                runCatching {
+                    val arr = JSONArray(rawPkgs)
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }
+        }
+        return StoredSettings(
+            profiles = profiles,
+            activeProfileId = activeId,
+            tunnelMode = TunnelMode.fromId(prefs[Keys.TUNNEL_MODE]),
+            perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
+            perAppPackages = pkgSet,
+            themePref = ThemePref.fromId(prefs[Keys.THEME_PREF]),
+            lang = AppLang.fromId(prefs[Keys.LANG])
+        )
+    }
+
+    private fun encodeProfiles(profiles: List<VpnProfile>): String {
+        val arr = JSONArray()
+        for (p in profiles) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("uuid", p.uuid)
+                    put("workerHost", p.workerHost)
+                    put("workerUrl", p.workerUrl)
+                    put("cleanIp", p.cleanIp)
+                    put("useCleanIp", p.useCleanIp)
+                    put("socksPort", p.socksPort)
+                    put("subprotocol", p.subprotocol)
+                    put("dnsServer", p.dnsServer)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeProfiles(raw: String): List<VpnProfile> {
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val host = obj.optString("workerHost").trim()
+                    val url = obj.optString("workerUrl").trim()
+                    val uuid = obj.optString("uuid").trim()
+                    if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
+                    add(
+                        VpnProfile(
+                            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            name = obj.optString("name").ifBlank { "AMIR Config" },
+                            uuid = uuid,
+                            workerHost = host.ifEmpty { com.example.model.AmirConfigCodec.extractHost(url) },
+                            workerUrl = url.ifEmpty { "wss://$host/" },
+                            cleanIp = obj.optString("cleanIp").trim(),
+                            useCleanIp = obj.optBoolean("useCleanIp", true),
+                            socksPort = obj.optInt("socksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535),
+                            subprotocol = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO },
+                            dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+}

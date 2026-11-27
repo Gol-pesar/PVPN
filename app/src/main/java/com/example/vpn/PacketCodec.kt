@@ -1,10 +1,9 @@
 package com.example.vpn
 
-import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Pure-Kotlin IPv4 / TCP / UDP / ICMP / DNS packet parsing, crafting, and RFC 1071 checksum utilities.
+ * Compact, fast IPv4 / TCP / UDP / ICMP / DNS packet parser and serializer.
  */
 object PacketCodec {
     const val PROTO_ICMP = 1
@@ -17,7 +16,7 @@ object PacketCodec {
     const val TCP_PSH = 0x08
     const val TCP_ACK = 0x10
 
-    private val ipIdentification = AtomicInteger(1)
+    private val ipId = AtomicInteger(1)
 
     data class Ipv4Header(
         val ihlBytes: Int,
@@ -52,56 +51,49 @@ object PacketCodec {
         val transactionId: Int,
         val qName: String,
         val qType: Int,
-        val qClass: Int,
         val questionEndOffset: Int
     )
 
     fun parseIpv4Header(buf: ByteArray, length: Int): Ipv4Header? {
         if (length < 20) return null
         val verIhl = buf[0].toInt() and 0xFF
-        val version = verIhl ushr 4
-        if (version != 4) return null
+        if ((verIhl ushr 4) != 4) return null
         val ihlBytes = (verIhl and 0x0F) * 4
         if (ihlBytes < 20 || length < ihlBytes) return null
-
-        val totalLen = ((buf[2].toInt() and 0xFF) shl 8) or (buf[3].toInt() and 0xFF)
+        val totalLen = readUShort(buf, 2)
         if (totalLen < ihlBytes || totalLen > length) return null
-
-        val protocol = buf[9].toInt() and 0xFF
-        val srcIp = readInt(buf, 12)
-        val dstIp = readInt(buf, 16)
-        return Ipv4Header(ihlBytes, totalLen, protocol, srcIp, dstIp)
+        return Ipv4Header(
+            ihlBytes = ihlBytes,
+            totalLength = totalLen,
+            protocol = buf[9].toInt() and 0xFF,
+            srcIp = readInt(buf, 12),
+            dstIp = readInt(buf, 16)
+        )
     }
 
     fun parseTcp(buf: ByteArray, ip: Ipv4Header): TcpPacket? {
         val off = ip.ihlBytes
         if (ip.totalLength < off + 20) return null
-        val srcPort = readUShort(buf, off)
-        val dstPort = readUShort(buf, off + 2)
-        val seqNum = readUInt(buf, off + 4)
-        val ackNum = readUInt(buf, off + 8)
-        val dataOffBytes = (((buf[off + 12].toInt() and 0xFF) ushr 4) * 4)
-        if (dataOffBytes < 20 || ip.totalLength < off + dataOffBytes) return null
+        val dataOff = ((buf[off + 12].toInt() and 0xFF) ushr 4) * 4
+        if (dataOff < 20 || ip.totalLength < off + dataOff) return null
         val flags = buf[off + 13].toInt() and 0xFF
-        val window = readUShort(buf, off + 14)
-        val windowScaleOption = if ((flags and TCP_SYN) != 0 && dataOffBytes > 20) {
-            parseTcpWindowScale(buf, off + 20, off + dataOffBytes)
+        val wscale = if ((flags and TCP_SYN) != 0 && dataOff > 20) {
+            parseTcpWindowScale(buf, off + 20, off + dataOff)
         } else {
             null
         }
-        val payloadOffset = off + dataOffBytes
-        val payloadLength = ip.totalLength - payloadOffset
+        val payloadOff = off + dataOff
         return TcpPacket(
             ip = ip,
-            srcPort = srcPort,
-            dstPort = dstPort,
-            seqNum = seqNum,
-            ackNum = ackNum,
+            srcPort = readUShort(buf, off),
+            dstPort = readUShort(buf, off + 2),
+            seqNum = readUInt(buf, off + 4),
+            ackNum = readUInt(buf, off + 8),
             flags = flags,
-            window = window,
-            windowScaleOption = windowScaleOption,
-            payloadOffset = payloadOffset,
-            payloadLength = payloadLength
+            window = readUShort(buf, off + 14),
+            windowScaleOption = wscale,
+            payloadOffset = payloadOff,
+            payloadLength = ip.totalLength - payloadOff
         )
     }
 
@@ -109,7 +101,7 @@ object PacketCodec {
         var idx = start
         while (idx < end) {
             val kind = buf[idx].toInt() and 0xFF
-            if (kind == 0) break // End of options
+            if (kind == 0) break
             if (kind == 1) {
                 idx++
                 continue
@@ -128,14 +120,12 @@ object PacketCodec {
     fun parseUdp(buf: ByteArray, ip: Ipv4Header): UdpPacket? {
         val off = ip.ihlBytes
         if (ip.totalLength < off + 8) return null
-        val srcPort = readUShort(buf, off)
-        val dstPort = readUShort(buf, off + 2)
         val udpLen = readUShort(buf, off + 4)
         if (udpLen < 8 || off + udpLen > ip.totalLength) return null
         return UdpPacket(
             ip = ip,
-            srcPort = srcPort,
-            dstPort = dstPort,
+            srcPort = readUShort(buf, off),
+            dstPort = readUShort(buf, off + 2),
             payloadOffset = off + 8,
             payloadLength = udpLen - 8
         )
@@ -156,9 +146,9 @@ object PacketCodec {
         mssOption: Int? = null,
         windowScaleOption: Int? = null
     ): ByteArray {
-        val optionsLen = (if (mssOption != null) 4 else 0) + (if (windowScaleOption != null) 4 else 0)
-        val tcpHeaderLen = 20 + optionsLen
-        val totalLen = 20 + tcpHeaderLen + payloadLength
+        val optLen = (if (mssOption != null) 4 else 0) + (if (windowScaleOption != null) 4 else 0)
+        val tcpLen = 20 + optLen
+        val totalLen = 20 + tcpLen + payloadLength
         val out = ByteArray(totalLen)
 
         writeIpv4Header(out, totalLen, PROTO_TCP, srcIp, dstIp)
@@ -168,30 +158,29 @@ object PacketCodec {
         writeShort(out, off + 2, dstPort)
         writeInt(out, off + 4, seqNum.toInt())
         writeInt(out, off + 8, ackNum.toInt())
-        out[off + 12] = ((tcpHeaderLen / 4) shl 4).toByte()
+        out[off + 12] = ((tcpLen / 4) shl 4).toByte()
         out[off + 13] = (flags and 0xFF).toByte()
         writeShort(out, off + 14, window.coerceIn(0, 65535))
 
         var optPos = off + 20
         if (mssOption != null) {
-            out[optPos] = 2 // Kind = MSS
-            out[optPos + 1] = 4 // Length = 4
+            out[optPos] = 2
+            out[optPos + 1] = 4
             writeShort(out, optPos + 2, mssOption)
             optPos += 4
         }
         if (windowScaleOption != null) {
-            out[optPos] = 1 // NOP padding for 4-byte alignment
-            out[optPos + 1] = 3 // Kind = Window Scale
-            out[optPos + 2] = 3 // Length = 3
+            out[optPos] = 1
+            out[optPos + 1] = 3
+            out[optPos + 2] = 3
             out[optPos + 3] = windowScaleOption.coerceIn(0, 14).toByte()
         }
 
         if (payloadLength > 0) {
-            System.arraycopy(payload, payloadOffset, out, off + tcpHeaderLen, payloadLength)
+            System.arraycopy(payload, payloadOffset, out, off + tcpLen, payloadLength)
         }
-
-        val tcpChecksum = transportChecksum(srcIp, dstIp, PROTO_TCP, out, off, tcpHeaderLen + payloadLength)
-        writeShort(out, off + 16, tcpChecksum)
+        val csum = transportChecksum(srcIp, dstIp, PROTO_TCP, out, off, tcpLen + payloadLength)
+        writeShort(out, off + 16, csum)
         return out
     }
 
@@ -205,69 +194,50 @@ object PacketCodec {
         val udpLen = 8 + payload.size
         val totalLen = 20 + udpLen
         val out = ByteArray(totalLen)
-
         writeIpv4Header(out, totalLen, PROTO_UDP, srcIp, dstIp)
-
         val off = 20
         writeShort(out, off, srcPort)
         writeShort(out, off + 2, dstPort)
         writeShort(out, off + 4, udpLen)
         System.arraycopy(payload, 0, out, off + 8, payload.size)
-
-        val udpChecksum = transportChecksum(srcIp, dstIp, PROTO_UDP, out, off, udpLen)
-        writeShort(out, off + 6, if (udpChecksum == 0) 0xFFFF else udpChecksum)
+        val csum = transportChecksum(srcIp, dstIp, PROTO_UDP, out, off, udpLen)
+        writeShort(out, off + 6, if (csum == 0) 0xFFFF else csum)
         return out
     }
 
-    /**
-     * Builds an ICMP Destination Unreachable / Port Unreachable (Type 3, Code 3) reply.
-     * Causes QUIC (UDP 443) clients like Chrome/YouTube to immediately fall back to TCP 443
-     * instead of stalling for 10-30 seconds on UDP timeouts.
-     */
-    fun buildIcmpPortUnreachable(originalPacket: ByteArray, ip: Ipv4Header): ByteArray {
-        val quotedLen = minOf(ip.ihlBytes + 8, ip.totalLength, originalPacket.size)
-        val icmpLen = 8 + quotedLen
+    fun buildIcmpPortUnreachable(original: ByteArray, ip: Ipv4Header): ByteArray {
+        val quoted = minOf(ip.ihlBytes + 8, ip.totalLength, original.size)
+        val icmpLen = 8 + quoted
         val totalLen = 20 + icmpLen
         val out = ByteArray(totalLen)
-
         writeIpv4Header(out, totalLen, PROTO_ICMP, srcIp = ip.dstIp, dstIp = ip.srcIp)
-
         val off = 20
-        out[off] = 3 // Type: Destination Unreachable
-        out[off + 1] = 3 // Code: Port Unreachable
-        // Checksum at off+2..3, unused 4 bytes at off+4..7
-        System.arraycopy(originalPacket, 0, out, off + 8, quotedLen)
-
-        val icmpCsum = checksum(out, off, icmpLen)
-        writeShort(out, off + 2, icmpCsum)
+        out[off] = 3
+        out[off + 1] = 3
+        System.arraycopy(original, 0, out, off + 8, quoted)
+        writeShort(out, off + 2, checksum(out, off, icmpLen))
         return out
     }
 
     fun parseDnsQuestion(dns: ByteArray): DnsQuestion? {
-        if (dns.size < 12) return null
-        val txId = readUShort(dns, 0)
-        val qdCount = readUShort(dns, 4)
-        if (qdCount < 1) return null
+        if (dns.size < 12 || readUShort(dns, 4) < 1) return null
         val pos = intArrayOf(12)
         val name = readDnsName(dns, pos) ?: return null
         if (pos[0] + 4 > dns.size) return null
-        val qType = readUShort(dns, pos[0])
-        val qClass = readUShort(dns, pos[0] + 2)
-        return DnsQuestion(txId, name, qType, qClass, pos[0] + 4)
+        return DnsQuestion(
+            transactionId = readUShort(dns, 0),
+            qName = name,
+            qType = readUShort(dns, pos[0]),
+            questionEndOffset = pos[0] + 4
+        )
     }
 
-    /**
-     * Builds an empty NOERROR DNS response (used for AAAA IPv6 queries in IPv4-only VPN mode
-     * so Android apps use IPv4 through the TUN instead of leaking/stalling on IPv6).
-     */
     fun buildEmptyDnsNoErrorResponse(query: ByteArray, questionEndOffset: Int): ByteArray {
         val len = minOf(questionEndOffset, query.size)
         val out = query.copyOf(len)
-        // Flags: QR=1, RD preserved, RA=1, RCODE=0
-        val reqRd = query[2].toInt() and 0x01
-        out[2] = (0x80 or reqRd).toByte()
+        val rd = query[2].toInt() and 0x01
+        out[2] = (0x80 or rd).toByte()
         out[3] = 0x80.toByte()
-        // QDCOUNT = 1, ANCOUNT = 0, NSCOUNT = 0, ARCOUNT = 0
         writeShort(out, 4, 1)
         writeShort(out, 6, 0)
         writeShort(out, 8, 0)
@@ -282,45 +252,38 @@ object PacketCodec {
         return copy
     }
 
-    /**
-     * Parses a DNS response to extract IPv4 (A record) -> domain mappings for domain-aware tunneling.
-     */
     fun extractDnsARecords(dns: ByteArray): List<Pair<String, String>> {
         if (dns.size < 12) return emptyList()
         val qdCount = readUShort(dns, 4)
         val anCount = readUShort(dns, 6)
         if (qdCount == 0 || anCount == 0) return emptyList()
 
-        val results = mutableListOf<Pair<String, String>>()
+        val out = mutableListOf<Pair<String, String>>()
         val pos = intArrayOf(12)
-
-        var primaryQuestionName: String? = null
+        var primaryName: String? = null
         for (q in 0 until qdCount) {
-            val name = readDnsName(dns, pos) ?: return results
-            if (q == 0) primaryQuestionName = name
-            if (pos[0] + 4 > dns.size) return results
-            pos[0] += 4 // QTYPE + QCLASS
+            val name = readDnsName(dns, pos) ?: return out
+            if (q == 0) primaryName = name
+            if (pos[0] + 4 > dns.size) return out
+            pos[0] += 4
         }
-
         for (a in 0 until anCount) {
             val recName = readDnsName(dns, pos) ?: break
             if (pos[0] + 10 > dns.size) break
             val type = readUShort(dns, pos[0])
             val clazz = readUShort(dns, pos[0] + 2)
-            val rdLength = readUShort(dns, pos[0] + 8)
+            val rdLen = readUShort(dns, pos[0] + 8)
             pos[0] += 10
-            if (pos[0] + rdLength > dns.size) break
-            if (type == 1 && clazz == 1 && rdLength == 4) {
+            if (pos[0] + rdLen > dns.size) break
+            if (type == 1 && clazz == 1 && rdLen == 4) {
                 val ip = "${dns[pos[0]].toInt() and 0xFF}.${dns[pos[0] + 1].toInt() and 0xFF}." +
                     "${dns[pos[0] + 2].toInt() and 0xFF}.${dns[pos[0] + 3].toInt() and 0xFF}"
-                val domain = primaryQuestionName ?: recName
-                if (domain.isNotBlank()) {
-                    results.add(ip to domain)
-                }
+                val domain = primaryName ?: recName
+                if (domain.isNotBlank()) out.add(ip to domain)
             }
-            pos[0] += rdLength
+            pos[0] += rdLen
         }
-        return results
+        return out
     }
 
     private fun readDnsName(dns: ByteArray, pos: IntArray): String? {
@@ -354,70 +317,67 @@ object PacketCodec {
     fun ipToString(ip: Int): String =
         "${(ip ushr 24) and 0xFF}.${(ip ushr 16) and 0xFF}.${(ip ushr 8) and 0xFF}.${ip and 0xFF}"
 
-    private fun writeIpv4Header(buf: ByteArray, totalLen: Int, protocol: Int, srcIp: Int, dstIp: Int) {
-        buf[0] = 0x45 // Version 4, IHL 5 (20 bytes)
-        buf[1] = 0x00 // DSCP/ECN
+    private fun writeIpv4Header(buf: ByteArray, totalLen: Int, proto: Int, srcIp: Int, dstIp: Int) {
+        buf[0] = 0x45
+        buf[1] = 0x00
         writeShort(buf, 2, totalLen)
-        writeShort(buf, 4, ipIdentification.getAndIncrement() and 0xFFFF)
-        buf[6] = 0x40 // Don't Fragment
+        writeShort(buf, 4, ipId.getAndIncrement() and 0xFFFF)
+        buf[6] = 0x40
         buf[7] = 0x00
-        buf[8] = 64 // TTL
-        buf[9] = protocol.toByte()
+        buf[8] = 64
+        buf[9] = proto.toByte()
         buf[10] = 0
         buf[11] = 0
         writeInt(buf, 12, srcIp)
         writeInt(buf, 16, dstIp)
-        val csum = checksum(buf, 0, 20)
-        writeShort(buf, 10, csum)
+        writeShort(buf, 10, checksum(buf, 0, 20))
     }
 
     private fun checksum(buf: ByteArray, offset: Int, length: Int): Int {
         var sum = 0L
         var i = offset
         val end = offset + length
+        val fastEnd = end - 7
+        while (i < fastEnd) {
+            sum += (((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)) +
+                (((buf[i + 2].toInt() and 0xFF) shl 8) or (buf[i + 3].toInt() and 0xFF)) +
+                (((buf[i + 4].toInt() and 0xFF) shl 8) or (buf[i + 5].toInt() and 0xFF)) +
+                (((buf[i + 6].toInt() and 0xFF) shl 8) or (buf[i + 7].toInt() and 0xFF))
+            i += 8
+        }
         while (i + 1 < end) {
-            val word = ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
-            sum += word
+            sum += ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
             i += 2
         }
-        if (i < end) {
-            sum += (buf[i].toInt() and 0xFF) shl 8
-        }
-        while ((sum ushr 16) != 0L) {
-            sum = (sum and 0xFFFF) + (sum ushr 16)
-        }
+        if (i < end) sum += (buf[i].toInt() and 0xFF) shl 8
+        while ((sum ushr 16) != 0L) sum = (sum and 0xFFFF) + (sum ushr 16)
         return (sum.inv() and 0xFFFF).toInt()
     }
 
-    private fun transportChecksum(
-        srcIp: Int,
-        dstIp: Int,
-        protocol: Int,
-        buf: ByteArray,
-        offset: Int,
-        length: Int
-    ): Int {
+    private fun transportChecksum(srcIp: Int, dstIp: Int, proto: Int, buf: ByteArray, offset: Int, length: Int): Int {
         var sum = 0L
         sum += (srcIp ushr 16) and 0xFFFF
         sum += srcIp and 0xFFFF
         sum += (dstIp ushr 16) and 0xFFFF
         sum += dstIp and 0xFFFF
-        sum += protocol and 0xFF
+        sum += proto and 0xFF
         sum += length and 0xFFFF
-
         var i = offset
         val end = offset + length
+        val fastEnd = end - 7
+        while (i < fastEnd) {
+            sum += (((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)) +
+                (((buf[i + 2].toInt() and 0xFF) shl 8) or (buf[i + 3].toInt() and 0xFF)) +
+                (((buf[i + 4].toInt() and 0xFF) shl 8) or (buf[i + 5].toInt() and 0xFF)) +
+                (((buf[i + 6].toInt() and 0xFF) shl 8) or (buf[i + 7].toInt() and 0xFF))
+            i += 8
+        }
         while (i + 1 < end) {
-            val word = ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
-            sum += word
+            sum += ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
             i += 2
         }
-        if (i < end) {
-            sum += (buf[i].toInt() and 0xFF) shl 8
-        }
-        while ((sum ushr 16) != 0L) {
-            sum = (sum and 0xFFFF) + (sum ushr 16)
-        }
+        if (i < end) sum += (buf[i].toInt() and 0xFF) shl 8
+        while ((sum ushr 16) != 0L) sum = (sum and 0xFFFF) + (sum ushr 16)
         return (sum.inv() and 0xFFFF).toInt()
     }
 
@@ -433,25 +393,22 @@ object PacketCodec {
     private fun readUInt(buf: ByteArray, off: Int): Long =
         readInt(buf, off).toLong() and 0xFFFFFFFFL
 
-    private fun writeShort(buf: ByteArray, off: Int, value: Int) {
-        buf[off] = ((value ushr 8) and 0xFF).toByte()
-        buf[off + 1] = (value and 0xFF).toByte()
+    private fun writeShort(buf: ByteArray, off: Int, v: Int) {
+        buf[off] = ((v ushr 8) and 0xFF).toByte()
+        buf[off + 1] = (v and 0xFF).toByte()
     }
 
-    private fun writeInt(buf: ByteArray, off: Int, value: Int) {
-        buf[off] = ((value ushr 24) and 0xFF).toByte()
-        buf[off + 1] = ((value ushr 16) and 0xFF).toByte()
-        buf[off + 2] = ((value ushr 8) and 0xFF).toByte()
-        buf[off + 3] = (value and 0xFF).toByte()
+    private fun writeInt(buf: ByteArray, off: Int, v: Int) {
+        buf[off] = ((v ushr 24) and 0xFF).toByte()
+        buf[off + 1] = ((v ushr 16) and 0xFF).toByte()
+        buf[off + 2] = ((v ushr 8) and 0xFF).toByte()
+        buf[off + 3] = (v and 0xFF).toByte()
     }
 
-    fun wrapUInt32(value: Long): Long = value and 0xFFFFFFFFL
+    fun wrapUInt32(v: Long): Long = v and 0xFFFFFFFFL
 
     fun seqDiff(a: Long, b: Long): Long {
-        val diff = (a - b) and 0xFFFFFFFFL
-        return if (diff >= 0x80000000L) diff - 0x100000000L else diff
+        val d = (a - b) and 0xFFFFFFFFL
+        return if (d >= 0x80000000L) d - 0x100000000L else d
     }
-
-    @Suppress("unused")
-    fun toByteBuffer(bytes: ByteArray): ByteBuffer = ByteBuffer.wrap(bytes)
 }

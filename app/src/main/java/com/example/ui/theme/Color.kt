@@ -2,55 +2,40 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// =============================================================================
-// PalaNG / PNG Dual-Theme Palette
-// Light Theme: Crisp White + Pumpkin Yellow (زرد کدو حلوایی) + Gray Leopard BG
-// Dark Theme:  Optimized Deep Obsidian + Warm Pumpkin Gold + Crisp Legibility
-// =============================================================================
-
-// Pumpkin Yellow Brand Accents
-val PumpkinPrimary = Color(0xFFF5820D)          // Vibrant Pumpkin Yellow
-val PumpkinBright = Color(0xFFFF9F1C)           // Warm Pumpkin Gold (Dark mode highlight)
-val PumpkinDeep = Color(0xFFC25900)             // High-contrast Pumpkin for light mode text/icons
-val PumpkinTextLight = Color(0xFF9A3412)        // AAA contrast burnt pumpkin on white
-val PumpkinContainerLight = Color(0xFFFFF1DB)   // Soft warm pumpkin tint
-val PumpkinBorderLight = Color(0xFFF6B96D)      // Crisp pumpkin outline on light
-val PumpkinContainerDark = Color(0xFF382208)    // Deep pumpkin container on obsidian
-
-// Light Mode Surfaces & Crisp High-Contrast Ink
+// Light palette: crisp white + pumpkin amber + high-contrast ink
 val LightBg = Color(0xFFFFFFFF)
-val LightCardSurface = Color(0xF5FFFFFF)        // 96% crisp white over gray leopard pattern
-val LightCardElevated = Color(0xFFF8FAFC)
-val LightCardHigh = Color(0xFFF1F5F9)
-val LightBorder = Color(0xFFCBD5E1)
-val LightTextPrimary = Color(0xFF0F172A)        // Near-black slate ink
-val LightTextSecondary = Color(0xFF334155)      // High-contrast dark slate
-val LightTextMuted = Color(0xFF475569)          // Clear readable muted ink
-val LightTerminalBg = Color(0xFFF8FAFC)
+val LightSurface = Color(0xFFFDFBF8)
+val LightSurfaceCard = Color(0xFFF7F4EE)
+val LightSurfaceHigh = Color(0xFFEFEAE0)
+val LightPrimary = Color(0xFF16181D)
+val LightOnPrimary = Color(0xFFFFFFFF)
+val LightSecondary = Color(0xFFEF6C00) // Pumpkin orange-yellow
+val LightOnSecondary = Color(0xFFFFFFFF)
+val LightSecondaryContainer = Color(0xFFFFE5C7)
+val LightOnSecondaryContainer = Color(0xFF3E1900)
+val LightTextPrimary = Color(0xFF121417)
+val LightTextSecondary = Color(0xFF4B5260)
+val LightOutline = Color(0xFFD6CFC4)
 
-// Dark Mode Surfaces & High-Contrast Crisp Text
-val DarkBg = Color(0xFF0B0E14)
-val DarkCardSurface = Color(0xED141A24)         // 93% obsidian card over subtle leopard pattern
-val DarkCardElevated = Color(0xFF1C2433)
-val DarkCardHigh = Color(0xFF242F42)
-val DarkBorder = Color(0xFF334155)
-val DarkTextPrimary = Color(0xFFF8FAFC)         // Pure soft white
-val DarkTextSecondary = Color(0xFFCBD5E1)       // High-contrast silver
-val DarkTextMuted = Color(0xFF94A3B8)           // Clear slate
-val DarkTerminalBg = Color(0xFF0F141D)
+// Dark palette: obsidian charcoal + luminous pumpkin amber + crisp off-white text
+val DarkBg = Color(0xFF0E1014)
+val DarkSurface = Color(0xFF161920)
+val DarkSurfaceCard = Color(0xFF1C2029)
+val DarkSurfaceHigh = Color(0xFF252A36)
+val DarkPrimary = Color(0xFFFFA726) // Warm pumpkin gold
+val DarkOnPrimary = Color(0xFF1B1000)
+val DarkSecondary = Color(0xFFFFB74D)
+val DarkOnSecondary = Color(0xFF201300)
+val DarkSecondaryContainer = Color(0xFF472900)
+val DarkOnSecondaryContainer = Color(0xFFFFE0B2)
+val DarkTextPrimary = Color(0xFFF3F5F8)
+val DarkTextSecondary = Color(0xFFB0B7C5)
+val DarkOutline = Color(0xFF343B4B)
 
-// Semantic Status Colors — Light Mode (Darker for 7:1+ contrast on white)
-val StatusConnectedLight = Color(0xFF047857)
-val StatusConnectedBgLight = Color(0xFFD1FAE5)
-val StatusConnectingLight = Color(0xFFC25900)
-val StatusErrorLight = Color(0xFFBE123C)
-val StatusErrorBgLight = Color(0xFFFFE4E6)
-val StatusInfoLight = Color(0xFF0369A1)
-
-// Semantic Status Colors — Dark Mode (Luminous for 7:1+ contrast on dark)
-val StatusConnectedDark = Color(0xFF34D399)
-val StatusConnectedBgDark = Color(0xFF063B2B)
-val StatusConnectingDark = Color(0xFFFFB84D)
-val StatusErrorDark = Color(0xFFFB7185)
-val StatusErrorBgDark = Color(0xFF45121F)
-val StatusInfoDark = Color(0xFF38BDF8)
+// Semantic status accents (high contrast on both light & dark)
+val StatusConnectedLight = Color(0xFF1B7A43)
+val StatusConnectedDark = Color(0xFF4ADE80)
+val StatusConnectingLight = Color(0xFFD97706)
+val StatusConnectingDark = Color(0xFFFBBF24)
+val StatusErrorLight = Color(0xFFC62828)
+val StatusErrorDark = Color(0xFFF87171)

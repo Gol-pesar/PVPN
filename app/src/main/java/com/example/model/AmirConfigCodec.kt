@@ -3,11 +3,10 @@ package com.example.model
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.util.UUID
 
 /**
- * Encoder and parser for the AMIR protocol URI format:
- *   amir://Uuid?workerurl&cleanip#profilename
+ * Codec for AMIR protocol URIs:
+ * amir://<uuid>?<workerUrl>&<cleanIp>#<profileName>
  */
 object AmirConfigCodec {
     const val SCHEME = "amir://"
@@ -16,117 +15,93 @@ object AmirConfigCodec {
         val uuid = profile.uuid.trim()
         val workerUrl = normalizeWorkerUrl(profile.workerUrl, profile.workerHost)
         val cleanIp = if (profile.useCleanIp) profile.cleanIp.trim() else ""
-        val encodedName = URLEncoder.encode(profile.name.trim().ifEmpty { "AMIR Profile" }, "UTF-8")
+        val encodedName = URLEncoder.encode(profile.name.trim().ifEmpty { "PalaNG" }, "UTF-8")
             .replace("+", "%20")
         return "$SCHEME$uuid?$workerUrl&$cleanIp#$encodedName"
     }
 
     fun decode(rawInput: String): Result<VpnProfile> {
-        val trimmed = rawInput.trim()
-        if (!trimmed.startsWith(SCHEME, ignoreCase = true)) {
-            return Result.failure(IllegalArgumentException("Invalid AMIR link: must start with $SCHEME"))
+        val line = rawInput.trim()
+        if (!line.startsWith(SCHEME, ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Invalid AMIR link (must start with amir://)"))
         }
+        val body = line.substring(SCHEME.length)
+        val hashIdx = body.lastIndexOf('#')
+        val mainPart = if (hashIdx >= 0) body.substring(0, hashIdx) else body
+        val rawName = if (hashIdx >= 0) body.substring(hashIdx + 1) else ""
+        val profileName = runCatching {
+            URLDecoder.decode(rawName.replace("+", "%2B"), "UTF-8")
+        }.getOrDefault(rawName).trim().ifEmpty { "AMIR Config" }
 
-        val withoutScheme = trimmed.substring(SCHEME.length)
-        val hashIndex = withoutScheme.indexOf('#')
-        val mainPart = if (hashIndex >= 0) withoutScheme.substring(0, hashIndex) else withoutScheme
-        val rawFragment = if (hashIndex >= 0) withoutScheme.substring(hashIndex + 1) else ""
-
-        val queryIndex = mainPart.indexOf('?')
-        if (queryIndex <= 0) {
-            return Result.failure(IllegalArgumentException("Invalid AMIR link: missing '?' separating UUID and worker URL"))
+        val qIdx = mainPart.indexOf('?')
+        if (qIdx <= 0) {
+            return Result.failure(IllegalArgumentException("Missing '?' separator after UUID"))
         }
-
-        val uuid = mainPart.substring(0, queryIndex).trim()
+        val uuid = mainPart.substring(0, qIdx).trim()
         if (uuid.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Invalid AMIR link: UUID is empty"))
+            return Result.failure(IllegalArgumentException("UUID cannot be empty"))
         }
 
-        val queryPart = mainPart.substring(queryIndex + 1).trim()
-        if (queryPart.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Invalid AMIR link: worker URL is empty"))
+        val queryPart = mainPart.substring(qIdx + 1).trim()
+        val ampIdx = queryPart.indexOf('&')
+        val rawWorker = (if (ampIdx >= 0) queryPart.substring(0, ampIdx) else queryPart).trim()
+        val cleanIp = (if (ampIdx >= 0) queryPart.substring(ampIdx + 1) else "").trim()
+        if (rawWorker.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Worker URL cannot be empty"))
         }
 
-        val ampIndex = queryPart.indexOf('&')
-        val rawWorkerPart = (if (ampIndex >= 0) queryPart.substring(0, ampIndex) else queryPart)
-            .trim()
-            .removePrefix("workerurl=")
-            .removePrefix("url=")
-            .let { safeUrlDecode(it) }
-            .trim()
-
-        val rawCleanIpPart = (if (ampIndex >= 0) queryPart.substring(ampIndex + 1) else "")
-            .trim()
-            .removePrefix("cleanip=")
-            .removePrefix("ip=")
-            .let { safeUrlDecode(it) }
-            .trim()
-
-        if (rawWorkerPart.isEmpty()) {
-            return Result.failure(IllegalArgumentException("Invalid AMIR link: worker URL is empty"))
-        }
-
-        val normalizedUrl = normalizeWorkerUrl(rawWorkerPart, "")
-        val extractedHost = extractHost(normalizedUrl)
-            ?: return Result.failure(IllegalArgumentException("Invalid worker URL: $rawWorkerPart"))
-
-        val profileName = safeUrlDecode(rawFragment).trim().ifEmpty {
-            "AMIR (${extractedHost.substringBefore('.')})"
+        val workerUrl = normalizeWorkerUrl(rawWorker, "")
+        val workerHost = extractHost(workerUrl)
+        if (workerHost.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Could not parse Worker host"))
         }
 
         return Result.success(
             VpnProfile(
-                id = "amir-${UUID.randomUUID().toString().take(8)}",
                 name = profileName,
                 uuid = uuid,
-                workerHost = extractedHost,
-                workerUrl = normalizedUrl,
-                cleanIp = rawCleanIpPart,
-                useCleanIp = rawCleanIpPart.isNotEmpty(),
-                subprotocol = VpnProfile.DEFAULT_SUBPROTO,
-                socksPort = VpnProfile.DEFAULT_SOCKS_PORT,
-                dnsServer = VpnProfile.DEFAULT_DNS_SERVER
+                workerHost = workerHost,
+                workerUrl = workerUrl,
+                cleanIp = cleanIp,
+                useCleanIp = cleanIp.isNotEmpty()
             )
         )
     }
 
-    fun decodeMany(rawText: String): List<VpnProfile> {
-        val regex = Regex("amir://\\S+", RegexOption.IGNORE_CASE)
-        val matches = regex.findAll(rawText).map { it.value }.toList()
-        if (matches.isEmpty()) {
-            return decode(rawText).getOrNull()?.let { listOf(it) } ?: emptyList()
-        }
-        return matches.mapNotNull { decode(it).getOrNull() }
+    fun decodeMany(text: String): List<VpnProfile> {
+        return text.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith(SCHEME, ignoreCase = true) }
+            .mapNotNull { decode(it).getOrNull() }
+            .toList()
     }
 
-    private fun normalizeWorkerUrl(rawUrl: String, fallbackHost: String): String {
+    fun normalizeWorkerUrl(rawUrl: String, fallbackHost: String): String {
         val trimmed = rawUrl.trim()
-        if (trimmed.startsWith("wss://", ignoreCase = true) ||
-            trimmed.startsWith("ws://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true) ||
-            trimmed.startsWith("http://", ignoreCase = true)
+        if (trimmed.startsWith("wss://", true) ||
+            trimmed.startsWith("ws://", true) ||
+            trimmed.startsWith("https://", true) ||
+            trimmed.startsWith("http://", true)
         ) {
             return trimmed
         }
         val host = trimmed.ifEmpty { fallbackHost.trim() }
-        return "wss://$host/"
+        return if (host.contains('/')) "wss://$host" else "wss://$host/"
     }
 
-    private fun extractHost(url: String): String? {
-        return try {
-            val uri = URI(url)
-            uri.host?.takeIf { it.isNotBlank() }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun safeUrlDecode(input: String): String {
-        if (input.isEmpty()) return ""
-        return try {
-            URLDecoder.decode(input, "UTF-8")
-        } catch (_: Exception) {
-            input
+    fun extractHost(rawUrl: String): String {
+        val normalized = normalizeWorkerUrl(rawUrl, "")
+        return runCatching {
+            URI(normalized).host.orEmpty().trim()
+        }.getOrDefault("").ifEmpty {
+            normalized
+                .removePrefix("wss://")
+                .removePrefix("ws://")
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .substringBefore('/')
+                .substringBefore(':')
+                .trim()
         }
     }
 }

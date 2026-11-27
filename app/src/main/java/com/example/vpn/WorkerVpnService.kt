@@ -14,32 +14,30 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.data.StoredVpnSettings
-import com.example.data.VpnPreferencesRepository
-import com.example.data.VpnRuntimeStore
+import com.example.data.StoredSettings
+import com.example.data.VpnPrefsRepo
+import com.example.data.VpnStateStore
 import com.example.model.LogLevel
-import com.example.model.PerAppProxyMode
+import com.example.model.PerAppMode
 import com.example.model.TunnelMode
-import com.example.model.VpnConnectionState
 import com.example.model.VpnProfile
+import com.example.model.VpnState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.Executors
 
 class WorkerVpnService : VpnService() {
 
     companion object {
         const val ACTION_CONNECT = "com.example.vpn.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
-
         private const val EXTRA_MODE = "extra_mode"
-        private const val NOTIFICATION_CHANNEL_ID = "png_amir_vpn_channel"
+        private const val CHANNEL_ID = "png_palang_vpn_channel"
         private const val NOTIFICATION_ID = 40446
 
         fun createConnectIntent(context: Context, mode: TunnelMode): Intent =
@@ -54,40 +52,35 @@ class WorkerVpnService : VpnService() {
             }
     }
 
-    private val vpnExecutor = Executors.newCachedThreadPool()
-    private val vpnDispatcher = vpnExecutor.asCoroutineDispatcher()
-    private val serviceScope = CoroutineScope(SupervisorJob() + vpnDispatcher)
-    private lateinit var preferencesRepo: VpnPreferencesRepository
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var prefsRepo: VpnPrefsRepo
 
-    private var tunnelClient: WorkerTunnelClient? = null
-    private var socks5Server: Socks5Server? = null
-    private var tunEngine: TunPacketEngine? = null
-    private var tunInterface: ParcelFileDescriptor? = null
+    private var socksServer: Socks5ProxyServer? = null
+    private var tunBridge: TunBridge? = null
+    private var tunPfd: ParcelFileDescriptor? = null
     private var telemetryJob: Job? = null
     private var startJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
-        preferencesRepo = VpnPreferencesRepository(applicationContext)
+        prefsRepo = VpnPrefsRepo(applicationContext)
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
-                stopVpnSession(logReason = "Disconnected by user")
+                stopVpn("Disconnected by user")
                 return START_NOT_STICKY
             }
             ACTION_CONNECT, null -> {
-                val requestedMode = TunnelMode.fromId(intent?.getStringExtra(EXTRA_MODE))
-                promoteToForeground(
+                val mode = TunnelMode.fromId(intent?.getStringExtra(EXTRA_MODE))
+                promoteForeground(
                     title = getString(R.string.vpn_notification_title_connecting),
-                    detail = "AMIR Tunnel"
+                    detail = "PalaNG • AMIR"
                 )
                 startJob?.cancel()
-                startJob = serviceScope.launch {
-                    startVpnSession(requestedMode)
-                }
+                startJob = serviceScope.launch { startVpn(mode) }
                 return START_STICKY
             }
         }
@@ -95,60 +88,47 @@ class WorkerVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        stopVpnSession(logReason = "VPN permission revoked by system")
+        stopVpn("VPN permission revoked")
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        teardownEngines()
+        teardown()
         serviceScope.cancel()
-        runCatching { vpnDispatcher.close() }
-        runCatching { vpnExecutor.shutdown() }
         super.onDestroy()
     }
 
-    private suspend fun startVpnSession(requestedMode: TunnelMode) {
-        teardownEngines()
+    private suspend fun startVpn(mode: TunnelMode) {
+        teardown()
 
-        val settings = preferencesRepo.getCurrentSettings()
+        val settings = prefsRepo.getCurrentSettings()
         val profile = settings.activeProfile
         if (profile == null) {
-            val reason = "No AMIR config selected. Please import or add a config first."
-            VpnRuntimeStore.log(LogLevel.WARN, "VPN", reason)
-            VpnRuntimeStore.setConnectionState(VpnConnectionState.Error(reason))
+            val msg = "No AMIR config found. Please add or import a config."
+            VpnStateStore.log(LogLevel.WARN, "VPN", msg)
+            VpnStateStore.setState(VpnState.Error(msg))
             stopForegroundCompat()
             stopSelf()
             return
         }
-        val mode = requestedMode
 
-        VpnRuntimeStore.setConnectionState(VpnConnectionState.Connecting(profile.name, mode))
-        VpnRuntimeStore.log(
-            LogLevel.INFO,
-            "VPN",
-            "Starting ${profile.name} (${mode.name}) -> ${profile.workerHost}"
-        )
+        VpnStateStore.setState(VpnState.Connecting(profile.name, mode))
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} -> ${profile.workerHost}")
 
-        val client = WorkerTunnelClient(socketProtector = { socket -> protect(socket) })
-        tunnelClient = client
+        val dialer = DirectAmirDialer(socketProtector = { sock -> protect(sock) })
 
-        // Step 1: Verify real Worker WebSocket + HMAC ACK + remote connect (8.8.8.8:443) BEFORE capturing device traffic
-        val pingCheck = client.measureLatency(profile)
-        val routeLabel = pingCheck.fold(
+        val ping = dialer.measureLatency(profile)
+        val routeLabel = ping.fold(
             onSuccess = { res ->
-                VpnRuntimeStore.updatePing(res.latencyMs, res.endpoint)
-                VpnRuntimeStore.log(
-                    LogLevel.SUCCESS,
-                    "HANDSHAKE",
-                    "Worker ACK OK in ${res.latencyMs}ms via ${res.endpoint}"
-                )
+                VpnStateStore.updatePing(res.latencyMs, res.endpoint)
+                VpnStateStore.log(LogLevel.SUCCESS, "AMIR", "ACK OK in ${res.latencyMs}ms via ${res.endpoint}")
                 res.endpoint
             },
             onFailure = { err ->
-                val reason = err.message ?: "Worker handshake failed"
-                VpnRuntimeStore.log(LogLevel.ERROR, "HANDSHAKE", "Handshake failed: $reason")
-                teardownEngines()
-                VpnRuntimeStore.setConnectionState(VpnConnectionState.Error(reason))
+                val reason = err.message ?: "AMIR handshake failed"
+                VpnStateStore.log(LogLevel.ERROR, "AMIR", reason)
+                teardown()
+                VpnStateStore.setState(VpnState.Error(reason))
                 stopForegroundCompat()
                 stopSelf()
                 return
@@ -156,123 +136,81 @@ class WorkerVpnService : VpnService() {
         )
 
         try {
-            // Pre-warm Worker WebSocket pool in background so new flows connect in 1 RTT!
-            client.attachPoolScope(serviceScope, profile)
-
-            // Step 2: Start local SOCKS5 proxy first (also powers DoH-over-Worker DNS resolution)
-            val socks = Socks5Server(profile, client, serviceScope)
+            val socks = Socks5ProxyServer(profile, dialer, serviceScope)
             socks.start()
-            socks5Server = socks
+            socksServer = socks
 
-            // Step 3: Establish system-wide Android TUN interface if in VPN mode
             if (mode == TunnelMode.VPN_AND_SOCKS5) {
-                val pfd = establishTunInterface(profile, settings)
-                    ?: throw IllegalStateException("Android VpnService.Builder.establish() returned null")
-                tunInterface = pfd
-                val engine = TunPacketEngine(pfd, profile, client, serviceScope)
-                engine.start()
-                tunEngine = engine
+                val pfd = establishTun(profile, settings)
+                    ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
+                tunPfd = pfd
+                val bridge = TunBridge(pfd, profile, dialer, serviceScope)
+                bridge.start()
+                tunBridge = bridge
             }
 
-            VpnRuntimeStore.resetSessionCounters()
-            VpnRuntimeStore.setConnectionState(
-                VpnConnectionState.Connected(
+            VpnStateStore.resetSessionCounters()
+            VpnStateStore.setState(
+                VpnState.Connected(
                     profileName = profile.name,
                     mode = mode,
                     socksEndpoint = socks.listenEndpoint,
                     routeLabel = routeLabel
                 )
             )
-            promoteToForeground(
+            promoteForeground(
                 title = getString(R.string.vpn_notification_title_connected),
                 detail = "${profile.name} • $routeLabel"
             )
-            startTelemetryLoop()
+            startTelemetry()
         } catch (e: Exception) {
-            val msg = e.message ?: "Failed to start VPN service"
-            VpnRuntimeStore.log(LogLevel.ERROR, "VPN", msg)
-            teardownEngines()
-            VpnRuntimeStore.setConnectionState(VpnConnectionState.Error(msg))
+            val msg = e.message ?: "Failed to establish VPN"
+            VpnStateStore.log(LogLevel.ERROR, "VPN", msg)
+            teardown()
+            VpnStateStore.setState(VpnState.Error(msg))
             stopForegroundCompat()
             stopSelf()
         }
     }
 
-    private fun establishTunInterface(
-        profile: VpnProfile,
-        settings: StoredVpnSettings
-    ): ParcelFileDescriptor? {
+    private fun establishTun(profile: VpnProfile, settings: StoredSettings): ParcelFileDescriptor? {
         val rawDns = profile.dnsServer.trim()
-        // Remap Cloudflare IPs to 8.8.8.8 since Cloudflare Workers connect() cannot dial 1.1.1.1
         val primaryDns = if (rawDns.isEmpty() || rawDns == "1.1.1.1" || rawDns == "1.0.0.1") {
-            VpnProfile.DEFAULT_DNS_SERVER
+            VpnProfile.DEFAULT_DNS
         } else {
             rawDns
         }
         val builder = Builder()
             .setSession(getString(R.string.vpn_service_session_name))
-            .setMtu(TunPacketEngine.TUN_MTU)
+            .setMtu(TunBridge.TUN_MTU)
             .addAddress("10.8.0.2", 24)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(primaryDns)
             .addDnsServer("8.8.4.4")
             .setBlocking(true)
 
-        // Apply Per-App Proxy rules while ALWAYS guaranteeing PNG bypasses itself (zero routing loops!)
+        // Guarantee PNG always bypasses itself while applying Per-App Proxy rules
         when (settings.perAppMode) {
-            PerAppProxyMode.ONLY_SELECTED -> {
-                val allowedApps = settings.perAppPackages.filter { it.isNotBlank() && it != packageName }
-                if (allowedApps.isNotEmpty()) {
-                    var addedCount = 0
-                    for (pkg in allowedApps) {
-                        runCatching {
-                            builder.addAllowedApplication(pkg)
-                            addedCount++
-                        }
-                    }
-                    if (addedCount == 0) {
-                        runCatching { builder.addDisallowedApplication(packageName) }
-                    }
-                    VpnRuntimeStore.log(
-                        LogLevel.INFO,
-                        "PER-APP",
-                        "Proxy ONLY $addedCount selected app(s) • Self-bypass active ($packageName)"
-                    )
-                } else {
+            PerAppMode.ONLY_SELECTED -> {
+                val allowed = settings.perAppPackages.filter { it.isNotBlank() && it != packageName }
+                var count = 0
+                for (pkg in allowed) {
+                    runCatching { builder.addAllowedApplication(pkg); count++ }
+                }
+                if (count == 0) {
                     runCatching { builder.addDisallowedApplication(packageName) }
-                    VpnRuntimeStore.log(
-                        LogLevel.INFO,
-                        "PER-APP",
-                        "No apps selected in Only-Selected mode; routing all apps • Self-bypass active ($packageName)"
-                    )
                 }
             }
-
-            PerAppProxyMode.BYPASS_SELECTED -> {
+            PerAppMode.BYPASS_SELECTED -> {
                 runCatching { builder.addDisallowedApplication(packageName) }
-                var bypassedCount = 0
                 for (pkg in settings.perAppPackages) {
                     if (pkg.isNotBlank() && pkg != packageName) {
-                        runCatching {
-                            builder.addDisallowedApplication(pkg)
-                            bypassedCount++
-                        }
+                        runCatching { builder.addDisallowedApplication(pkg) }
                     }
                 }
-                VpnRuntimeStore.log(
-                    LogLevel.INFO,
-                    "PER-APP",
-                    "Bypassing $bypassedCount selected app(s) + self ($packageName)"
-                )
             }
-
-            PerAppProxyMode.ALL -> {
+            PerAppMode.ALL -> {
                 runCatching { builder.addDisallowedApplication(packageName) }
-                VpnRuntimeStore.log(
-                    LogLevel.INFO,
-                    "PER-APP",
-                    "Routing all apps • Self-bypass active ($packageName)"
-                )
             }
         }
 
@@ -282,59 +220,52 @@ class WorkerVpnService : VpnService() {
         return builder.establish()
     }
 
-    private fun startTelemetryLoop() {
+    private fun startTelemetry() {
         telemetryJob?.cancel()
         telemetryJob = serviceScope.launch {
             while (isActive) {
                 delay(1_000L)
-                VpnRuntimeStore.tickSpeedSample()
+                VpnStateStore.tickSpeedSample()
             }
         }
     }
 
-    private fun stopVpnSession(logReason: String) {
+    private fun stopVpn(reason: String) {
         startJob?.cancel()
-        teardownEngines()
-        VpnRuntimeStore.clearSessionTiming()
-        VpnRuntimeStore.setConnectionState(VpnConnectionState.Disconnected)
-        VpnRuntimeStore.log(LogLevel.INFO, "VPN", logReason)
+        teardown()
+        VpnStateStore.setState(VpnState.Disconnected)
+        VpnStateStore.log(LogLevel.INFO, "VPN", reason)
         stopForegroundCompat()
         stopSelf()
     }
 
-    private fun teardownEngines() {
+    private fun teardown() {
         telemetryJob?.cancel()
         telemetryJob = null
-
-        tunEngine?.stop()
-        tunEngine = null
-
-        socks5Server?.stop()
-        socks5Server = null
-
-        runCatching { tunInterface?.close() }
-        tunInterface = null
-
-        tunnelClient?.shutdown()
-        tunnelClient = null
+        tunBridge?.stop()
+        tunBridge = null
+        socksServer?.stop()
+        socksServer = null
+        runCatching { tunPfd?.close() }
+        tunPfd = null
     }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
-            val channel = NotificationChannel(
-                NOTIFICATION_CHANNEL_ID,
+            val ch = NotificationChannel(
+                CHANNEL_ID,
                 getString(R.string.vpn_notification_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = getString(R.string.vpn_notification_channel_desc)
                 setShowBadge(false)
             }
-            nm.createNotificationChannel(channel)
+            nm.createNotificationChannel(ch)
         }
     }
 
-    private fun promoteToForeground(title: String, detail: String) {
+    private fun promoteForeground(title: String, detail: String) {
         val notification = buildNotification(title, detail)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceCompat.startForeground(
@@ -353,24 +284,21 @@ class WorkerVpnService : VpnService() {
     }
 
     private fun buildNotification(title: String, detail: String): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
         val openPending = PendingIntent.getActivity(
             this,
             0,
-            openIntent,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val disconnectPending = PendingIntent.getService(
+        val stopPending = PendingIntent.getService(
             this,
             1,
             createDisconnectIntent(this),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(detail)
@@ -378,11 +306,7 @@ class WorkerVpnService : VpnService() {
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(openPending)
-            .addAction(
-                0,
-                getString(R.string.vpn_notification_action_disconnect),
-                disconnectPending
-            )
+            .addAction(0, getString(R.string.vpn_notification_action_disconnect), stopPending)
             .build()
     }
 }

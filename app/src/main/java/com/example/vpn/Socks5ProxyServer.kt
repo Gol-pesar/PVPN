@@ -1,6 +1,6 @@
 package com.example.vpn
 
-import com.example.data.VpnRuntimeStore
+import com.example.data.VpnStateStore
 import com.example.model.LogLevel
 import com.example.model.VpnProfile
 import kotlinx.coroutines.CoroutineScope
@@ -20,16 +20,16 @@ import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Local SOCKS5 proxy server (127.0.0.1:<socksPort>, default 40446) porting main.rs's
- * SOCKS5 listener and 128KB bidirectional worker tunnel streaming.
+ * Local SOCKS5 server (127.0.0.1:<socksPort>, default 40446) matching main.rs 1:1,
+ * powered directly by DirectAmirDialer (BoringSSL + RFC 6455).
  */
-class Socks5Server(
+class Socks5ProxyServer(
     private val profile: VpnProfile,
-    private val tunnelClient: WorkerTunnelClient,
+    private val dialer: DirectAmirDialer,
     private val scope: CoroutineScope
 ) {
     companion object {
-        private const val SOCKS_HANDSHAKE_TIMEOUT_MS = 5_000
+        private const val HANDSHAKE_TIMEOUT_MS = 5_000
     }
 
     private var serverSocket: ServerSocket? = null
@@ -46,11 +46,7 @@ class Socks5Server(
             bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), profile.socksPort))
         }
         serverSocket = ss
-        VpnRuntimeStore.log(
-            LogLevel.SUCCESS,
-            "SOCKS5",
-            "Listening on $listenEndpoint -> ${profile.workerHost}"
-        )
+        VpnStateStore.log(LogLevel.SUCCESS, "SOCKS5", "Listening on $listenEndpoint")
 
         acceptJob = scope.launch(Dispatchers.IO) {
             while (isActive && running.get()) {
@@ -76,70 +72,65 @@ class Socks5Server(
     }
 
     private suspend fun handleClient(socket: Socket) {
-        var session: WorkerTunnelSession? = null
+        var session: DirectAmirSession? = null
         try {
-            socket.soTimeout = SOCKS_HANDSHAKE_TIMEOUT_MS
             socket.tcpNoDelay = true
-            val rawIn = BufferedInputStream(socket.getInputStream(), WorkerProtocol.MAX_CHUNK_SIZE)
+            socket.soTimeout = HANDSHAKE_TIMEOUT_MS
+            val rawIn = BufferedInputStream(socket.getInputStream(), AmirProtocol.MAX_CHUNK)
             val dataIn = DataInputStream(rawIn)
-            val rawOut = BufferedOutputStream(socket.getOutputStream(), WorkerProtocol.MAX_CHUNK_SIZE)
+            val rawOut = BufferedOutputStream(socket.getOutputStream(), AmirProtocol.MAX_CHUNK)
 
-            val target = performSocks5Handshake(dataIn, rawOut) ?: return
-            socket.soTimeout = 0 // Disable handshake timeout for long-lived tunnel
+            val target = socks5Handshake(dataIn, rawOut) ?: return
+            socket.soTimeout = 0
 
             val (host, port) = target
-            session = tunnelClient.openTunnel(profile, host, port)
+            val activeSession = dialer.openTunnel(profile, host, port)
+            session = activeSession
 
-            // Reply SOCKS5 success: [5, 0, 0, 1, 0, 0, 0, 0, 0, 0]
             rawOut.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
             rawOut.flush()
 
-            val activeSession = session
             coroutineScope {
-                val upstream = launch(Dispatchers.IO) {
-                    val buf = ByteArray(WorkerProtocol.MAX_CHUNK_SIZE)
+                val up = launch(Dispatchers.IO) {
+                    val buf = ByteArray(AmirProtocol.MAX_CHUNK)
                     try {
                         while (isActive && activeSession.isOpen) {
                             val n = rawIn.read(buf)
                             if (n <= 0) break
-                            if (!activeSession.sendPlaintext(buf, n)) break
+                            if (!activeSession.sendPlaintext(buf, 0, n)) break
                         }
                     } catch (_: IOException) {
-                        // Local socket closed
                     } finally {
                         activeSession.close()
                     }
                 }
 
-                val downstream = launch(Dispatchers.IO) {
+                val down = launch(Dispatchers.IO) {
                     try {
-                        for (chunk in activeSession.incomingPlaintext) {
-                            if (chunk.isEmpty()) continue
-                            rawOut.write(chunk)
+                        while (isActive && activeSession.isOpen) {
+                            val data = activeSession.readPlaintext() ?: break
+                            if (data.isEmpty()) continue
+                            rawOut.write(data)
                             rawOut.flush()
                         }
                     } catch (_: IOException) {
-                        // Downstream write closed
                     } finally {
                         runCatching { rawOut.flush() }
                         runCatching { socket.shutdownOutput() }
                     }
                 }
 
-                upstream.join()
-                downstream.join()
+                up.join()
+                down.join()
             }
-        } catch (e: Exception) {
-            if (running.get()) {
-                VpnRuntimeStore.log(LogLevel.WARN, "SOCKS5", "Session closed: ${e.message}")
-            }
+        } catch (_: Exception) {
         } finally {
             session?.close()
             runCatching { socket.close() }
         }
     }
 
-    private fun performSocks5Handshake(
+    private fun socks5Handshake(
         input: DataInputStream,
         output: BufferedOutputStream
     ): Pair<String, Int>? {
@@ -149,7 +140,6 @@ class Socks5Server(
         val methods = ByteArray(nMethods)
         input.readFully(methods)
 
-        // Reply No Auth Required (0x05, 0x00)
         output.write(byteArrayOf(5, 0))
         output.flush()
 
@@ -167,9 +157,9 @@ class Socks5Server(
             }
             3 -> {
                 val len = input.readUnsignedByte()
-                val domainBytes = ByteArray(len)
-                input.readFully(domainBytes)
-                String(domainBytes, Charsets.UTF_8)
+                val hb = ByteArray(len)
+                input.readFully(hb)
+                String(hb, Charsets.UTF_8)
             }
             4 -> {
                 val a = ByteArray(16)
@@ -178,7 +168,6 @@ class Socks5Server(
             }
             else -> return null
         }
-
         val port = input.readUnsignedShort()
         return host to port
     }

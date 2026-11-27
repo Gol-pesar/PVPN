@@ -2,554 +2,422 @@ package com.example
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
-import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Article
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.model.AppLanguage
-import com.example.model.AppThemeMode
+import com.example.model.AmirConfigCodec
+import com.example.model.AppLang
+import com.example.model.ThemePref
 import com.example.model.TunnelMode
+import com.example.model.VpnProfile
+import com.example.model.VpnState
 import com.example.ui.VpnViewModel
-import com.example.ui.components.BatteryOptimizationGate
-import com.example.ui.components.QrCameraScannerDialog
-import com.example.ui.components.UpdateAvailableDialog
-import com.example.ui.components.isBatteryOptimizationDisabled
-import com.example.ui.components.launchBatteryOptimizationExemption
+import com.example.ui.components.PerAppProxyDialog
+import com.example.ui.components.QrExportDialog
+import com.example.ui.components.QrScannerDialog
+import com.example.ui.components.UpdateDialog
+import com.example.ui.components.buildBatteryExemptionIntent
+import com.example.ui.components.isBatteryOptimizationIgnored
 import com.example.ui.i18n.stringsFor
-import com.example.ui.screens.ConfigScreen
+import com.example.ui.screens.ConfigsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LogsScreen
-import com.example.ui.theme.LeopardPatternBackground
-import com.example.ui.theme.LocalPalaNgColors
-import com.example.ui.theme.PalaNgTheme
-import com.example.util.QrCodeUtils
-import com.example.util.UpdateChecker
-import kotlinx.coroutines.Dispatchers
+import com.example.ui.theme.DisplayFont
+import com.example.ui.theme.LeopardBackdrop
+import com.example.ui.theme.PalangTheme
+import com.example.vpn.WorkerVpnService
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-
-private enum class AppTab {
-    CONNECT,
-    CONFIG,
-    LOGS
-}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-        )
+        enableEdgeToEdge()
         setContent {
-            PngVpnApp(
-                onUpdateSystemBars = { isDark ->
-                    enableEdgeToEdge(
-                        statusBarStyle = if (isDark) {
-                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                        },
-                        navigationBarStyle = if (isDark) {
-                            SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                        } else {
-                            SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                        }
-                    )
-                }
-            )
+            PalangApp()
         }
     }
 }
 
 @Composable
-private fun PngVpnApp(
-    onUpdateSystemBars: (Boolean) -> Unit,
-    viewModel: VpnViewModel = viewModel()
-) {
+private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val coroutineScope = rememberCoroutineScope()
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val uiScope = rememberCoroutineScope()
 
-    val isSystemDark = isSystemInDarkTheme()
-    val isDarkTheme = when (uiState.settings.themeMode) {
-        AppThemeMode.LIGHT -> false
-        AppThemeMode.DARK -> true
-        AppThemeMode.SYSTEM -> isSystemDark
+    val settings by vm.settings.collectAsState()
+    val vpnState by vm.vpnState.collectAsState()
+    val stats by vm.stats.collectAsState()
+    val logs by vm.logs.collectAsState()
+    val isPinging by vm.isPinging.collectAsState()
+    val availableUpdate by vm.availableUpdate.collectAsState()
+    val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
+    val updateStatusMsg by vm.updateStatusMsg.collectAsState()
+    val updateDismissed by vm.updateDismissed.collectAsState()
+
+    val strings = remember(settings.lang) { stringsFor(settings.lang) }
+    val layoutDir = if (settings.lang == AppLang.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val isDark = when (settings.themePref) {
+        ThemePref.DARK -> true
+        ThemePref.LIGHT -> false
+        ThemePref.SYSTEM -> isSystemInDarkTheme()
     }
 
-    LaunchedEffect(isDarkTheme) {
-        onUpdateSystemBars(isDarkTheme)
-    }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var batteryExempt by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var exportQrProfile by remember { mutableStateOf<VpnProfile?>(null) }
+    var showPerAppDialog by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
 
-    val strings = remember(uiState.settings.language) {
-        stringsFor(uiState.settings.language)
-    }
-    val layoutDir = if (uiState.settings.language == AppLanguage.PERSIAN) {
-        LayoutDirection.Rtl
-    } else {
-        LayoutDirection.Ltr
-    }
-
-    var isBatteryExempt by remember {
-        mutableStateOf(isBatteryOptimizationDisabled(context))
-    }
-
-    DisposableEffect(lifecycleOwner, context) {
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                isBatteryExempt = isBatteryOptimizationDisabled(context)
+                batteryExempt = isBatteryOptimizationIgnored(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    var currentTab by rememberSaveable { mutableStateOf(AppTab.CONNECT) }
-    var pendingConnectMode by remember { mutableStateOf<TunnelMode?>(null) }
-    var showQrScanner by remember { mutableStateOf(false) }
-    var showUpdateDialog by remember { mutableStateOf(false) }
-
-    fun openExternalUrl(url: String) {
-        runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }
+    val startServiceNow: () -> Unit = {
+        val intent = WorkerVpnService.createConnectIntent(context, settings.tunnelMode)
+        ContextCompat.startForegroundService(context, intent)
     }
 
-    fun importAmirRawText(rawText: String, showEmptyAsInvalid: Boolean = true) {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) {
-            Toast.makeText(
-                context,
-                if (showEmptyAsInvalid) strings.importInvalidError else strings.clipboardEmptyError,
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
-        val count = viewModel.importAmirConfigText(trimmed)
-        if (count > 0) {
-            Toast.makeText(context, "${strings.importSuccessMsg} ($count)", Toast.LENGTH_SHORT).show()
-        } else {
-            Toast.makeText(context, strings.importInvalidError, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    val vpnPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
+    val vpnPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val mode = pendingConnectMode ?: uiState.settings.tunnelMode
-        pendingConnectMode = null
         if (result.resultCode == Activity.RESULT_OK) {
-            viewModel.startVpnService(context, mode)
-        } else {
-            viewModel.onVpnPermissionDenied(strings.vpnPermissionDenied)
+            startServiceNow()
         }
     }
 
-    fun proceedWithVpnConsent(mode: TunnelMode) {
-        if (mode == TunnelMode.SOCKS5_ONLY) {
-            viewModel.startVpnService(context, mode)
-            return
-        }
-        val prepareIntent = VpnService.prepare(context)
-        if (prepareIntent != null) {
-            pendingConnectMode = mode
-            vpnPermissionLauncher.launch(prepareIntent)
-        } else {
-            viewModel.startVpnService(context, mode)
-        }
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
     ) { _ ->
-        val mode = pendingConnectMode ?: uiState.settings.tunnelMode
-        proceedWithVpnConsent(mode)
+        // Proceed regardless of notification permission
     }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            showQrScanner = true
+    val batteryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        batteryExempt = isBatteryOptimizationIgnored(context)
+    }
+
+    val onToggleConnect: () -> Unit = {
+        if (vpnState is VpnState.Connected || vpnState is VpnState.Connecting) {
+            context.startService(WorkerVpnService.createDisconnectIntent(context))
+        } else if (settings.activeProfile == null) {
+            selectedTab = 1
+            uiScope.launch { snackbar.showSnackbar(strings.noConfigBody) }
+        } else if (!batteryExempt) {
+            runCatching { batteryLauncher.launch(buildBatteryExemptionIntent(context)) }
         } else {
-            Toast.makeText(context, strings.cameraPermissionDenied, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val qrPhotoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            coroutineScope.launch {
-                val decoded = withContext(Dispatchers.IO) {
-                    QrCodeUtils.decodeQrFromUri(context, uri)
-                }
-                if (decoded != null) {
-                    importAmirRawText(decoded, showEmptyAsInvalid = true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            if (settings.tunnelMode == TunnelMode.VPN_AND_SOCKS5) {
+                val prepare = VpnService.prepare(context)
+                if (prepare != null) {
+                    vpnPermLauncher.launch(prepare)
                 } else {
-                    Toast.makeText(context, strings.qrNotFoundError, Toast.LENGTH_LONG).show()
+                    startServiceNow()
                 }
+            } else {
+                startServiceNow()
             }
         }
     }
 
-    fun handleRequestScanQr() {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            showQrScanner = true
-        } else {
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+    BackHandler(enabled = selectedTab != 0) {
+        selectedTab = 0
+    }
+
+    PalangTheme(themePref = settings.themePref) {
+        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+            LeopardBackdrop(isDark = isDark) {
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = { SnackbarHost(snackbar) },
+                    topBar = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = strings.brandTitle,
+                                    style = MaterialTheme.typography.displaySmall.copy(
+                                        fontFamily = DisplayFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = strings.brandSubtitle,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = DisplayFont,
+                                        letterSpacing = 3.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(
+                                    onClick = { vm.toggleLang() },
+                                    modifier = Modifier.testTag("toggle_lang_button")
+                                ) {
+                                    Text(
+                                        text = if (settings.lang == AppLang.FA) "EN" else "فا",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { vm.cycleTheme() },
+                                    modifier = Modifier.testTag("toggle_theme_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                        contentDescription = "Theme",
+                                        tint = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    bottomBar = {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                        ) {
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Filled.PowerSettingsNew, contentDescription = strings.navHome) },
+                                label = { Text(strings.navHome) },
+                                modifier = Modifier.testTag("nav_home")
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Filled.Tune, contentDescription = strings.navConfigs) },
+                                label = { Text(strings.navConfigs) },
+                                modifier = Modifier.testTag("nav_configs")
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Filled.ReceiptLong, contentDescription = strings.navLogs) },
+                                label = { Text(strings.navLogs) },
+                                modifier = Modifier.testTag("nav_logs")
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        when (selectedTab) {
+                            0 -> HomeScreen(
+                                isDark = isDark,
+                                strings = strings,
+                                vpnState = vpnState,
+                                stats = stats,
+                                activeProfile = settings.activeProfile,
+                                tunnelMode = settings.tunnelMode,
+                                isPinging = isPinging,
+                                batteryExempt = batteryExempt,
+                                availableUpdate = availableUpdate,
+                                updateDismissed = updateDismissed,
+                                onToggleConnect = onToggleConnect,
+                                onSelectMode = { vm.setTunnelMode(it) },
+                                onTestPing = { vm.testActiveProfileLatency() },
+                                onRequestBatteryExempt = {
+                                    runCatching { batteryLauncher.launch(buildBatteryExemptionIntent(context)) }
+                                },
+                                onOpenUpdateDialog = { showUpdateDialog = true },
+                                onDismissUpdate = { vm.dismissUpdateBanner() },
+                                onOpenConfigs = { selectedTab = 1 }
+                            )
+
+                            1 -> ConfigsScreen(
+                                strings = strings,
+                                profiles = settings.profiles,
+                                activeProfileId = settings.activeProfile?.id.orEmpty(),
+                                perAppMode = settings.perAppMode,
+                                perAppCount = settings.perAppPackages.size,
+                                isCheckingUpdate = isCheckingUpdate,
+                                updateStatusMsg = updateStatusMsg,
+                                onSelectProfile = { vm.selectProfile(it) },
+                                onSaveProfile = { vm.saveProfile(it) },
+                                onDeleteProfile = { vm.deleteProfile(it) },
+                                onImportClipboard = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    val count = vm.importFromText(clip)
+                                    uiScope.launch {
+                                        snackbar.showSnackbar(
+                                            if (count > 0) "${strings.importedToast} ($count)" else strings.invalidConfigToast
+                                        )
+                                    }
+                                },
+                                onOpenQrScanner = { showQrScanner = true },
+                                onCopyProfileUri = { profile ->
+                                    val uri = AmirConfigCodec.encode(profile)
+                                    copyToClipboard(context, uri)
+                                    uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
+                                },
+                                onExportProfileQr = { exportQrProfile = it },
+                                onOpenPerAppDialog = { showPerAppDialog = true },
+                                onCheckUpdates = { vm.checkForUpdates(silent = false) }
+                            )
+
+                            else -> LogsScreen(
+                                isDark = isDark,
+                                strings = strings,
+                                logs = logs,
+                                onClearLogs = { vm.clearLogs() }
+                            )
+                        }
+                    }
+                }
+            }
         }
-    }
 
-    fun handlePickQrFromGallery() {
-        qrPhotoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
-    }
-
-    fun handleImportFromClipboard() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = cm.primaryClip
-        val text = if (clip != null && clip.itemCount > 0) {
-            clip.getItemAt(0).coerceToText(context)?.toString().orEmpty()
-        } else {
-            ""
+        exportQrProfile?.let { profile ->
+            QrExportDialog(
+                profile = profile,
+                strings = strings,
+                onCopyLink = { uri ->
+                    copyToClipboard(context, uri)
+                    exportQrProfile = null
+                    uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
+                },
+                onDismiss = { exportQrProfile = null }
+            )
         }
-        importAmirRawText(text, showEmptyAsInvalid = false)
-    }
 
-    fun handleManualCheckUpdates() {
-        viewModel.checkForUpdates { result ->
-            result.fold(
-                onSuccess = { info ->
-                    if (info != null) {
-                        showUpdateDialog = true
-                    } else {
-                        Toast.makeText(context, strings.upToDateMsg, Toast.LENGTH_SHORT).show()
+        if (showQrScanner) {
+            QrScannerDialog(
+                strings = strings,
+                onDecoded = { text ->
+                    showQrScanner = false
+                    val count = vm.importFromText(text)
+                    uiScope.launch {
+                        snackbar.showSnackbar(
+                            if (count > 0) "${strings.importedToast} ($count)" else strings.invalidConfigToast
+                        )
                     }
                 },
-                onFailure = {
-                    Toast.makeText(context, strings.updateCheckError, Toast.LENGTH_SHORT).show()
-                }
+                onDismiss = { showQrScanner = false }
+            )
+        }
+
+        if (showPerAppDialog) {
+            PerAppProxyDialog(
+                initialMode = settings.perAppMode,
+                initialSelected = settings.perAppPackages,
+                strings = strings,
+                onSave = { mode, pkgs ->
+                    vm.setPerAppProxy(mode, pkgs)
+                    showPerAppDialog = false
+                },
+                onDismiss = { showPerAppDialog = false }
+            )
+        }
+
+        if (showUpdateDialog && availableUpdate != null) {
+            UpdateDialog(
+                update = availableUpdate!!,
+                strings = strings,
+                onDownload = { url ->
+                    showUpdateDialog = false
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                    }
+                },
+                onDismiss = { showUpdateDialog = false }
             )
         }
     }
+}
 
-    fun handleToggleConnection() {
-        if (uiState.isConnected || uiState.isConnecting) {
-            viewModel.disconnectVpn(context)
-            return
-        }
-        // Mandatory battery optimization check
-        val exemptNow = isBatteryOptimizationDisabled(context)
-        isBatteryExempt = exemptNow
-        if (!exemptNow) {
-            launchBatteryOptimizationExemption(context)
-            return
-        }
-        // Require at least one configured AMIR profile (default config removed)
-        if (uiState.activeProfile == null) {
-            Toast.makeText(context, strings.noConfigConnectError, Toast.LENGTH_SHORT).show()
-            currentTab = AppTab.CONFIG
-            return
-        }
-
-        val mode = uiState.settings.tunnelMode
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                pendingConnectMode = mode
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                return
-            }
-        }
-        proceedWithVpnConsent(mode)
-    }
-
-    if (currentTab != AppTab.CONNECT) {
-        BackHandler {
-            currentTab = AppTab.CONNECT
-        }
-    }
-
-    data class NavEntry(
-        val tab: AppTab,
-        val label: String,
-        val selectedIcon: ImageVector,
-        val unselectedIcon: ImageVector,
-        val testTag: String
-    )
-
-    val navEntries = listOf(
-        NavEntry(AppTab.CONNECT, strings.navConnect, Icons.Rounded.Shield, Icons.Outlined.Shield, "nav_connect"),
-        NavEntry(AppTab.CONFIG, strings.navConfig, Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_config"),
-        NavEntry(AppTab.LOGS, strings.navLogs, Icons.Rounded.Article, Icons.Outlined.Article, "nav_logs")
-    )
-
-    PalaNgTheme(darkTheme = isDarkTheme) {
-        val colors = LocalPalaNgColors.current
-        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                LeopardPatternBackground(isDark = isDarkTheme)
-
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val useRail = maxWidth >= 600.dp
-
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        containerColor = Color.Transparent,
-                        contentWindowInsets = WindowInsets.safeDrawing,
-                        bottomBar = {
-                            if (!useRail) {
-                                NavigationBar(
-                                    containerColor = colors.navBarBg,
-                                    tonalElevation = 0.dp
-                                ) {
-                                    navEntries.forEach { item ->
-                                        val selected = currentTab == item.tab
-                                        NavigationBarItem(
-                                            selected = selected,
-                                            onClick = { currentTab = item.tab },
-                                            modifier = Modifier.testTag(item.testTag),
-                                            icon = {
-                                                Icon(
-                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                    contentDescription = item.label
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = item.label,
-                                                    style = MaterialTheme.typography.labelMedium
-                                                )
-                                            },
-                                            colors = NavigationBarItemDefaults.colors(
-                                                selectedIconColor = colors.pumpkinText,
-                                                selectedTextColor = colors.pumpkinText,
-                                                indicatorColor = colors.pumpkinContainer,
-                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    ) { innerPadding ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
-                            if (useRail) {
-                                NavigationRail(
-                                    modifier = Modifier.fillMaxHeight(),
-                                    containerColor = colors.navBarBg
-                                ) {
-                                    navEntries.forEach { item ->
-                                        val selected = currentTab == item.tab
-                                        NavigationRailItem(
-                                            selected = selected,
-                                            onClick = { currentTab = item.tab },
-                                            modifier = Modifier.testTag(item.testTag),
-                                            icon = {
-                                                Icon(
-                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                    contentDescription = item.label
-                                                )
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = item.label,
-                                                    style = MaterialTheme.typography.labelMedium
-                                                )
-                                            },
-                                            colors = NavigationRailItemDefaults.colors(
-                                                selectedIconColor = colors.pumpkinText,
-                                                selectedTextColor = colors.pumpkinText,
-                                                indicatorColor = colors.pumpkinContainer,
-                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                contentAlignment = Alignment.TopCenter
-                            ) {
-                                val contentModifier = Modifier
-                                    .fillMaxSize()
-                                    .widthIn(max = 680.dp)
-
-                                when (currentTab) {
-                                    AppTab.CONNECT -> HomeScreen(
-                                        uiState = uiState,
-                                        strings = strings,
-                                        onToggleConnection = ::handleToggleConnection,
-                                        onSelectMode = viewModel::setTunnelMode,
-                                        onRunPingTest = viewModel::runLatencyTest,
-                                        onOpenConfig = { currentTab = AppTab.CONFIG },
-                                        onToggleTheme = { viewModel.toggleLightDark(isDarkTheme) },
-                                        onOpenUpdateDialog = { showUpdateDialog = true },
-                                        onDismissUpdateBanner = viewModel::dismissUpdateBanner,
-                                        modifier = contentModifier
-                                    )
-
-                                    AppTab.CONFIG -> ConfigScreen(
-                                        uiState = uiState,
-                                        strings = strings,
-                                        isBatteryExempt = isBatteryExempt,
-                                        onSelectProfile = viewModel::selectProfile,
-                                        onSaveProfile = viewModel::saveProfile,
-                                        onDeleteProfile = viewModel::deleteProfile,
-                                        onSetLanguage = viewModel::setLanguage,
-                                        onSetThemeMode = viewModel::setThemeMode,
-                                        onSetPerAppProxy = viewModel::setPerAppProxy,
-                                        onExportAmirUri = viewModel::exportAmirConfig,
-                                        onImportClipboard = ::handleImportFromClipboard,
-                                        onRequestScanQr = ::handleRequestScanQr,
-                                        onRequestPickQrFromGallery = ::handlePickQrFromGallery,
-                                        onOpenBatterySettings = {
-                                            launchBatteryOptimizationExemption(context)
-                                        },
-                                        onCheckUpdates = ::handleManualCheckUpdates,
-                                        onOpenReleasesPage = { openExternalUrl(UpdateChecker.RELEASES_PAGE_URL) },
-                                        modifier = contentModifier
-                                    )
-
-                                    AppTab.LOGS -> LogsScreen(
-                                        logs = uiState.logs,
-                                        strings = strings,
-                                        onClearLogs = viewModel::clearLogs,
-                                        modifier = contentModifier
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Mandatory Battery Optimization Exemption Gate
-                if (!isBatteryExempt) {
-                    BatteryOptimizationGate(
-                        strings = strings,
-                        onRequestDisable = { launchBatteryOptimizationExemption(context) },
-                        onRecheck = { isBatteryExempt = isBatteryOptimizationDisabled(context) }
-                    )
-                }
-
-                // Live CameraX QR Scanner Dialog
-                if (showQrScanner) {
-                    QrCameraScannerDialog(
-                        strings = strings,
-                        onQrDecoded = { decoded ->
-                            showQrScanner = false
-                            importAmirRawText(decoded, showEmptyAsInvalid = true)
-                        },
-                        onPickFromGallery = ::handlePickQrFromGallery,
-                        onDismiss = { showQrScanner = false }
-                    )
-                }
-
-                // GitHub Releases Update Dialog
-                val updateInfo = uiState.updateState.availableUpdate
-                if (showUpdateDialog && updateInfo != null) {
-                    UpdateAvailableDialog(
-                        updateInfo = updateInfo,
-                        strings = strings,
-                        onDownloadClick = { url ->
-                            showUpdateDialog = false
-                            openExternalUrl(url)
-                        },
-                        onDismiss = { showUpdateDialog = false }
-                    )
-                }
-            }
-        }
-    }
+private fun copyToClipboard(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    cm.setPrimaryClip(ClipData.newPlainText("AMIR Config", text))
 }

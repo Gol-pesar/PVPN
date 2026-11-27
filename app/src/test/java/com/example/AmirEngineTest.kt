@@ -1,0 +1,188 @@
+package com.example
+
+import com.example.model.AmirConfigCodec
+import com.example.model.VpnProfile
+import com.example.util.UpdateChecker
+import com.example.vpn.AmirProtocol
+import com.example.vpn.PacketCodec
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AmirEngineTest {
+
+    @Test
+    fun `amir deriveKey and initFrame match main_rs wire specification`() {
+        val uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
+        val nonce = ByteArray(16) { (it * 13 + 7).toByte() }
+
+        val frame = AmirProtocol.buildInitFrame(
+            uuid = uuid,
+            host = "1.1.1.1",
+            port = 443,
+            nonce = nonce
+        )
+
+        val expectedKey = ByteArray(16) { i ->
+            (uuid.toByteArray(Charsets.UTF_8)[i % uuid.length].toInt() xor nonce[i].toInt()).toByte()
+        }
+        assertArrayEquals(expectedKey, frame.key)
+
+        // Expected plaintext body for IPv4 1.1.1.1:443 -> [1, 0x01, 0xBB, 1, 1, 1, 1, 1]
+        val expectedBody = byteArrayOf(1, 0x01, 0xBB.toByte(), 1, 1, 1, 1, 1)
+        val expectedEnc = AmirProtocol.xorCopy(expectedBody, 0, expectedBody.size, expectedKey)
+        val expectedTag = AmirProtocol.hmacSha256(expectedKey, expectedEnc).copyOfRange(0, 8)
+
+        assertEquals(16 + expectedBody.size + 8, frame.payload.size)
+        assertArrayEquals(nonce, frame.payload.copyOfRange(0, 16))
+        assertArrayEquals(expectedEnc, frame.payload.copyOfRange(16, 16 + expectedEnc.size))
+        assertArrayEquals(expectedTag, frame.payload.copyOfRange(16 + expectedEnc.size, frame.payload.size))
+
+        // Valid ACK verification
+        val okMac = AmirProtocol.hmacSha256(expectedKey, "OK".toByteArray(Charsets.UTF_8)).copyOfRange(0, 16)
+        val wireAck = AmirProtocol.xorCopy(okMac, 0, 16, expectedKey)
+        assertTrue(AmirProtocol.verifyAck(wireAck, expectedKey))
+
+        // Corrupted ACK fails
+        val badAck = wireAck.copyOf().also { it[5] = (it[5].toInt() xor 0xFF).toByte() }
+        assertFalse(AmirProtocol.verifyAck(badAck, expectedKey))
+    }
+
+    @Test
+    fun `amir buildInitFrame encodes domain and ipv6 targets correctly`() {
+        val uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
+        val nonce = ByteArray(16) { it.toByte() }
+
+        val domainFrame = AmirProtocol.buildInitFrame(uuid, "example.com", 80, nonce)
+        val domainEnc = domainFrame.payload.copyOfRange(16, domainFrame.payload.size - 8)
+        val domainDec = AmirProtocol.xorCopy(domainEnc, 0, domainEnc.size, domainFrame.key)
+        assertEquals(1, domainDec[0].toInt()) // cmd TCP
+        assertEquals(80, ((domainDec[1].toInt() and 0xFF) shl 8) or (domainDec[2].toInt() and 0xFF))
+        assertEquals(2, domainDec[3].toInt()) // atyp domain
+        assertEquals("example.com".length, domainDec[4].toInt() and 0xFF)
+        assertEquals("example.com", String(domainDec, 5, domainDec[4].toInt() and 0xFF, Charsets.UTF_8))
+
+        val v6Frame = AmirProtocol.buildInitFrame(uuid, "2606:4700:4700::1111", 443, nonce)
+        val v6Enc = v6Frame.payload.copyOfRange(16, v6Frame.payload.size - 8)
+        val v6Dec = AmirProtocol.xorCopy(v6Enc, 0, v6Enc.size, v6Frame.key)
+        assertEquals(3, v6Dec[3].toInt()) // atyp IPv6
+        assertEquals(1 + 2 + 1 + 16, v6Dec.size)
+    }
+
+    @Test
+    fun `xorInPlace and fusedXorAndMaskCopy match scalar reference across sizes`() {
+        val key = ByteArray(16) { (it * 31 + 5).toByte() }
+        val m0 = 0x1A; val m1 = 0x2B; val m2 = 0x3C; val m3 = 0x4D
+        val masks = intArrayOf(m0, m1, m2, m3)
+
+        for (len in listOf(0, 1, 3, 4, 15, 16, 17, 63, 64, 1029)) {
+            val src = ByteArray(len + 8) { (it * 17 + 3).toByte() }
+            val inPlace = src.copyOf()
+            AmirProtocol.xorInPlace(inPlace, 4, len, key)
+            val refXor = AmirProtocol.xorCopy(src, 4, len, key)
+            assertArrayEquals("xorInPlace mismatch for len=$len", refXor, inPlace.copyOfRange(4, 4 + len))
+
+            // Fused AMIR + WS mask
+            val fused = ByteArray(len + 10)
+            AmirProtocol.fusedXorAndMaskCopy(src, 4, fused, 6, len, key, m0, m1, m2, m3)
+            val expectedFused = ByteArray(len) { i ->
+                (src[4 + i].toInt() xor key[i and 15].toInt() xor masks[i and 3]).toByte()
+            }
+            assertArrayEquals("fusedXorAndMaskCopy(withKey) mismatch for len=$len", expectedFused, fused.copyOfRange(6, 6 + len))
+
+            // Mask-only (init frame)
+            val maskOnly = ByteArray(len + 10)
+            AmirProtocol.fusedXorAndMaskCopy(src, 4, maskOnly, 6, len, null, m0, m1, m2, m3)
+            val expectedMaskOnly = ByteArray(len) { i ->
+                (src[4 + i].toInt() xor masks[i and 3]).toByte()
+            }
+            assertArrayEquals("fusedXorAndMaskCopy(maskOnly) mismatch for len=$len", expectedMaskOnly, maskOnly.copyOfRange(6, 6 + len))
+        }
+    }
+
+    @Test
+    fun `packetCodec roundtrips TCP with options and UDP packets`() {
+        val srcIp = (10 shl 24) or (0 shl 16) or (0 shl 8) or 2
+        val dstIp = (1 shl 24) or (1 shl 16) or (1 shl 8) or 1
+        val payload = "hello-palang".toByteArray()
+
+        val tcpBytes = PacketCodec.buildTcpPacket(
+            srcIp = srcIp,
+            dstIp = dstIp,
+            srcPort = 54321,
+            dstPort = 443,
+            seqNum = 1000L,
+            ackNum = 2000L,
+            flags = PacketCodec.TCP_SYN or PacketCodec.TCP_ACK,
+            window = 65535,
+            payload = payload,
+            mssOption = 1460,
+            windowScaleOption = 7
+        )
+        val ip = PacketCodec.parseIpv4Header(tcpBytes, tcpBytes.size)
+        assertNotNull(ip)
+        val tcp = PacketCodec.parseTcp(tcpBytes, ip!!)
+        assertNotNull(tcp)
+        assertEquals(54321, tcp!!.srcPort)
+        assertEquals(443, tcp.dstPort)
+        assertEquals(1000L, tcp.seqNum)
+        assertEquals(2000L, tcp.ackNum)
+        assertEquals(7, tcp.windowScaleOption)
+        assertEquals(payload.size, tcp.payloadLength)
+        assertArrayEquals(payload, tcpBytes.copyOfRange(tcp.payloadOffset, tcp.payloadOffset + tcp.payloadLength))
+
+        val udpBytes = PacketCodec.buildUdpPacket(srcIp, dstIp, 53000, 53, payload)
+        val udpIp = PacketCodec.parseIpv4Header(udpBytes, udpBytes.size)!!
+        val udp = PacketCodec.parseUdp(udpBytes, udpIp)!!
+        assertEquals(53000, udp.srcPort)
+        assertEquals(53, udp.dstPort)
+        assertArrayEquals(payload, udpBytes.copyOfRange(udp.payloadOffset, udp.payloadOffset + udp.payloadLength))
+
+        // Sequence diff wrap-around
+        assertEquals(10L, PacketCodec.seqDiff(5L, 0xFFFFFFFBL))
+        assertEquals(-10L, PacketCodec.seqDiff(0xFFFFFFFBL, 5L))
+    }
+
+    @Test
+    fun `amirConfigCodec encodes and decodes amir uri format accurately`() {
+        val original = VpnProfile(
+            name = "پلنگ اصلی",
+            uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd",
+            workerHost = "twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev",
+            workerUrl = "wss://twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev/",
+            cleanIp = "172.67.70.244",
+            useCleanIp = true
+        )
+
+        val uri = AmirConfigCodec.encode(original)
+        assertTrue(uri.startsWith("amir://63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd?"))
+        assertTrue(uri.contains("&172.67.70.244#"))
+
+        val decoded = AmirConfigCodec.decode(uri).getOrThrow()
+        assertEquals(original.name, decoded.name)
+        assertEquals(original.uuid, decoded.uuid)
+        assertEquals(original.workerHost, decoded.workerHost)
+        assertEquals(original.workerUrl, decoded.workerUrl)
+        assertEquals(original.cleanIp, decoded.cleanIp)
+        assertTrue(decoded.useCleanIp)
+
+        val noCleanIp = AmirConfigCodec.decode(
+            "amir://11111111-2222-3333-4444-555555555555?wss://example.workers.dev/&#Direct"
+        ).getOrThrow()
+        assertEquals("", noCleanIp.cleanIp)
+        assertFalse(noCleanIp.useCleanIp)
+        assertEquals("Direct", noCleanIp.name)
+    }
+
+    @Test
+    fun `updateChecker compares semantic and ci build tags accurately`() {
+        assertTrue(UpdateChecker.isRemoteNewer("v1.2.0", "1.1.0", 2))
+        assertFalse(UpdateChecker.isRemoteNewer("v1.1.0", "1.1.0", 2))
+        assertFalse(UpdateChecker.isRemoteNewer("v1.0.9", "1.1.0", 2))
+        assertTrue(UpdateChecker.isRemoteNewer("debug-apk-build-15", "1.1.0", 110))
+        assertFalse(UpdateChecker.isRemoteNewer("debug-apk-build-10", "1.1.0", 110))
+    }
+}
