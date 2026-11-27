@@ -46,8 +46,13 @@ jobs:
             printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > "$RELEASE_KEYSTORE"
             STORE_PASS="$SECRET_STORE_PASSWORD"
             KEY_PASS="$SECRET_KEY_PASSWORD"
+          elif [ -f "./signing/png-release.jks" ]; then
+            echo "Using consistent repository release keystore (signing/png-release.jks)."
+            cp "./signing/png-release.jks" "$RELEASE_KEYSTORE"
+            STORE_PASS="palang_release_key"
+            KEY_PASS="palang_release_key"
           elif [ -f "./debug.keystore.base64" ]; then
-            echo "Using deterministic repository signing key (same signature across every build and AI Studio)."
+            echo "Using deterministic repository signing key (debug.keystore.base64)."
             SRC_KS="${RUNNER_TEMP}/repo-source.keystore"
             tr -d '\n\r ' < "./debug.keystore.base64" | base64 -d > "$SRC_KS"
             STORE_PASS="android"
@@ -65,7 +70,7 @@ jobs:
               -deststoretype PKCS12 \
               -noprompt >/dev/null 2>&1
           else
-            echo "::error::No consistent keystore found. Configure RELEASE_KEYSTORE_BASE64 secret or keep debug.keystore.base64."
+            echo "::error::No consistent keystore found. Configure RELEASE_KEYSTORE_BASE64 secret or keep signing/png-release.jks."
             exit 1
           fi
 
@@ -73,6 +78,8 @@ jobs:
             echo "::error::Prepared release keystore is missing or empty."
             exit 1
           fi
+
+          CERT_SHA256="$("$KEYTOOL_BIN" -list -v -keystore "$RELEASE_KEYSTORE" -storepass "$STORE_PASS" -alias upload 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' || echo "unknown")"
 
           VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
           VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
@@ -83,9 +90,10 @@ jobs:
             echo "KEY_PASSWORD=${KEY_PASS}"
             echo "APP_VERSION_CODE=${VERSION_CODE}"
             echo "APP_VERSION_NAME=${VERSION_NAME}"
+            echo "CERT_SHA256=${CERT_SHA256}"
           } >> "$GITHUB_ENV"
 
-          echo "Signing ready. Version: ${VERSION_NAME} (code ${VERSION_CODE})"
+          echo "Signing ready. Version: ${VERSION_NAME} (code ${VERSION_CODE}), SHA-256: ${CERT_SHA256}"
 
       - name: Build signed Release APK
         shell: bash
