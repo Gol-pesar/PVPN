@@ -31,6 +31,17 @@ enum class AppThemeMode(val id: String) {
     }
 }
 
+enum class PerAppProxyMode(val id: String) {
+    ALL("all"),
+    BYPASS_SELECTED("bypass_selected"),
+    ONLY_SELECTED("only_selected");
+
+    companion object {
+        fun fromId(id: String?): PerAppProxyMode =
+            entries.firstOrNull { it.id == id } ?: ALL
+    }
+}
+
 data class VpnProfile(
     val id: String,
     val name: String,
@@ -45,29 +56,19 @@ data class VpnProfile(
 ) {
     companion object {
         const val PROTOCOL_NAME = "AMIR"
-        const val DEFAULT_ID = "amir-default"
-        const val DEFAULT_UUID = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
-        const val DEFAULT_WORKER_HOST = "twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev"
-        const val DEFAULT_WORKER_URL = "wss://twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev/"
-        const val DEFAULT_CLEAN_IP = "172.67.70.244"
         const val DEFAULT_SUBPROTO = "chat.v2"
         const val DEFAULT_SOCKS_PORT = 40446
         const val DEFAULT_DNS_SERVER = "8.8.8.8"
-
-        val DEFAULT = VpnProfile(
-            id = DEFAULT_ID,
-            name = "AMIR Default",
-            uuid = DEFAULT_UUID,
-            workerHost = DEFAULT_WORKER_HOST,
-            workerUrl = DEFAULT_WORKER_URL,
-            cleanIp = DEFAULT_CLEAN_IP,
-            useCleanIp = true,
-            subprotocol = DEFAULT_SUBPROTO,
-            socksPort = DEFAULT_SOCKS_PORT,
-            dnsServer = DEFAULT_DNS_SERVER
-        )
     }
 }
+
+data class AppUpdateInfo(
+    val latestVersion: String,
+    val tagName: String,
+    val releaseNotes: String,
+    val releaseUrl: String,
+    val apkDownloadUrl: String?
+)
 
 sealed interface VpnConnectionState {
     data object Disconnected : VpnConnectionState

@@ -4,8 +4,10 @@ import android.Manifest
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -76,6 +78,7 @@ import com.example.model.TunnelMode
 import com.example.ui.VpnViewModel
 import com.example.ui.components.BatteryOptimizationGate
 import com.example.ui.components.QrCameraScannerDialog
+import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.isBatteryOptimizationDisabled
 import com.example.ui.components.launchBatteryOptimizationExemption
 import com.example.ui.i18n.stringsFor
@@ -86,6 +89,7 @@ import com.example.ui.theme.LeopardPatternBackground
 import com.example.ui.theme.LocalPalaNgColors
 import com.example.ui.theme.PalaNgTheme
 import com.example.util.QrCodeUtils
+import com.example.util.UpdateChecker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -158,7 +162,6 @@ private fun PngVpnApp(
         mutableStateOf(isBatteryOptimizationDisabled(context))
     }
 
-    // Re-check battery optimization status every time user returns from Android Settings
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -174,6 +177,16 @@ private fun PngVpnApp(
     var currentTab by rememberSaveable { mutableStateOf(AppTab.CONNECT) }
     var pendingConnectMode by remember { mutableStateOf<TunnelMode?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+
+    fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }
+    }
 
     fun importAmirRawText(rawText: String, showEmptyAsInvalid: Boolean = true) {
         val trimmed = rawText.trim()
@@ -236,7 +249,6 @@ private fun PngVpnApp(
         }
     }
 
-    // Zero-permission Android Photo Picker for importing QR code images from gallery
     val qrPhotoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -283,16 +295,39 @@ private fun PngVpnApp(
         importAmirRawText(text, showEmptyAsInvalid = false)
     }
 
+    fun handleManualCheckUpdates() {
+        viewModel.checkForUpdates { result ->
+            result.fold(
+                onSuccess = { info ->
+                    if (info != null) {
+                        showUpdateDialog = true
+                    } else {
+                        Toast.makeText(context, strings.upToDateMsg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onFailure = {
+                    Toast.makeText(context, strings.updateCheckError, Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+
     fun handleToggleConnection() {
         if (uiState.isConnected || uiState.isConnecting) {
             viewModel.disconnectVpn(context)
             return
         }
-        // Mandatory battery optimization check before allowing connection
+        // Mandatory battery optimization check
         val exemptNow = isBatteryOptimizationDisabled(context)
         isBatteryExempt = exemptNow
         if (!exemptNow) {
             launchBatteryOptimizationExemption(context)
+            return
+        }
+        // Require at least one configured AMIR profile (default config removed)
+        if (uiState.activeProfile == null) {
+            Toast.makeText(context, strings.noConfigConnectError, Toast.LENGTH_SHORT).show()
+            currentTab = AppTab.CONFIG
             return
         }
 
@@ -335,7 +370,6 @@ private fun PngVpnApp(
         val colors = LocalPalaNgColors.current
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Realistic gray leopard spots pattern across the whole canvas
                 LeopardPatternBackground(isDark = isDarkTheme)
 
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -441,6 +475,8 @@ private fun PngVpnApp(
                                         onRunPingTest = viewModel::runLatencyTest,
                                         onOpenConfig = { currentTab = AppTab.CONFIG },
                                         onToggleTheme = { viewModel.toggleLightDark(isDarkTheme) },
+                                        onOpenUpdateDialog = { showUpdateDialog = true },
+                                        onDismissUpdateBanner = viewModel::dismissUpdateBanner,
                                         modifier = contentModifier
                                     )
 
@@ -451,9 +487,9 @@ private fun PngVpnApp(
                                         onSelectProfile = viewModel::selectProfile,
                                         onSaveProfile = viewModel::saveProfile,
                                         onDeleteProfile = viewModel::deleteProfile,
-                                        onResetDefault = viewModel::resetDefaultProfile,
                                         onSetLanguage = viewModel::setLanguage,
                                         onSetThemeMode = viewModel::setThemeMode,
+                                        onSetPerAppProxy = viewModel::setPerAppProxy,
                                         onExportAmirUri = viewModel::exportAmirConfig,
                                         onImportClipboard = ::handleImportFromClipboard,
                                         onRequestScanQr = ::handleRequestScanQr,
@@ -461,6 +497,8 @@ private fun PngVpnApp(
                                         onOpenBatterySettings = {
                                             launchBatteryOptimizationExemption(context)
                                         },
+                                        onCheckUpdates = ::handleManualCheckUpdates,
+                                        onOpenReleasesPage = { openExternalUrl(UpdateChecker.RELEASES_PAGE_URL) },
                                         modifier = contentModifier
                                     )
 
@@ -476,7 +514,7 @@ private fun PngVpnApp(
                     }
                 }
 
-                // Mandatory Battery Optimization Exemption Gate (blocks app usage until disabled)
+                // Mandatory Battery Optimization Exemption Gate
                 if (!isBatteryExempt) {
                     BatteryOptimizationGate(
                         strings = strings,
@@ -495,6 +533,20 @@ private fun PngVpnApp(
                         },
                         onPickFromGallery = ::handlePickQrFromGallery,
                         onDismiss = { showQrScanner = false }
+                    )
+                }
+
+                // GitHub Releases Update Dialog
+                val updateInfo = uiState.updateState.availableUpdate
+                if (showUpdateDialog && updateInfo != null) {
+                    UpdateAvailableDialog(
+                        updateInfo = updateInfo,
+                        strings = strings,
+                        onDownloadClick = { url ->
+                            showUpdateDialog = false
+                            openExternalUrl(url)
+                        },
+                        onDismiss = { showUpdateDialog = false }
                     )
                 }
             }

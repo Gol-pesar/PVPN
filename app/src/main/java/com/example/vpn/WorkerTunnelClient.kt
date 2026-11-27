@@ -57,18 +57,33 @@ class WorkerTunnelSession(
     val isOpen: Boolean
         get() = !closed.get()
 
-    fun sendPlaintext(data: ByteArray, length: Int = data.size): Boolean {
+    fun queueSize(): Long = webSocket.queueSize()
+
+    suspend fun awaitSendCapacity(maxQueuedBytes: Long = 512L * 1024L): Boolean {
+        while (!closed.get() && webSocket.queueSize() >= maxQueuedBytes) {
+            delay(3L)
+        }
+        return !closed.get()
+    }
+
+    fun sendPlaintext(data: ByteArray, length: Int = data.size, inPlace: Boolean = false): Boolean {
         if (closed.get() || length <= 0) return false
         var offset = 0
         while (offset < length) {
             if (closed.get()) return false
             val sliceLen = minOf(MAX_WS_FRAME_BYTES, length - offset)
-            val slice = if (offset == 0 && sliceLen == data.size) {
+            val encrypted = if (inPlace && offset == 0 && sliceLen == data.size) {
+                WorkerProtocol.xorBytesInPlace(data, sliceLen, key)
                 data
             } else {
-                data.copyOfRange(offset, offset + sliceLen)
+                val slice = if (offset == 0 && sliceLen == data.size) {
+                    data
+                } else {
+                    data.copyOfRange(offset, offset + sliceLen)
+                }
+                WorkerProtocol.xorBytesInPlace(slice, sliceLen, key)
+                slice
             }
-            val encrypted = WorkerProtocol.xorBytes(slice, sliceLen, key)
             val sent = webSocket.send(encrypted.toByteString(0, sliceLen))
             if (!sent) return false
             VpnRuntimeStore.addTxBytes(sliceLen.toLong())
@@ -103,7 +118,7 @@ class WorkerTunnelClient(
         private const val CLEAN_IP_COOLDOWN_MS = 60_000L
         private const val POOL_TARGET_SIZE = 10
         private const val POOL_MAX_AGE_MS = 24_000L
-        private const val SOCKET_BUFFER_BYTES = 262_144 // 256 KB
+        private const val SOCKET_BUFFER_BYTES = 524_288 // 512 KB for high-BDP upload & download
         private const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
@@ -248,7 +263,7 @@ class WorkerTunnelClient(
         .socketFactory(baseSocketFactory)
         .connectTimeout(DIRECT_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()

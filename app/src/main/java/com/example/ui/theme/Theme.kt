@@ -193,10 +193,10 @@ fun LeopardPatternBackground(
             .background(if (isDark) DarkBg else LightBg)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_leopard_bg_1795797208478),
+            painter = painterResource(id = R.drawable.img_leopard_bg_v2_1795800440704),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            alpha = if (isDark) 0.14f else 0.30f,
+            alpha = if (isDark) 0.16f else 0.72f,
             colorFilter = if (isDark) ColorFilter.colorMatrix(invertMatrix) else null,
             modifier = Modifier.fillMaxSize()
         )

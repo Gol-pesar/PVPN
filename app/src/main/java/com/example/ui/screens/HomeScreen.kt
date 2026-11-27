@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -88,6 +90,7 @@ import com.example.model.TunnelMode
 import com.example.model.VpnConnectionState
 import com.example.model.VpnProfile
 import com.example.ui.VpnUiState
+import com.example.ui.components.UpdateBannerCard
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalPalaNgColors
@@ -104,11 +107,14 @@ fun HomeScreen(
     onRunPingTest: () -> Unit,
     onOpenConfig: () -> Unit,
     onToggleTheme: () -> Unit,
+    onOpenUpdateDialog: () -> Unit,
+    onDismissUpdateBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val colors = LocalPalaNgColors.current
     val scrollState = rememberScrollState()
+    val profile = uiState.activeProfile
 
     val accentColor by animateColorAsState(
         targetValue = when (uiState.connectionState) {
@@ -257,7 +263,19 @@ fun HomeScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(22.dp))
+        // GitHub Release Update Banner (when newer release exists on Gol-pesar/PVPN)
+        val availableUpdate = uiState.updateState.availableUpdate
+        if (availableUpdate != null && !uiState.updateState.bannerDismissed) {
+            Spacer(modifier = Modifier.height(10.dp))
+            UpdateBannerCard(
+                updateInfo = availableUpdate,
+                strings = strings,
+                onOpenDetails = onOpenUpdateDialog,
+                onDismiss = onDismissUpdateBanner
+            )
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
 
         // Hero Orbital Power Button
         OrbitalPowerButton(
@@ -269,7 +287,7 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Timer & Action Hint pill (high contrast over leopard pattern)
+        // Timer & Action Hint pill
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = colors.cardBg,
@@ -301,7 +319,7 @@ fun HomeScreen(
                     val hint = when (val st = uiState.connectionState) {
                         is VpnConnectionState.Connecting -> strings.connectingHint
                         is VpnConnectionState.Error -> st.message
-                        else -> strings.tapToConnect
+                        else -> if (profile == null) strings.noConfigConnectError else strings.tapToConnect
                     }
                     Text(
                         text = hint,
@@ -396,7 +414,7 @@ fun HomeScreen(
 
                 FilledTonalButton(
                     onClick = onRunPingTest,
-                    enabled = !uiState.isTestingPing,
+                    enabled = !uiState.isTestingPing && profile != null,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("ping_test_button"),
@@ -428,100 +446,143 @@ fun HomeScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Active AMIR Profile Summary Card
-        val profile = uiState.activeProfile
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(onClick = onOpenConfig)
-                .testTag("active_server_card"),
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
-            border = BorderStroke(1.5.dp, colors.pumpkinBorder)
-        ) {
-            Column(
+        // Active AMIR Profile Summary Card OR Empty State Prompt
+        if (profile != null) {
+            Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .clip(MaterialTheme.shapes.medium)
+                    .clickable(onClick = onOpenConfig)
+                    .testTag("active_server_card"),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+                border = BorderStroke(1.5.dp, colors.pumpkinBorder)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Public,
-                            contentDescription = strings.activeServerTitle,
-                            tint = colors.pumpkinText,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = profile.name,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = colors.pumpkinContainer,
-                            border = BorderStroke(1.dp, colors.pumpkinBorder)
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Public,
+                                contentDescription = strings.activeServerTitle,
+                                tint = colors.pumpkinText,
+                                modifier = Modifier.size(20.dp)
+                            )
                             Text(
-                                text = VpnProfile.PROTOCOL_NAME,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colors.pumpkinText,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = profile.name,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (profile.useCleanIp) colors.connectedBg else colors.cardElevated
-                        ) {
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = colors.pumpkinContainer,
+                                border = BorderStroke(1.dp, colors.pumpkinBorder)
+                            ) {
+                                Text(
+                                    text = VpnProfile.PROTOCOL_NAME,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.pumpkinText,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) colors.connectedBg else colors.cardElevated
+                            ) {
+                                Text(
+                                    text = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) strings.cleanIpTag else strings.directRouteTag,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) colors.connected else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = if (profile.useCleanIp) strings.cleanIpTag else strings.directRouteTag,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (profile.useCleanIp) colors.connected else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                text = profile.workerHost,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val routeInfo = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) {
+                                "Edge: ${profile.cleanIp}  •  AMIR (${profile.subprotocol})  •  DNS: ${profile.dnsServer}"
+                            } else {
+                                "Direct TLS  •  AMIR (${profile.subprotocol})  •  DNS: ${profile.dnsServer}"
+                            }
+                            Text(
+                                text = routeInfo,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = colors.pumpkinText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
-
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = profile.workerHost,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            }
+        } else {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("empty_config_home_card"),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+                border = BorderStroke(1.5.dp, colors.pumpkinBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = strings.noConfigTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = strings.noConfigHint,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = onOpenConfig,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("home_add_config_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.pumpkin,
+                            contentColor = Color(0xFF1A0E00)
                         )
-                        val routeInfo = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) {
-                            "Edge: ${profile.cleanIp}  •  AMIR (${profile.subprotocol})  •  DNS: ${profile.dnsServer}"
-                        } else {
-                            "Direct TLS  •  AMIR (${profile.subprotocol})  •  DNS: ${profile.dnsServer}"
-                        }
-                        Text(
-                            text = routeInfo,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = colors.pumpkinText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.noConfigAction, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -571,61 +632,62 @@ fun HomeScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        if (profile != null) {
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // Local SOCKS5 Endpoint Copy Card
-        val socksEndpoint = "127.0.0.1:${profile.socksPort}"
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = colors.cardBg),
-            border = BorderStroke(1.dp, colors.cardBorder)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            val socksEndpoint = "127.0.0.1:${profile.socksPort}"
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = colors.cardBg),
+                border = BorderStroke(1.dp, colors.cardBorder)
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Hub,
-                        contentDescription = strings.localSocksTitle,
-                        tint = colors.pumpkinText
-                    )
-                    Column {
-                        Text(
-                            text = strings.localSocksTitle,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Hub,
+                            contentDescription = strings.localSocksTitle,
+                            tint = colors.pumpkinText
                         )
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column {
                             Text(
-                                text = "socks5://$socksEndpoint",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
+                                text = strings.localSocksTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = "socks5://$socksEndpoint",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
                         }
                     }
-                }
-                IconButton(
-                    onClick = {
-                        copyText(context, "SOCKS5", socksEndpoint, strings.copiedToClipboard)
-                    },
-                    modifier = Modifier.testTag("copy_socks_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = strings.copyAction,
-                        tint = colors.pumpkinText
-                    )
+                    IconButton(
+                        onClick = {
+                            copyText(context, "SOCKS5", socksEndpoint, strings.copiedToClipboard)
+                        },
+                        modifier = Modifier.testTag("copy_socks_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = strings.copyAction,
+                            tint = colors.pumpkinText
+                        )
+                    }
                 }
             }
         }

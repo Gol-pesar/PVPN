@@ -54,7 +54,10 @@ class TunPacketEngine(
     companion object {
         const val TUN_MTU = 4096
         private const val TCP_MSS = 4000
-        private const val LOCAL_WSCALE = 6 // Advertise 65535 << 6 (~4 MB) receive window
+        private const val LOCAL_WSCALE = 6 // Shift up to 4 MB; dynamically advertised up to UPSTREAM_WINDOW_TARGET
+        private const val UPSTREAM_WINDOW_TARGET = 512 * 1024 // 512 KB active uplink pipe (zero bufferbloat, zero RST!)
+        private const val WS_MAX_QUEUE_BYTES = 512L * 1024L
+        private const val UPSTREAM_COALESCE_TARGET = 65_536 // 64 KB WebSocket frames for bulk uploads
         private const val MAX_IN_FLIGHT_BYTES = 512 * 1024
         private const val MAX_PACKET_SIZE = 32_768
         private const val SESSION_IDLE_TIMEOUT_MS = 120_000L
@@ -112,7 +115,8 @@ class TunPacketEngine(
         val targetHost: String,
         initialClientSeq: Long,
         initialPeerWindow: Int,
-        val peerWindowScale: Int
+        val peerWindowScale: Int,
+        val localWindowScale: Int
     ) {
         @Volatile var state: TcpState = TcpState.SYN_SENT
         @Volatile var serverSeq: Long = (random.nextInt().toLong() and 0x7FFFFFFFL) + 1000L
@@ -133,8 +137,10 @@ class TunPacketEngine(
         val sendQueue = ArrayDeque<ByteArray>()
         val oooBuffer = TreeMap<Long, ByteArray>()
 
+        val upstreamQueuedBytes = java.util.concurrent.atomic.AtomicInteger(0)
+        val lastAdvertisedWindowBytes = java.util.concurrent.atomic.AtomicInteger(UPSTREAM_WINDOW_TARGET)
         val windowWakeup = Channel<Unit>(Channel.CONFLATED)
-        val upstreamChannel = Channel<ByteArray>(capacity = 256)
+        val upstreamChannel = Channel<ByteArray>(Channel.UNLIMITED)
     }
 
     private val random = SecureRandom()
@@ -485,7 +491,8 @@ class TunPacketEngine(
                 targetHost = targetHost,
                 initialClientSeq = tcp.seqNum,
                 initialPeerWindow = tcp.window,
-                peerWindowScale = clientWScale ?: 0
+                peerWindowScale = clientWScale ?: 0,
+                localWindowScale = if (clientWScale != null) LOCAL_WSCALE else 0
             )
             if (tcpSessions.putIfAbsent(key, session) != null) return
 
@@ -599,14 +606,13 @@ class TunPacketEngine(
                 }
             }
 
-            sendBareAck(session)
-
             for (chunk in orderedChunks) {
-                if (!session.upstreamChannel.trySend(chunk).isSuccess) {
-                    closeTcpSession(session, sendRst = true)
-                    return
-                }
+                session.upstreamQueuedBytes.addAndGet(chunk.size)
+                session.upstreamChannel.trySend(chunk)
             }
+
+            // Advertise true dynamic TCP receive window (reflecting queued + WS bytes) AFTER accounting new chunks
+            sendBareAck(session)
         }
 
         // 3. Process client FIN (proper TCP half-close)
@@ -653,32 +659,71 @@ class TunPacketEngine(
                 session.workerSession = ws
             }
 
-            // Upstream writer coroutine: zero-copy fast path for single segments, coalesced up to 64 KB on bursts
+            // High-throughput upstream writer:
+            // - 0ms latency for interactive single packets when uplink pipe is idle
+            // - Smart 64 KB WebSocket frame coalescing during bulk uploads (cuts Cloudflare Worker WS frame overhead 16x!)
+            // - Smooth OkHttp queue pacing + instant TCP Window Update ACKs (eliminates upload RSTs & bufferbloat!)
             session.writerJob = scope.launch {
-                val batchBuf = ByteArrayOutputStream(32_768)
+                val batchBuf = ByteArrayOutputStream(UPSTREAM_COALESCE_TARGET)
                 try {
                     for (first in session.upstreamChannel) {
                         if (!running.get() || session.state == TcpState.CLOSED) break
+                        var takenBytes = first.size
                         val second = session.upstreamChannel.tryReceive().getOrNull()
-                        if (second == null) {
-                            if (!ws.sendPlaintext(first, first.size)) {
-                                closeTcpSession(session, sendRst = true)
-                                break
-                            }
+
+                        val payload: ByteArray
+                        val payloadLen: Int
+                        if (second == null && ws.queueSize() == 0L) {
+                            // Idle pipe fast path: 0ms latency (TLS ClientHello, HTTP GET, interactive traffic)
+                            payload = first
+                            payloadLen = first.size
                         } else {
                             batchBuf.reset()
                             batchBuf.write(first)
-                            batchBuf.write(second)
-                            while (batchBuf.size() < 65_536) {
+                            if (second != null) {
+                                batchBuf.write(second)
+                                takenBytes += second.size
+                            }
+                            // Drain all immediately available upstream segments up to 64 KB
+                            while (batchBuf.size() < UPSTREAM_COALESCE_TARGET) {
                                 val next = session.upstreamChannel.tryReceive().getOrNull() ?: break
                                 batchBuf.write(next)
+                                takenBytes += next.size
                             }
-                            val payload = batchBuf.toByteArray()
-                            if (!ws.sendPlaintext(payload, payload.size)) {
-                                closeTcpSession(session, sendRst = true)
-                                break
+                            // If uplink is busy and batch is still small, wait up to 2ms to pack a fuller WS frame
+                            if (batchBuf.size() < 32_768 && ws.queueSize() > 0L) {
+                                val extra = withTimeoutOrNull(2L) {
+                                    session.upstreamChannel.receiveCatching().getOrNull()
+                                }
+                                if (extra != null) {
+                                    batchBuf.write(extra)
+                                    takenBytes += extra.size
+                                    while (batchBuf.size() < UPSTREAM_COALESCE_TARGET) {
+                                        val next = session.upstreamChannel.tryReceive().getOrNull() ?: break
+                                        batchBuf.write(next)
+                                        takenBytes += next.size
+                                    }
+                                }
                             }
+                            payload = batchBuf.toByteArray()
+                            payloadLen = payload.size
                         }
+
+                        session.upstreamQueuedBytes.addAndGet(-takenBytes)
+
+                        // Wait smoothly if OkHttp's outgoing WebSocket queue is saturated (prevents 16MB kill & bufferbloat)
+                        if (!ws.awaitSendCapacity(WS_MAX_QUEUE_BYTES)) {
+                            closeTcpSession(session, sendRst = true)
+                            break
+                        }
+
+                        if (!ws.sendPlaintext(payload, payloadLen, inPlace = true)) {
+                            closeTcpSession(session, sendRst = true)
+                            break
+                        }
+
+                        session.lastActivityMs = System.currentTimeMillis()
+                        maybeSendWindowUpdate(session)
                     }
                 } catch (_: Exception) {
                     closeTcpSession(session, sendRst = true)
@@ -795,10 +840,41 @@ class TunPacketEngine(
         }
         if (shouldAbort) {
             closeTcpSession(session, sendRst = false)
+        } else if (session.state == TcpState.ESTABLISHED) {
+            // Proactively emit a Window Update ACK whenever WS uplink drains after a tight window
+            maybeSendWindowUpdate(session)
+        }
+    }
+
+    private fun computeAvailableRecvBytes(session: TcpSession): Int {
+        val wsQueued = session.workerSession?.queueSize()?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt() ?: 0
+        val inPipe = session.upstreamQueuedBytes.get().coerceAtLeast(0) + wsQueued
+        return (UPSTREAM_WINDOW_TARGET - inPipe).coerceAtLeast(0)
+    }
+
+    private fun computeAdvertisedWindowField(session: TcpSession, isSynAck: Boolean): Int {
+        if (isSynAck) {
+            // RFC 7323: SYN-ACK window field is never scaled
+            return 65535
+        }
+        val available = computeAvailableRecvBytes(session)
+        session.lastAdvertisedWindowBytes.set(available)
+        return (available ushr session.localWindowScale).coerceIn(0, 65535)
+    }
+
+    private fun maybeSendWindowUpdate(session: TcpSession) {
+        if (session.state != TcpState.ESTABLISHED || session.clientFinReceived) return
+        val prev = session.lastAdvertisedWindowBytes.get()
+        val nowAvail = computeAvailableRecvBytes(session)
+        val reopenedFromZero = prev < (TCP_MSS * 2) && nowAvail >= (TCP_MSS * 8)
+        val significantGrowth = (nowAvail - prev) >= (UPSTREAM_WINDOW_TARGET / 4)
+        if (reopenedFromZero || significantGrowth) {
+            sendBareAck(session)
         }
     }
 
     private fun transmitSegment(session: TcpSession, seg: SentSegment) {
+        val isSynAck = (seg.flags and PacketCodec.TCP_SYN) != 0
         val pkt = PacketCodec.buildTcpPacket(
             srcIp = session.key.remoteIp,
             dstIp = session.key.clientIp,
@@ -807,6 +883,7 @@ class TunPacketEngine(
             seqNum = seg.seq,
             ackNum = session.clientNextSeq,
             flags = seg.flags,
+            window = computeAdvertisedWindowField(session, isSynAck),
             payload = seg.data,
             mssOption = seg.mssOption,
             windowScaleOption = seg.wscaleOption
@@ -823,7 +900,8 @@ class TunPacketEngine(
                 dstPort = session.key.clientPort,
                 seqNum = session.serverSeq,
                 ackNum = session.clientNextSeq,
-                flags = PacketCodec.TCP_ACK
+                flags = PacketCodec.TCP_ACK,
+                window = computeAdvertisedWindowField(session, isSynAck = false)
             )
         }
         enqueueTunWrite(pkt)

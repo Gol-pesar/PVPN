@@ -12,15 +12,24 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!-- Compliant package visibility for Per-App Proxy (no QUERY_ALL_PACKAGES needed) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.MyApplication">
+        android:theme="@style/Theme.MyApplication"
+        android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
@@ -44,7 +53,7 @@
             </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Encrypted WebSocket VPN and local SOCKS5 tunnel service" />
+                android:value="Encrypted AMIR WebSocket VPN and local SOCKS5 tunnel service" />
         </service>
 
     </application>

@@ -100,9 +100,10 @@ class Socks5Server(
                     val buf = ByteArray(WorkerProtocol.MAX_CHUNK_SIZE)
                     try {
                         while (isActive && activeSession.isOpen) {
+                            if (!activeSession.awaitSendCapacity()) break
                             val n = rawIn.read(buf)
                             if (n <= 0) break
-                            if (!activeSession.sendPlaintext(buf, n)) break
+                            if (!activeSession.sendPlaintext(buf, n, inPlace = true)) break
                         }
                     } catch (_: IOException) {
                         // Local socket closed

@@ -14,9 +14,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.StoredVpnSettings
 import com.example.data.VpnPreferencesRepository
 import com.example.data.VpnRuntimeStore
 import com.example.model.LogLevel
+import com.example.model.PerAppProxyMode
 import com.example.model.TunnelMode
 import com.example.model.VpnConnectionState
 import com.example.model.VpnProfile
@@ -110,6 +112,14 @@ class WorkerVpnService : VpnService() {
 
         val settings = preferencesRepo.getCurrentSettings()
         val profile = settings.activeProfile
+        if (profile == null) {
+            val reason = "No AMIR config selected. Please import or add a config first."
+            VpnRuntimeStore.log(LogLevel.WARN, "VPN", reason)
+            VpnRuntimeStore.setConnectionState(VpnConnectionState.Error(reason))
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
         val mode = requestedMode
 
         VpnRuntimeStore.setConnectionState(VpnConnectionState.Connecting(profile.name, mode))
@@ -156,7 +166,7 @@ class WorkerVpnService : VpnService() {
 
             // Step 3: Establish system-wide Android TUN interface if in VPN mode
             if (mode == TunnelMode.VPN_AND_SOCKS5) {
-                val pfd = establishTunInterface(profile)
+                val pfd = establishTunInterface(profile, settings)
                     ?: throw IllegalStateException("Android VpnService.Builder.establish() returned null")
                 tunInterface = pfd
                 val engine = TunPacketEngine(pfd, profile, client, serviceScope)
@@ -188,7 +198,10 @@ class WorkerVpnService : VpnService() {
         }
     }
 
-    private fun establishTunInterface(profile: VpnProfile): ParcelFileDescriptor? {
+    private fun establishTunInterface(
+        profile: VpnProfile,
+        settings: StoredVpnSettings
+    ): ParcelFileDescriptor? {
         val rawDns = profile.dnsServer.trim()
         // Remap Cloudflare IPs to 8.8.8.8 since Cloudflare Workers connect() cannot dial 1.1.1.1
         val primaryDns = if (rawDns.isEmpty() || rawDns == "1.1.1.1" || rawDns == "1.0.0.1") {
@@ -205,8 +218,63 @@ class WorkerVpnService : VpnService() {
             .addDnsServer("8.8.4.4")
             .setBlocking(true)
 
-        // Exclude our own app so OkHttp WebSocket connections never loop back into TUN
-        runCatching { builder.addDisallowedApplication(packageName) }
+        // Apply Per-App Proxy rules while ALWAYS guaranteeing PNG bypasses itself (zero routing loops!)
+        when (settings.perAppMode) {
+            PerAppProxyMode.ONLY_SELECTED -> {
+                val allowedApps = settings.perAppPackages.filter { it.isNotBlank() && it != packageName }
+                if (allowedApps.isNotEmpty()) {
+                    var addedCount = 0
+                    for (pkg in allowedApps) {
+                        runCatching {
+                            builder.addAllowedApplication(pkg)
+                            addedCount++
+                        }
+                    }
+                    if (addedCount == 0) {
+                        runCatching { builder.addDisallowedApplication(packageName) }
+                    }
+                    VpnRuntimeStore.log(
+                        LogLevel.INFO,
+                        "PER-APP",
+                        "Proxy ONLY $addedCount selected app(s) • Self-bypass active ($packageName)"
+                    )
+                } else {
+                    runCatching { builder.addDisallowedApplication(packageName) }
+                    VpnRuntimeStore.log(
+                        LogLevel.INFO,
+                        "PER-APP",
+                        "No apps selected in Only-Selected mode; routing all apps • Self-bypass active ($packageName)"
+                    )
+                }
+            }
+
+            PerAppProxyMode.BYPASS_SELECTED -> {
+                runCatching { builder.addDisallowedApplication(packageName) }
+                var bypassedCount = 0
+                for (pkg in settings.perAppPackages) {
+                    if (pkg.isNotBlank() && pkg != packageName) {
+                        runCatching {
+                            builder.addDisallowedApplication(pkg)
+                            bypassedCount++
+                        }
+                    }
+                }
+                VpnRuntimeStore.log(
+                    LogLevel.INFO,
+                    "PER-APP",
+                    "Bypassing $bypassedCount selected app(s) + self ($packageName)"
+                )
+            }
+
+            PerAppProxyMode.ALL -> {
+                runCatching { builder.addDisallowedApplication(packageName) }
+                VpnRuntimeStore.log(
+                    LogLevel.INFO,
+                    "PER-APP",
+                    "Routing all apps • Self-bypass active ($packageName)"
+                )
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)

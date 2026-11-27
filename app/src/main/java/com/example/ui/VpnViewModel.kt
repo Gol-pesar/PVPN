@@ -11,12 +11,15 @@ import com.example.data.VpnRuntimeStore
 import com.example.model.AmirConfigCodec
 import com.example.model.AppLanguage
 import com.example.model.AppThemeMode
+import com.example.model.AppUpdateInfo
 import com.example.model.LogEntry
 import com.example.model.LogLevel
+import com.example.model.PerAppProxyMode
 import com.example.model.TunnelMode
 import com.example.model.VpnConnectionState
 import com.example.model.VpnProfile
 import com.example.model.VpnStats
+import com.example.util.UpdateChecker
 import com.example.vpn.WorkerTunnelClient
 import com.example.vpn.WorkerVpnService
 import kotlinx.coroutines.Dispatchers
@@ -27,15 +30,22 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class UpdateUiState(
+    val availableUpdate: AppUpdateInfo? = null,
+    val isChecking: Boolean = false,
+    val bannerDismissed: Boolean = false
+)
+
 data class VpnUiState(
     val settings: StoredVpnSettings = StoredVpnSettings(),
     val connectionState: VpnConnectionState = VpnConnectionState.Disconnected,
     val stats: VpnStats = VpnStats(),
     val logs: List<LogEntry> = emptyList(),
     val isTestingPing: Boolean = false,
-    val pingError: String? = null
+    val pingError: String? = null,
+    val updateState: UpdateUiState = UpdateUiState()
 ) {
-    val activeProfile: VpnProfile get() = settings.activeProfile
+    val activeProfile: VpnProfile? get() = settings.activeProfile
     val isConnected: Boolean get() = connectionState is VpnConnectionState.Connected
     val isConnecting: Boolean get() = connectionState is VpnConnectionState.Connecting
 }
@@ -47,27 +57,33 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isTestingPing = MutableStateFlow(false)
     private val _pingError = MutableStateFlow<String?>(null)
+    private val _updateState = MutableStateFlow(UpdateUiState())
 
     val uiState: StateFlow<VpnUiState> = combine(
         repository.settingsFlow,
         VpnRuntimeStore.connectionState,
         VpnRuntimeStore.stats,
         VpnRuntimeStore.logs,
-        combine(_isTestingPing, _pingError) { testing, err -> testing to err }
-    ) { settings, connState, stats, logs, pingPair ->
+        combine(_isTestingPing, _pingError, _updateState) { testing, err, upd -> Triple(testing, err, upd) }
+    ) { settings, connState, stats, logs, aux ->
         VpnUiState(
             settings = settings,
             connectionState = connState,
             stats = stats,
             logs = logs,
-            isTestingPing = pingPair.first,
-            pingError = pingPair.second
+            isTestingPing = aux.first,
+            pingError = aux.second,
+            updateState = aux.third
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = VpnUiState()
     )
+
+    init {
+        checkForUpdates(onManualResult = null)
+    }
 
     fun startVpnService(context: Context, mode: TunnelMode) {
         val intent = WorkerVpnService.createConnectIntent(context, mode)
@@ -103,13 +119,6 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun resetDefaultProfile() {
-        viewModelScope.launch {
-            repository.resetDefaultProfile()
-            VpnRuntimeStore.log(LogLevel.INFO, "AMIR", "Restored default AMIR profile")
-        }
-    }
-
     fun setTunnelMode(mode: TunnelMode) {
         viewModelScope.launch {
             repository.setTunnelMode(mode)
@@ -132,6 +141,19 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         setThemeMode(if (isCurrentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK)
     }
 
+    fun setPerAppProxy(mode: PerAppProxyMode, packages: Set<String>) {
+        val selfPkg = getApplication<Application>().packageName
+        val sanitized = packages.filter { it.isNotBlank() && it != selfPkg }.toSet()
+        viewModelScope.launch {
+            repository.setPerAppProxy(mode, sanitized)
+            VpnRuntimeStore.log(
+                LogLevel.INFO,
+                "PER-APP",
+                "Updated Per-App Proxy: ${mode.name} (${sanitized.size} app(s)) • Self-bypass always ON"
+            )
+        }
+    }
+
     fun exportAmirConfig(profile: VpnProfile): String = AmirConfigCodec.encode(profile)
 
     fun importAmirConfigText(rawText: String): Int {
@@ -148,9 +170,54 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         return imported.size
     }
 
+    fun dismissUpdateBanner() {
+        _updateState.value = _updateState.value.copy(bannerDismissed = true)
+    }
+
+    /**
+     * Checks https://github.com/Gol-pesar/PVPN/releases for newer versions.
+     * Callback receives: Result<AppUpdateInfo?> (null inside success means already up to date).
+     */
+    fun checkForUpdates(onManualResult: ((Result<AppUpdateInfo?>) -> Unit)?) {
+        if (_updateState.value.isChecking) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _updateState.value = _updateState.value.copy(isChecking = true)
+            val result = UpdateChecker.checkForUpdate()
+            result.onSuccess { info ->
+                if (info != null) {
+                    _updateState.value = UpdateUiState(
+                        availableUpdate = info,
+                        isChecking = false,
+                        bannerDismissed = false
+                    )
+                    VpnRuntimeStore.log(
+                        LogLevel.INFO,
+                        "UPDATE",
+                        "New version available on GitHub: ${info.tagName}"
+                    )
+                } else {
+                    _updateState.value = _updateState.value.copy(
+                        availableUpdate = null,
+                        isChecking = false
+                    )
+                }
+            }.onFailure { err ->
+                _updateState.value = _updateState.value.copy(isChecking = false)
+                if (onManualResult != null) {
+                    VpnRuntimeStore.log(LogLevel.WARN, "UPDATE", "Update check failed: ${err.message}")
+                }
+            }
+            if (onManualResult != null) {
+                launch(Dispatchers.Main) {
+                    onManualResult(result)
+                }
+            }
+        }
+    }
+
     fun runLatencyTest() {
         if (_isTestingPing.value) return
-        val profile = uiState.value.activeProfile
+        val profile = uiState.value.activeProfile ?: return
         viewModelScope.launch(Dispatchers.IO) {
             _isTestingPing.value = true
             _pingError.value = null

@@ -2,6 +2,7 @@ package com.example
 
 import com.example.model.AmirConfigCodec
 import com.example.model.VpnProfile
+import com.example.util.UpdateChecker
 import com.example.vpn.PacketCodec
 import com.example.vpn.WorkerProtocol
 import org.junit.Assert.assertArrayEquals
@@ -183,5 +184,15 @@ class WorkerProtocolTest {
         // XOR again restores original
         WorkerProtocol.xorBytesInPlace(inPlace, inPlace.size, key)
         assertArrayEquals(original, inPlace)
+    }
+
+    @Test
+    fun updateChecker_comparesGitHubReleaseTagsAccurately() {
+        assertTrue(UpdateChecker.isRemoteNewer("v1.1.5", "1.1.0", 2))
+        assertTrue(UpdateChecker.isRemoteNewer("v2.0.0", "1.9.9", 109))
+        assertFalse(UpdateChecker.isRemoteNewer("v1.1.0", "1.1.0", 2))
+        assertFalse(UpdateChecker.isRemoteNewer("v1.0.9", "1.1.0", 2))
+        assertTrue(UpdateChecker.isRemoteNewer("debug-apk-build-15-1", "1.1.0", 110))
+        assertFalse(UpdateChecker.isRemoteNewer("debug-apk-build-8-1", "1.1.0", 110))
     }
 }
