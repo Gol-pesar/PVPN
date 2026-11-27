@@ -375,16 +375,9 @@ object PacketCodec {
         var sum = 0L
         var i = offset
         val end = offset + length
-        val fastEnd = end - 7
-        while (i < fastEnd) {
-            sum += (((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)) +
-                (((buf[i + 2].toInt() and 0xFF) shl 8) or (buf[i + 3].toInt() and 0xFF)) +
-                (((buf[i + 4].toInt() and 0xFF) shl 8) or (buf[i + 5].toInt() and 0xFF)) +
-                (((buf[i + 6].toInt() and 0xFF) shl 8) or (buf[i + 7].toInt() and 0xFF))
-            i += 8
-        }
         while (i + 1 < end) {
-            sum += ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
+            val word = ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
+            sum += word
             i += 2
         }
         if (i < end) {
@@ -414,16 +407,9 @@ object PacketCodec {
 
         var i = offset
         val end = offset + length
-        val fastEnd = end - 7
-        while (i < fastEnd) {
-            sum += (((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)) +
-                (((buf[i + 2].toInt() and 0xFF) shl 8) or (buf[i + 3].toInt() and 0xFF)) +
-                (((buf[i + 4].toInt() and 0xFF) shl 8) or (buf[i + 5].toInt() and 0xFF)) +
-                (((buf[i + 6].toInt() and 0xFF) shl 8) or (buf[i + 7].toInt() and 0xFF))
-            i += 8
-        }
         while (i + 1 < end) {
-            sum += ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
+            val word = ((buf[i].toInt() and 0xFF) shl 8) or (buf[i + 1].toInt() and 0xFF)
+            sum += word
             i += 2
         }
         if (i < end) {

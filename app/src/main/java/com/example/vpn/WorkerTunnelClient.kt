@@ -57,33 +57,18 @@ class WorkerTunnelSession(
     val isOpen: Boolean
         get() = !closed.get()
 
-    fun queueSize(): Long = webSocket.queueSize()
-
-    suspend fun awaitSendCapacity(maxQueuedBytes: Long = 2L * 1024L * 1024L): Boolean {
-        while (!closed.get() && webSocket.queueSize() >= maxQueuedBytes) {
-            delay(1L)
-        }
-        return !closed.get()
-    }
-
-    fun sendPlaintext(data: ByteArray, length: Int = data.size, inPlace: Boolean = false): Boolean {
+    fun sendPlaintext(data: ByteArray, length: Int = data.size): Boolean {
         if (closed.get() || length <= 0) return false
         var offset = 0
         while (offset < length) {
             if (closed.get()) return false
             val sliceLen = minOf(MAX_WS_FRAME_BYTES, length - offset)
-            val encrypted = if (inPlace && offset == 0 && sliceLen == data.size) {
-                WorkerProtocol.xorBytesInPlace(data, sliceLen, key)
+            val slice = if (offset == 0 && sliceLen == data.size) {
                 data
             } else {
-                val slice = if (offset == 0 && sliceLen == data.size) {
-                    data
-                } else {
-                    data.copyOfRange(offset, offset + sliceLen)
-                }
-                WorkerProtocol.xorBytesInPlace(slice, sliceLen, key)
-                slice
+                data.copyOfRange(offset, offset + sliceLen)
             }
+            val encrypted = WorkerProtocol.xorBytes(slice, sliceLen, key)
             val sent = webSocket.send(encrypted.toByteString(0, sliceLen))
             if (!sent) return false
             VpnRuntimeStore.addTxBytes(sliceLen.toLong())
@@ -111,13 +96,14 @@ class WorkerTunnelClient(
     private val socketProtector: ((Socket) -> Boolean)? = null
 ) {
     companion object {
-        private const val CLEAN_IP_CONNECT_TIMEOUT_MS = 4_000L
-        private const val HAPPY_EYEBALLS_DELAY_MS = 1_500L
+        private const val CLEAN_IP_CONNECT_TIMEOUT_MS = 3_000L
+        private const val HAPPY_EYEBALLS_DELAY_MS = 650L
         private const val DIRECT_CONNECT_TIMEOUT_MS = 8_000L
         private const val ACK_TIMEOUT_MS = 6_000L
-        private const val CLEAN_IP_COOLDOWN_MS = 15_000L
-        private const val POOL_TARGET_SIZE = 16
+        private const val CLEAN_IP_COOLDOWN_MS = 60_000L
+        private const val POOL_TARGET_SIZE = 10
         private const val POOL_MAX_AGE_MS = 24_000L
+        private const val SOCKET_BUFFER_BYTES = 262_144 // 256 KB
         private const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
@@ -234,9 +220,9 @@ class WorkerTunnelClient(
         private val delegate = getDefault()
 
         private fun configure(socket: Socket): Socket {
-            // Keep Linux/Android TCP autotuning enabled (do NOT manually set SO_SNDBUF/SO_RCVBUF,
-            // which locks socket buffers and disables dynamic scaling up to 6 MB!).
             runCatching { socket.tcpNoDelay = true }
+            runCatching { socket.sendBufferSize = SOCKET_BUFFER_BYTES }
+            runCatching { socket.receiveBufferSize = SOCKET_BUFFER_BYTES }
             runCatching { socketProtector?.invoke(socket) }
             return socket
         }
@@ -262,7 +248,7 @@ class WorkerTunnelClient(
         .socketFactory(baseSocketFactory)
         .connectTimeout(DIRECT_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .build()
@@ -451,7 +437,9 @@ class WorkerTunnelClient(
                         viaCleanIp = false,
                         routeLabel = "Direct (${profile.workerHost})"
                     )
-                    if (!winner.complete(ws)) {
+                    if (winner.complete(ws)) {
+                        cleanIpCooldownUntilMs.set(System.currentTimeMillis() + CLEAN_IP_COOLDOWN_MS)
+                    } else {
                         runCatching { ws.ws.close(1000, "raced") }
                     }
                 } catch (e: Throwable) {
@@ -519,7 +507,7 @@ class WorkerTunnelClient(
     ): WorkerTunnelSession {
         val initFrame = WorkerProtocol.buildInitPacket(profile.uuid.trim(), targetHost, targetPort)
         val ackDeferred = CompletableDeferred<Boolean>()
-        val incomingChannel = Channel<ByteArray>(capacity = 512)
+        val incomingChannel = Channel<ByteArray>(capacity = 256)
         val tunnelCounted = AtomicBoolean(false)
         val binding = SessionBinding(initFrame.key, ackDeferred, incomingChannel, tunnelCounted)
 
