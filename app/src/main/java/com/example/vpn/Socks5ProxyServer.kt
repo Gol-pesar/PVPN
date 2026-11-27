@@ -75,6 +75,7 @@ class Socks5ProxyServer(
         var session: DirectAmirSession? = null
         try {
             socket.tcpNoDelay = true
+            socket.keepAlive = true
             socket.soTimeout = HANDSHAKE_TIMEOUT_MS
             val rawIn = BufferedInputStream(socket.getInputStream(), AmirProtocol.MAX_CHUNK)
             val dataIn = DataInputStream(rawIn)
@@ -106,12 +107,18 @@ class Socks5ProxyServer(
                 }
 
                 val down = launch(Dispatchers.IO) {
+                    var pendingFlush = 0
+                    val flushThreshold = AmirProtocol.MAX_CHUNK / 2
                     try {
                         while (isActive && activeSession.isOpen) {
                             val data = activeSession.readPlaintext() ?: break
                             if (data.isEmpty()) continue
                             rawOut.write(data)
-                            rawOut.flush()
+                            pendingFlush += data.size
+                            if (pendingFlush >= flushThreshold || !activeSession.hasBufferedInput()) {
+                                rawOut.flush()
+                                pendingFlush = 0
+                            }
                         }
                     } catch (_: IOException) {
                     } finally {

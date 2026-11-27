@@ -43,12 +43,15 @@ class TunBridge(
     private val scope: CoroutineScope
 ) {
     companion object {
-        const val TUN_MTU = 4096
-        private const val TCP_MSS = 4000
-        private const val LOCAL_WSCALE = 6
-        private const val UPSTREAM_WINDOW_TARGET = 1024 * 1024 // 1 MB active uplink buffer
-        private const val MAX_IN_FLIGHT_BYTES = 1024 * 1024 // 1 MB active downlink window
-        private const val UPSTREAM_COALESCE_BYTES = 65_536 // 64 KB coalesced upload frames
+        const val TUN_MTU = 1500
+        private const val TCP_MSS = 1460
+        private const val LOCAL_WSCALE = 7
+        private const val UPSTREAM_WINDOW_TARGET = 2 * 1024 * 1024 // 2 MB active uplink TCP window
+        private const val MAX_IN_FLIGHT_BYTES = 2 * 1024 * 1024 // 2 MB active downlink TCP window
+        private const val UPSTREAM_COALESCE_BYTES = AmirProtocol.MAX_CHUNK // 256 KB coalesced upload frames
+        private const val SEND_QUEUE_PAUSE_SEGS = 512
+        private const val SEND_QUEUE_RESUME_SEGS = 256
+        private const val SEND_QUEUE_WAKE_SEGS = 384
         private const val MAX_PACKET_SIZE = 32_768
         private const val SESSION_IDLE_TIMEOUT_MS = 120_000L
         private const val DNS_CACHE_TTL_MS = 600_000L
@@ -57,10 +60,7 @@ class TunBridge(
         private const val BASE_RTO_MS = 150L
         private const val MAX_RTO_MS = 2_500L
         private const val MAX_RETRANSMITS = 8
-        private const val MAX_OOO_SEGMENTS = 96
-
-        private val CF_DNS_1 = (1 shl 24) or (1 shl 16) or (1 shl 8) or 1 // 1.1.1.1
-        private val CF_DNS_2 = (1 shl 24) or 1 // 1.0.0.1
+        private const val MAX_OOO_SEGMENTS = 256
     }
 
     private data class FlowKey(
@@ -130,7 +130,7 @@ class TunBridge(
     private val running = AtomicBoolean(false)
     private val tunInput = FileInputStream(tunFd.fileDescriptor)
     private val tunOutput = FileOutputStream(tunFd.fileDescriptor)
-    private val tunWriteQueue = ArrayBlockingQueue<ByteArray>(8192)
+    private val tunWriteQueue = ArrayBlockingQueue<ByteArray>(16384)
 
     private val sessions = ConcurrentHashMap<FlowKey, TcpSession>()
     private val ipToDomain = ConcurrentHashMap<String, String>()
@@ -145,7 +145,11 @@ class TunBridge(
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
-        VpnStateStore.log(LogLevel.SUCCESS, "TUN", "Direct BoringSSL TUN engine active (MTU $TUN_MTU)")
+        VpnStateStore.log(
+            LogLevel.SUCCESS,
+            "TUN",
+            "Direct TCP TUN active (MTU $TUN_MTU, MSS $TCP_MSS, Chunk ${AmirProtocol.MAX_CHUNK / 1024}KB, DNS ${profile.dnsServer.ifBlank { VpnProfile.DEFAULT_DNS }})"
+        )
 
         writerThread = Thread({
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
@@ -300,46 +304,59 @@ class TunBridge(
     }
 
     private fun resolveDnsOverTcpTunnel(query: ByteArray): ByteArray? {
-        val cfgDns = profile.dnsServer.trim()
-        val dnsHost = if (cfgDns.isEmpty() || cfgDns == "1.1.1.1" || cfgDns == "1.0.0.1") "8.8.8.8" else cfgDns
+        val primaryDns = profile.dnsServer.trim().ifEmpty { VpnProfile.DEFAULT_DNS }
+        val dnsCandidates = if (primaryDns == "8.8.8.8") listOf("8.8.8.8") else listOf(primaryDns, "8.8.8.8")
         val framed = ByteArray(2 + query.size)
         framed[0] = ((query.size ushr 8) and 0xFF).toByte()
         framed[1] = (query.size and 0xFF).toByte()
         System.arraycopy(query, 0, framed, 2, query.size)
 
-        // Try reusing a warm on-demand DNS TCP tunnel first (1 RTT!), then open fresh once if stale
-        for (attempt in 0..1) {
-            val pooled = if (attempt == 0) pollReusableDnsTunnel() else null
-            val session = pooled ?: runCatching {
-                dialer.openTunnel(profile, dnsHost, 53, countAsActiveTunnel = false)
-            }.getOrNull() ?: return null
-
-            try {
-                if (!session.sendPlaintext(framed)) {
-                    session.close()
-                    continue
-                }
-                val acc = ByteArrayOutputStream(512)
-                var expectedLen = -1
-                while (running.get()) {
-                    val chunk = session.readPlaintext() ?: break
-                    if (chunk.isEmpty()) continue
-                    acc.write(chunk)
-                    val bytes = acc.toByteArray()
-                    if (expectedLen < 0 && bytes.size >= 2) {
-                        expectedLen = ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
-                    }
-                    if (expectedLen > 0 && bytes.size >= expectedLen + 2) {
-                        returnReusableDnsTunnel(session)
-                        return bytes.copyOfRange(2, 2 + expectedLen)
-                    }
-                }
-                session.close()
-            } catch (_: Exception) {
-                session.close()
+        // Try reusing a warm on-demand TCP DNS tunnel first (1 RTT), then open primary (1.1.1.1) and fallback if Worker blocks CF IP
+        val pooled = pollReusableDnsTunnel()
+        if (pooled != null) {
+            val res = exchangeTcpDns(pooled, framed)
+            if (res != null) {
+                returnReusableDnsTunnel(pooled)
+                return res
             }
+            pooled.close()
+        }
+
+        for (dnsHost in dnsCandidates) {
+            val session = runCatching {
+                dialer.openTunnel(profile, dnsHost, 53, countAsActiveTunnel = false)
+            }.getOrNull() ?: continue
+            val res = exchangeTcpDns(session, framed)
+            if (res != null) {
+                returnReusableDnsTunnel(session)
+                return res
+            }
+            session.close()
         }
         return null
+    }
+
+    private fun exchangeTcpDns(session: DirectAmirSession, framed: ByteArray): ByteArray? {
+        return try {
+            if (!session.sendPlaintext(framed)) return null
+            val acc = ByteArrayOutputStream(512)
+            var expectedLen = -1
+            while (running.get()) {
+                val chunk = session.readPlaintext() ?: break
+                if (chunk.isEmpty()) continue
+                acc.write(chunk)
+                val bytes = acc.toByteArray()
+                if (expectedLen < 0 && bytes.size >= 2) {
+                    expectedLen = ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
+                }
+                if (expectedLen > 0 && bytes.size >= expectedLen + 2) {
+                    return bytes.copyOfRange(2, 2 + expectedLen)
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun pollReusableDnsTunnel(): DirectAmirSession? {
@@ -398,22 +415,6 @@ class TunBridge(
         }
 
         if (isSyn && !isAck) {
-            if ((key.remoteIp == CF_DNS_1 || key.remoteIp == CF_DNS_2) &&
-                (key.remotePort == 53 || key.remotePort == 853)
-            ) {
-                enqueueTunWrite(
-                    PacketCodec.buildTcpPacket(
-                        srcIp = key.remoteIp,
-                        dstIp = key.clientIp,
-                        srcPort = key.remotePort,
-                        dstPort = key.clientPort,
-                        seqNum = 0L,
-                        ackNum = PacketCodec.wrapUInt32(tcp.seqNum + 1L),
-                        flags = PacketCodec.TCP_RST or PacketCodec.TCP_ACK
-                    )
-                )
-                return
-            }
 
             val existing = sessions[key]
             if (existing != null) {
@@ -500,7 +501,7 @@ class TunBridge(
                         }
                     }
                     drainDownstreamLocked(session)
-                    if (session.sendQueue.size < 96) wakeDown = true
+                    if (session.sendQueue.size < SEND_QUEUE_WAKE_SEGS) wakeDown = true
                     if (session.serverFinQueued && session.unacked.isEmpty() && session.clientFinReceived) {
                         closeNow = true
                     }
@@ -508,7 +509,7 @@ class TunBridge(
                     // RFC 793 Window Update: resume sending immediately, never treat as DupACK
                     session.dupAckCount = 0
                     drainDownstreamLocked(session)
-                    if (session.sendQueue.size < 96) wakeDown = true
+                    if (session.sendQueue.size < SEND_QUEUE_WAKE_SEGS) wakeDown = true
                 } else if (adv == 0L && scaledWin == prevWin && tcp.payloadLength == 0 && !isFin && session.unacked.isNotEmpty()) {
                     session.dupAckCount++
                     if (session.dupAckCount == 3) {
@@ -651,12 +652,12 @@ class TunBridge(
                                 off += sliceLen
                             }
                             drainDownstreamLocked(session)
-                            mustWait = session.sendQueue.size >= 128
+                            mustWait = session.sendQueue.size >= SEND_QUEUE_PAUSE_SEGS
                         }
                         if (mustWait) {
                             while (running.get() && session.state != TcpState.CLOSED) {
                                 val qSize = synchronized(session.lock) { session.sendQueue.size }
-                                if (qSize < 64) break
+                                if (qSize < SEND_QUEUE_RESUME_SEGS) break
                                 val woke = withTimeoutOrNull(250L) {
                                     session.windowWakeup.receive()
                                 }
@@ -749,7 +750,7 @@ class TunBridge(
         if (session.state != TcpState.ESTABLISHED || session.clientFinReceived) return
         val prev = session.lastAdvertisedWin.get()
         val avail = (UPSTREAM_WINDOW_TARGET - session.upstreamQueuedBytes.get().coerceAtLeast(0)).coerceAtLeast(0)
-        if ((prev < TCP_MSS * 4 && avail >= TCP_MSS * 16) || (avail - prev) >= UPSTREAM_WINDOW_TARGET / 4) {
+        if ((prev < TCP_MSS * 16 && avail >= TCP_MSS * 64) || (avail - prev) >= UPSTREAM_WINDOW_TARGET / 8) {
             sendAck(session)
         }
     }

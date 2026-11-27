@@ -55,7 +55,7 @@ data class VpnProfile(
     companion object {
         const val DEFAULT_SOCKS_PORT = 40446
         const val DEFAULT_SUBPROTO = "chat.v2"
-        const val DEFAULT_DNS = "8.8.8.8"
+        const val DEFAULT_DNS = "1.1.1.1"
 
         val DEFAULT_FROM_SPEC = VpnProfile(
             id = "palang-default-amir",

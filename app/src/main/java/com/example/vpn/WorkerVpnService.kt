@@ -174,19 +174,15 @@ class WorkerVpnService : VpnService() {
     }
 
     private fun establishTun(profile: VpnProfile, settings: StoredSettings): ParcelFileDescriptor? {
-        val rawDns = profile.dnsServer.trim()
-        val primaryDns = if (rawDns.isEmpty() || rawDns == "1.1.1.1" || rawDns == "1.0.0.1") {
-            VpnProfile.DEFAULT_DNS
-        } else {
-            rawDns
-        }
+        val primaryDns = profile.dnsServer.trim().ifEmpty { VpnProfile.DEFAULT_DNS }
+        val secondaryDns = if (primaryDns == "1.0.0.1") "1.1.1.1" else "1.0.0.1"
         val builder = Builder()
             .setSession(getString(R.string.vpn_service_session_name))
             .setMtu(TunBridge.TUN_MTU)
             .addAddress("10.8.0.2", 24)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(primaryDns)
-            .addDnsServer("8.8.4.4")
+            .addDnsServer(secondaryDns)
             .setBlocking(true)
 
         // Guarantee PNG always bypasses itself while applying Per-App Proxy rules

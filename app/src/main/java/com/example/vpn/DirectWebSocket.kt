@@ -51,6 +51,8 @@ class DirectAmirSession(
     val isOpen: Boolean
         get() = !closed.get() && !socket.isClosed
 
+    fun hasBufferedInput(): Boolean = runCatching { input.available() > 0 }.getOrDefault(false)
+
     /**
      * Encrypts plaintext with AMIR key + RFC 6455 mask in a single pass and writes directly
      * to BoringSSL/kernel socket. Blocks naturally on kernel TCP backpressure.
@@ -375,13 +377,24 @@ class DirectAmirDialer(
 
     fun measureLatency(profile: VpnProfile): Result<PingResult> {
         return runCatching {
+            val primaryHost = profile.dnsServer.trim().ifEmpty { VpnProfile.DEFAULT_DNS }
             val start = System.currentTimeMillis()
-            val session = openTunnel(
-                profile = profile,
-                targetHost = "8.8.8.8",
-                targetPort = 443,
-                countAsActiveTunnel = false
-            )
+            val session = try {
+                openTunnel(
+                    profile = profile,
+                    targetHost = primaryHost,
+                    targetPort = 443,
+                    countAsActiveTunnel = false
+                )
+            } catch (primaryErr: Exception) {
+                if (primaryHost == "8.8.8.8") throw primaryErr
+                openTunnel(
+                    profile = profile,
+                    targetHost = "8.8.8.8",
+                    targetPort = 443,
+                    countAsActiveTunnel = false
+                )
+            }
             val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
             val viaClean = session.viaCleanIp
             val route = session.routeLabel
@@ -411,6 +424,7 @@ class DirectAmirDialer(
             // Protect socket BEFORE connect() so it never loops back into Android TUN
             socketProtector?.invoke(rawSocket)
             rawSocket.tcpNoDelay = true
+            rawSocket.keepAlive = true
 
             val literalV4 = AmirProtocol.parseIpv4Literal(dialHost)
             val literalV6 = if (literalV4 == null) AmirProtocol.parseIpv6Literal(dialHost) else null
@@ -438,8 +452,8 @@ class DirectAmirDialer(
                 sslSocket.startHandshake()
             }
 
-            val input = BufferedInputStream(activeSocket.getInputStream(), 65_536)
-            val output = BufferedOutputStream(activeSocket.getOutputStream(), 65_536)
+            val input = BufferedInputStream(activeSocket.getInputStream(), AmirProtocol.MAX_CHUNK)
+            val output = BufferedOutputStream(activeSocket.getOutputStream(), AmirProtocol.MAX_CHUNK)
 
             // RFC 6455 HTTP/1.1 WebSocket Upgrade
             val wsKeyBytes = ByteArray(16).also { ThreadLocalRandom.current().nextBytes(it) }

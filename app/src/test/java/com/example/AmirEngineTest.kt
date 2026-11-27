@@ -185,4 +185,11 @@ class AmirEngineTest {
         assertTrue(UpdateChecker.isRemoteNewer("debug-apk-build-15", "1.1.0", 110))
         assertFalse(UpdateChecker.isRemoteNewer("debug-apk-build-10", "1.1.0", 110))
     }
+
+    @Test
+    fun `tunnel engine defaults match 1_1_1_1 DNS, MTU 1500, and 256KB MAX_CHUNK`() {
+        assertEquals("1.1.1.1", VpnProfile.DEFAULT_DNS)
+        assertEquals(1500, com.example.vpn.TunBridge.TUN_MTU)
+        assertEquals(262_144, AmirProtocol.MAX_CHUNK)
+    }
 }

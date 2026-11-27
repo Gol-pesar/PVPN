@@ -15,7 +15,7 @@ import javax.crypto.spec.SecretKeySpec
  * - Data frames: per-frame XOR with repeating 16-byte key starting at offset 0
  */
 object AmirProtocol {
-    const val MAX_CHUNK = 131_072 // 128 KB (matches main.rs)
+    const val MAX_CHUNK = 262_144 // 256 KB high-throughput WebSocket frame chunk
     const val NONCE_SIZE = 16
     const val KEY_SIZE = 16
     const val INIT_TAG_SIZE = 8
