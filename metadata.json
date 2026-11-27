@@ -1,0 +1,6 @@
+{
+  "name": "Twilight VPN",
+  "description": "Encrypted WebSocket Worker VPN and local SOCKS5 tunnel client with Clean IP support and real-time telemetry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

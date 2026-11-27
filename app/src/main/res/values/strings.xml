@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Twilight VPN</string>
+    <string name="vpn_notification_channel_name">اتصال VPN</string>
+    <string name="vpn_notification_channel_desc">وضعیت اتصال تونل رمزنگاری‌شده Twilight VPN</string>
+    <string name="vpn_notification_title_connected">Twilight VPN متصل است</string>
+    <string name="vpn_notification_title_connecting">در حال اتصال به Twilight VPN...</string>
+    <string name="vpn_notification_action_disconnect">قطع اتصال</string>
+    <string name="vpn_service_session_name">Twilight VPN</string>
+</resources>
