@@ -59,9 +59,9 @@ class WorkerTunnelSession(
 
     fun queueSize(): Long = webSocket.queueSize()
 
-    suspend fun awaitSendCapacity(maxQueuedBytes: Long = 512L * 1024L): Boolean {
+    suspend fun awaitSendCapacity(maxQueuedBytes: Long = 2L * 1024L * 1024L): Boolean {
         while (!closed.get() && webSocket.queueSize() >= maxQueuedBytes) {
-            delay(3L)
+            delay(1L)
         }
         return !closed.get()
     }
@@ -111,14 +111,13 @@ class WorkerTunnelClient(
     private val socketProtector: ((Socket) -> Boolean)? = null
 ) {
     companion object {
-        private const val CLEAN_IP_CONNECT_TIMEOUT_MS = 3_000L
-        private const val HAPPY_EYEBALLS_DELAY_MS = 650L
+        private const val CLEAN_IP_CONNECT_TIMEOUT_MS = 4_000L
+        private const val HAPPY_EYEBALLS_DELAY_MS = 1_500L
         private const val DIRECT_CONNECT_TIMEOUT_MS = 8_000L
         private const val ACK_TIMEOUT_MS = 6_000L
-        private const val CLEAN_IP_COOLDOWN_MS = 60_000L
-        private const val POOL_TARGET_SIZE = 10
+        private const val CLEAN_IP_COOLDOWN_MS = 15_000L
+        private const val POOL_TARGET_SIZE = 16
         private const val POOL_MAX_AGE_MS = 24_000L
-        private const val SOCKET_BUFFER_BYTES = 524_288 // 512 KB for high-BDP upload & download
         private const val BROWSER_UA =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
     }
@@ -235,9 +234,9 @@ class WorkerTunnelClient(
         private val delegate = getDefault()
 
         private fun configure(socket: Socket): Socket {
+            // Keep Linux/Android TCP autotuning enabled (do NOT manually set SO_SNDBUF/SO_RCVBUF,
+            // which locks socket buffers and disables dynamic scaling up to 6 MB!).
             runCatching { socket.tcpNoDelay = true }
-            runCatching { socket.sendBufferSize = SOCKET_BUFFER_BYTES }
-            runCatching { socket.receiveBufferSize = SOCKET_BUFFER_BYTES }
             runCatching { socketProtector?.invoke(socket) }
             return socket
         }
@@ -452,9 +451,7 @@ class WorkerTunnelClient(
                         viaCleanIp = false,
                         routeLabel = "Direct (${profile.workerHost})"
                     )
-                    if (winner.complete(ws)) {
-                        cleanIpCooldownUntilMs.set(System.currentTimeMillis() + CLEAN_IP_COOLDOWN_MS)
-                    } else {
+                    if (!winner.complete(ws)) {
                         runCatching { ws.ws.close(1000, "raced") }
                     }
                 } catch (e: Throwable) {
@@ -522,7 +519,7 @@ class WorkerTunnelClient(
     ): WorkerTunnelSession {
         val initFrame = WorkerProtocol.buildInitPacket(profile.uuid.trim(), targetHost, targetPort)
         val ackDeferred = CompletableDeferred<Boolean>()
-        val incomingChannel = Channel<ByteArray>(capacity = 256)
+        val incomingChannel = Channel<ByteArray>(capacity = 512)
         val tunnelCounted = AtomicBoolean(false)
         val binding = SessionBinding(initFrame.key, ackDeferred, incomingChannel, tunnelCounted)
 

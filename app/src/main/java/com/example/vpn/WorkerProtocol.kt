@@ -109,8 +109,34 @@ object WorkerProtocol {
     fun xorBytes(input: ByteArray, length: Int = input.size, key: ByteArray): ByteArray {
         val out = ByteArray(length)
         if (key.size == 16) {
-            for (i in 0 until length) {
+            val k0 = key[0].toInt(); val k1 = key[1].toInt(); val k2 = key[2].toInt(); val k3 = key[3].toInt()
+            val k4 = key[4].toInt(); val k5 = key[5].toInt(); val k6 = key[6].toInt(); val k7 = key[7].toInt()
+            val k8 = key[8].toInt(); val k9 = key[9].toInt(); val k10 = key[10].toInt(); val k11 = key[11].toInt()
+            val k12 = key[12].toInt(); val k13 = key[13].toInt(); val k14 = key[14].toInt(); val k15 = key[15].toInt()
+            var i = 0
+            val limit = length and 15.inv()
+            while (i < limit) {
+                out[i] = (input[i].toInt() xor k0).toByte()
+                out[i + 1] = (input[i + 1].toInt() xor k1).toByte()
+                out[i + 2] = (input[i + 2].toInt() xor k2).toByte()
+                out[i + 3] = (input[i + 3].toInt() xor k3).toByte()
+                out[i + 4] = (input[i + 4].toInt() xor k4).toByte()
+                out[i + 5] = (input[i + 5].toInt() xor k5).toByte()
+                out[i + 6] = (input[i + 6].toInt() xor k6).toByte()
+                out[i + 7] = (input[i + 7].toInt() xor k7).toByte()
+                out[i + 8] = (input[i + 8].toInt() xor k8).toByte()
+                out[i + 9] = (input[i + 9].toInt() xor k9).toByte()
+                out[i + 10] = (input[i + 10].toInt() xor k10).toByte()
+                out[i + 11] = (input[i + 11].toInt() xor k11).toByte()
+                out[i + 12] = (input[i + 12].toInt() xor k12).toByte()
+                out[i + 13] = (input[i + 13].toInt() xor k13).toByte()
+                out[i + 14] = (input[i + 14].toInt() xor k14).toByte()
+                out[i + 15] = (input[i + 15].toInt() xor k15).toByte()
+                i += 16
+            }
+            while (i < length) {
                 out[i] = (input[i].toInt() xor key[i and 15].toInt()).toByte()
+                i++
             }
         } else {
             val keyLen = key.size
@@ -123,8 +149,34 @@ object WorkerProtocol {
 
     fun xorBytesInPlace(buffer: ByteArray, length: Int = buffer.size, key: ByteArray) {
         if (key.size == 16) {
-            for (i in 0 until length) {
+            val k0 = key[0].toInt(); val k1 = key[1].toInt(); val k2 = key[2].toInt(); val k3 = key[3].toInt()
+            val k4 = key[4].toInt(); val k5 = key[5].toInt(); val k6 = key[6].toInt(); val k7 = key[7].toInt()
+            val k8 = key[8].toInt(); val k9 = key[9].toInt(); val k10 = key[10].toInt(); val k11 = key[11].toInt()
+            val k12 = key[12].toInt(); val k13 = key[13].toInt(); val k14 = key[14].toInt(); val k15 = key[15].toInt()
+            var i = 0
+            val limit = length and 15.inv()
+            while (i < limit) {
+                buffer[i] = (buffer[i].toInt() xor k0).toByte()
+                buffer[i + 1] = (buffer[i + 1].toInt() xor k1).toByte()
+                buffer[i + 2] = (buffer[i + 2].toInt() xor k2).toByte()
+                buffer[i + 3] = (buffer[i + 3].toInt() xor k3).toByte()
+                buffer[i + 4] = (buffer[i + 4].toInt() xor k4).toByte()
+                buffer[i + 5] = (buffer[i + 5].toInt() xor k5).toByte()
+                buffer[i + 6] = (buffer[i + 6].toInt() xor k6).toByte()
+                buffer[i + 7] = (buffer[i + 7].toInt() xor k7).toByte()
+                buffer[i + 8] = (buffer[i + 8].toInt() xor k8).toByte()
+                buffer[i + 9] = (buffer[i + 9].toInt() xor k9).toByte()
+                buffer[i + 10] = (buffer[i + 10].toInt() xor k10).toByte()
+                buffer[i + 11] = (buffer[i + 11].toInt() xor k11).toByte()
+                buffer[i + 12] = (buffer[i + 12].toInt() xor k12).toByte()
+                buffer[i + 13] = (buffer[i + 13].toInt() xor k13).toByte()
+                buffer[i + 14] = (buffer[i + 14].toInt() xor k14).toByte()
+                buffer[i + 15] = (buffer[i + 15].toInt() xor k15).toByte()
+                i += 16
+            }
+            while (i < length) {
                 buffer[i] = (buffer[i].toInt() xor key[i and 15].toInt()).toByte()
+                i++
             }
         } else {
             val keyLen = key.size
