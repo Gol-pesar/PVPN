@@ -64,7 +64,7 @@ class DirectAmirSession(
         val end = offset + length
         while (pos < end) {
             if (closed.get()) return false
-            val chunkLen = minOf(AmirProtocol.MAX_CHUNK, end - pos)
+            val chunkLen = minOf(AmirProtocol.UPLOAD_CHUNK, end - pos)
             try {
                 writeFrameLocked(
                     opcode = 0x2,

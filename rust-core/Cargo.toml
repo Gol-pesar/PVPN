@@ -1,11 +1,7 @@
 [package]
-name = "palang_rust"
-version = "2.0.0"
+name = "worker_client"
+version = "0.1.0"
 edition = "2021"
-
-[lib]
-name = "palang_rust"
-crate-type = ["cdylib"]
 
 [dependencies]
 tokio = { version = "1.40", features = ["full"] }
@@ -16,13 +12,9 @@ sha2 = "0.10"
 rand = "0.8"
 url = "2.5"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-webpki-roots = "0.26"
-jni = "0.21"
-libc = "0.2"
 
 [profile.release]
 opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
-strip = true

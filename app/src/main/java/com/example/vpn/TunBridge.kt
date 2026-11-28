@@ -7,15 +7,12 @@ import com.example.model.LogLevel
 import com.example.model.VpnProfile
 import kotlinx.coroutines.CoroutineScope
 import java.io.ByteArrayOutputStream
-import java.io.DataInputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.TreeMap
@@ -31,15 +28,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Zero-DNS TUN-to-Local-SOCKS5 tunnel fallback (mirrors Rust TunEngine):
- * - Tunnels every TCP flow directly into local SOCKS5 (127.0.0.1:<socksPort>)
- * - Zero VPN DNS server, zero Fake-IP table (Telegram SOCKS5 behavior)
- * - Automatic TLS SNI / HTTP Host sniffing upgrades HTTPS/HTTP & ISP-poisoned IPs to SOCKS5 ATYP=3
- * - Any OS-routed UDP/53 packet passes straight through a protected local UDP socket
+ * Direct Zero-DNS TUN-to-AMIR WebSocket engine (Kotlin fallback mirroring Rust TunEngine):
+ * - Direct TUN -> DirectAmirDialer (eliminates 127.0.0.1 loopback double-hop bufferbloat)
+ * - Tight 256 KB TCP windows + 32 KB WS upload frames + paced 48-seg /dev/tun drain
+ * - Half-close safe upload: keeps WebSocket open on client FIN so HTTP 200 OK arrives cleanly
+ * - Zero VPN DNS server; TLS SNI / HTTP Host sniffing upgrades HTTPS/HTTP & poisoned IPs to domain
  */
 class TunBridge(
     private val tunFd: ParcelFileDescriptor,
     private val profile: VpnProfile,
+    private val dialer: DirectAmirDialer,
     private val udpProtector: (DatagramSocket) -> Boolean = { true },
     @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope
 ) {
@@ -47,12 +45,13 @@ class TunBridge(
         const val TUN_MTU = 1500
         private const val TCP_MSS = 1460
         private const val LOCAL_WSCALE = 7
-        private const val UPSTREAM_WINDOW_TARGET = 2 * 1024 * 1024
-        private const val MAX_IN_FLIGHT_BYTES = 2 * 1024 * 1024
-        private const val UPSTREAM_COALESCE_BYTES = AmirProtocol.MAX_CHUNK
-        private const val SEND_QUEUE_PAUSE_SEGS = 512
-        private const val SEND_QUEUE_RESUME_SEGS = 256
-        private const val SEND_QUEUE_WAKE_SEGS = 384
+        private const val UPSTREAM_WINDOW_TARGET = 256 * 1024
+        private const val MAX_IN_FLIGHT_BYTES = 256 * 1024
+        private const val MAX_BURST_SEGS = 48
+        private const val UPSTREAM_COALESCE_BYTES = AmirProtocol.UPLOAD_CHUNK
+        private const val SEND_QUEUE_PAUSE_SEGS = 256
+        private const val SEND_QUEUE_RESUME_SEGS = 128
+        private const val SEND_QUEUE_WAKE_SEGS = 192
         private const val MAX_PACKET_SIZE = 32_768
         private const val SESSION_IDLE_TIMEOUT_MS = 120_000L
         private const val BASE_RTO_MS = 40L
@@ -107,7 +106,7 @@ class TunBridge(
         @Volatile var inFastRecovery: Boolean = false
         @Volatile var recoverySeq: Long = serverSeq
         @Volatile var unackedRxPkts: Int = 0
-        @Volatile var socksSocket: Socket? = null
+        @Volatile var amirSession: DirectAmirSession? = null
         @Volatile var connectFuture: Future<*>? = null
         @Volatile var readerFuture: Future<*>? = null
         @Volatile var writerFuture: Future<*>? = null
@@ -148,7 +147,7 @@ class TunBridge(
         VpnStateStore.log(
             LogLevel.SUCCESS,
             "TUN",
-            "Zero-DNS TUN -> SOCKS5 127.0.0.1:${profile.socksPort} active (MTU $TUN_MTU, MSS $TCP_MSS)"
+            "Direct Zero-DNS TUN active (MTU $TUN_MTU, MSS $TCP_MSS, 256 KB paced window)"
         )
 
         writerThread = Thread({
@@ -214,7 +213,7 @@ class TunBridge(
             s.upstreamClosed.set(true)
             s.upstreamQueue.offer(ByteArray(0))
             synchronized(s.windowMonitor) { s.windowMonitor.notifyAll() }
-            runCatching { s.socksSocket?.close() }
+            runCatching { s.amirSession?.close() }
             s.connectFuture?.cancel(true)
             s.readerFuture?.cancel(true)
             s.writerFuture?.cancel(true)
@@ -474,65 +473,6 @@ class TunBridge(
         }
     }
 
-    private fun openLocalSocks5(targetHost: String, targetPort: Int): Socket {
-        val sock = Socket()
-        sock.tcpNoDelay = true
-        sock.soTimeout = 18_000
-        sock.connect(InetSocketAddress("127.0.0.1", profile.socksPort), 5_000)
-        val out = sock.getOutputStream()
-        val inp = DataInputStream(sock.getInputStream())
-
-        out.write(byteArrayOf(5, 1, 0))
-        out.flush()
-        val greet = ByteArray(2)
-        inp.readFully(greet)
-        if (greet[0].toInt() != 5 || greet[1].toInt() != 0) {
-            sock.close()
-            throw IOException("SOCKS5 greeting rejected")
-        }
-
-        val req = ByteArrayOutputStream(64)
-        req.write(5)
-        req.write(1)
-        req.write(0)
-        val v4 = AmirProtocol.parseIpv4Literal(targetHost)
-        if (v4 != null) {
-            req.write(1)
-            req.write(v4)
-        } else {
-            val hb = targetHost.toByteArray(Charsets.UTF_8)
-            val l = minOf(hb.size, 255)
-            req.write(3)
-            req.write(l)
-            req.write(hb, 0, l)
-        }
-        req.write((targetPort ushr 8) and 0xFF)
-        req.write(targetPort and 0xFF)
-        out.write(req.toByteArray())
-        out.flush()
-
-        val hdr = ByteArray(4)
-        inp.readFully(hdr)
-        if (hdr[0].toInt() != 5 || hdr[1].toInt() != 0) {
-            sock.close()
-            throw IOException("SOCKS5 connect failed: rep=${hdr[1].toInt() and 0xFF}")
-        }
-        when (hdr[3].toInt() and 0xFF) {
-            1 -> inp.readFully(ByteArray(6))
-            3 -> {
-                val l = inp.readUnsignedByte()
-                inp.readFully(ByteArray(l + 2))
-            }
-            4 -> inp.readFully(ByteArray(18))
-            else -> {
-                sock.close()
-                throw IOException("Invalid SOCKS5 reply ATYP")
-            }
-        }
-        sock.soTimeout = 0
-        return sock
-    }
-
     private fun connectSession(session: TcpSession) {
         val pool = ioExecutor ?: return
         try {
@@ -544,7 +484,7 @@ class TunBridge(
             var targetHost = PacketCodec.ipToString(remoteIp)
             var initialPayload: ByteArray? = null
             if (shouldSniff) {
-                val waitMs = if (poisoned) 150L else 25L
+                val waitMs = if (poisoned) 120L else 20L
                 val first = session.upstreamQueue.poll(waitMs, TimeUnit.MILLISECONDS)
                 if (first != null) {
                     if (first.isEmpty() && session.upstreamClosed.get()) {
@@ -557,29 +497,45 @@ class TunBridge(
                 }
             }
 
-            val sock = openLocalSocks5(targetHost, remotePort)
+            val ws = dialer.openTunnel(profile, targetHost, remotePort)
             synchronized(session.lock) {
                 if (session.state == TcpState.CLOSED || !running.get()) {
-                    runCatching { sock.close() }
+                    runCatching { ws.close() }
                     return
                 }
-                session.socksSocket = sock
+                session.amirSession = ws
             }
 
-            val sockOut = sock.getOutputStream()
-            val sockIn = sock.getInputStream()
-
+            // Upstream writer: direct TUN -> AMIR WS with 32 KB coalescing & true end-to-end TCP window
             session.writerFuture = pool.submit {
-                val batchBuf = ByteArrayOutputStream(minOf(UPSTREAM_COALESCE_BYTES, 65_536))
+                val batchBuf = ByteArrayOutputStream(UPSTREAM_COALESCE_BYTES)
                 try {
                     if (initialPayload != null) {
-                        sockOut.write(initialPayload)
-                        sockOut.flush()
-                        session.upstreamQueuedBytes.addAndGet(-initialPayload.size)
+                        batchBuf.reset()
+                        batchBuf.write(initialPayload)
+                        var taken = initialPayload.size
+                        var sawClose = false
+                        while (batchBuf.size() < UPSTREAM_COALESCE_BYTES) {
+                            val next = session.upstreamQueue.poll() ?: break
+                            if (next.isEmpty() && session.upstreamClosed.get()) {
+                                sawClose = true
+                                break
+                            }
+                            batchBuf.write(next)
+                            taken += next.size
+                        }
+                        val payload = batchBuf.toByteArray()
+                        if (!ws.sendPlaintext(payload, 0, payload.size)) {
+                            closeSession(session, sendRst = true)
+                            return@submit
+                        }
+                        session.upstreamQueuedBytes.addAndGet(-taken)
                         session.lastActivityMs = System.currentTimeMillis()
                         maybeSendWindowUpdate(session)
+                        if (sawClose) return@submit
                     }
-                    while (running.get() && session.state != TcpState.CLOSED) {
+
+                    while (running.get() && session.state != TcpState.CLOSED && ws.isOpen) {
                         val first = session.upstreamQueue.take()
                         if (first.isEmpty() && session.upstreamClosed.get()) break
                         if (!running.get() || session.state == TcpState.CLOSED) break
@@ -587,8 +543,10 @@ class TunBridge(
                         var taken = first.size
                         val second = session.upstreamQueue.poll()
                         if (second == null || (second.isEmpty() && session.upstreamClosed.get())) {
-                            sockOut.write(first)
-                            sockOut.flush()
+                            if (!ws.sendPlaintext(first, 0, first.size)) {
+                                closeSession(session, sendRst = true)
+                                break
+                            }
                             session.upstreamQueuedBytes.addAndGet(-taken)
                             if (second != null) break
                         } else {
@@ -606,35 +564,38 @@ class TunBridge(
                                 batchBuf.write(next)
                                 taken += next.size
                             }
-                            batchBuf.writeTo(sockOut)
-                            sockOut.flush()
+                            val payload = batchBuf.toByteArray()
+                            if (!ws.sendPlaintext(payload, 0, payload.size)) {
+                                closeSession(session, sendRst = true)
+                                break
+                            }
                             session.upstreamQueuedBytes.addAndGet(-taken)
                             if (sawClose) break
                         }
                         session.lastActivityMs = System.currentTimeMillis()
                         maybeSendWindowUpdate(session)
                     }
-                    runCatching { sock.shutdownOutput() }
+                    // Do NOT close ws on client TCP FIN — keep downstream open so HTTP 200 OK arrives!
                 } catch (_: InterruptedException) {
                 } catch (_: Exception) {
                     closeSession(session, sendRst = true)
                 }
             }
 
+            // Downstream reader: direct AMIR WS -> 1460-byte TCP segments -> paced /dev/tun drain
             session.readerFuture = pool.submit {
-                val buf = ByteArray(AmirProtocol.MAX_CHUNK)
                 try {
-                    while (running.get() && session.state != TcpState.CLOSED) {
-                        val n = sockIn.read(buf)
-                        if (n <= 0) break
+                    while (running.get() && session.state != TcpState.CLOSED && ws.isOpen) {
+                        val data = ws.readPlaintext() ?: break
+                        if (data.isEmpty()) continue
                         session.lastActivityMs = System.currentTimeMillis()
 
                         var mustWait = false
                         synchronized(session.lock) {
                             var off = 0
-                            while (off < n) {
-                                val sliceLen = minOf(TCP_MSS, n - off)
-                                session.sendQueue.addLast(buf.copyOfRange(off, off + sliceLen))
+                            while (off < data.size) {
+                                val sliceLen = minOf(TCP_MSS, data.size - off)
+                                session.sendQueue.addLast(data.copyOfRange(off, off + sliceLen))
                                 off += sliceLen
                             }
                             drainDownstreamLocked(session)
@@ -663,6 +624,8 @@ class TunBridge(
                     if (running.get() && session.state != TcpState.CLOSED) {
                         closeSession(session, sendRst = true)
                     }
+                } finally {
+                    runCatching { ws.close() }
                 }
             }
         } catch (_: Exception) {
@@ -675,9 +638,13 @@ class TunBridge(
     private fun drainDownstreamLocked(session: TcpSession) {
         if (session.state == TcpState.CLOSED || session.state == TcpState.SYN_SENT) return
         val windowLimit = minOf(session.peerWindow, MAX_IN_FLIGHT_BYTES)
-        while (session.sendQueue.isNotEmpty() && session.unackedBytes < windowLimit) {
+        var emitted = 0
+        while (session.sendQueue.isNotEmpty() && session.unackedBytes < windowLimit && emitted < MAX_BURST_SEGS) {
             val payload = session.sendQueue.removeFirst()
-            val isEndOfBurst = session.sendQueue.isEmpty() || (session.unackedBytes + payload.size) >= windowLimit
+            emitted++
+            val isEndOfBurst = session.sendQueue.isEmpty() ||
+                emitted >= MAX_BURST_SEGS ||
+                (session.unackedBytes + payload.size) >= windowLimit
             val flags = if (isEndOfBurst) PacketCodec.TCP_PSH or PacketCodec.TCP_ACK else PacketCodec.TCP_ACK
             val seg = SentSeg(seq = session.serverSeq, flags = flags, data = payload)
             session.serverSeq = PacketCodec.wrapUInt32(session.serverSeq + payload.size)
@@ -702,6 +669,7 @@ class TunBridge(
 
     private fun tickSessionTimers(session: TcpSession, now: Long) {
         var shouldClose = false
+        var wakeDown = false
         synchronized(session.lock) {
             if (session.state == TcpState.CLOSED) return
             if (now - session.lastActivityMs > SESSION_IDLE_TIMEOUT_MS) {
@@ -710,6 +678,10 @@ class TunBridge(
                 if (session.unackedRxPkts > 0) {
                     session.unackedRxPkts = 0
                     sendAckLocked(session)
+                }
+                if (session.sendQueue.isNotEmpty() && session.unackedBytes < minOf(session.peerWindow, MAX_IN_FLIGHT_BYTES)) {
+                    drainDownstreamLocked(session)
+                    if (session.sendQueue.size < SEND_QUEUE_WAKE_SEGS) wakeDown = true
                 }
                 val head = session.unacked.peekFirst()
                 if (head != null) {
@@ -729,6 +701,9 @@ class TunBridge(
                 }
             }
         }
+        if (wakeDown) {
+            synchronized(session.windowMonitor) { session.windowMonitor.notifyAll() }
+        }
         if (shouldClose) closeSession(session, sendRst = false)
     }
 
@@ -744,7 +719,7 @@ class TunBridge(
             if (session.state != TcpState.ESTABLISHED || session.clientFinReceived) return
             val prev = session.lastAdvertisedWin.get()
             val avail = (UPSTREAM_WINDOW_TARGET - session.upstreamQueuedBytes.get()).coerceAtLeast(0)
-            if ((prev < TCP_MSS * 16 && avail >= TCP_MSS * 64) || (avail - prev) >= UPSTREAM_WINDOW_TARGET / 8) {
+            if ((prev < TCP_MSS * 8 && avail >= TCP_MSS * 16) || (avail - prev) >= 32 * 1024) {
                 sendAckLocked(session)
             }
         }
@@ -812,8 +787,8 @@ class TunBridge(
         session.upstreamClosed.set(true)
         session.upstreamQueue.offer(ByteArray(0))
         synchronized(session.windowMonitor) { session.windowMonitor.notifyAll() }
-        runCatching { session.socksSocket?.close() }
-        session.socksSocket = null
+        runCatching { session.amirSession?.close() }
+        session.amirSession = null
         session.connectFuture?.cancel(true)
         session.readerFuture?.cancel(true)
         session.writerFuture?.cancel(true)

@@ -1,12 +1,10 @@
-use crate::amir::{xor_in_place, AmirConfig, AmirDialer, CoreStats, TunnelGuard, MAX_CHUNK};
-use futures_util::{SinkExt, StreamExt};
+use crate::amir::{AmirConfig, AmirDialer, CoreStats, TunnelGuard, MAX_CHUNK, UPLOAD_CHUNK};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
-use tokio_tungstenite::tungstenite::Message;
 
 const SOCKS_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -74,7 +72,7 @@ async fn handle_client(
         }
     };
 
-    let (ws, key) = match dialer.open_tunnel(&cfg, &host, port).await {
+    let session = match dialer.open_tunnel(&cfg, &host, port).await {
         Ok(v) => v,
         Err(_) => {
             let _ = local.shutdown().await;
@@ -87,59 +85,62 @@ async fn handle_client(
         return;
     }
 
-    let (mut ws_sink, mut ws_stream) = ws.split();
+    let (mut ws_reader, mut ws_writer) = session.split();
     let (lr, lw) = local.into_split();
     let mut buf_lr = BufReader::with_capacity(MAX_CHUNK, lr);
     let mut buf_lw = BufWriter::with_capacity(MAX_CHUNK, lw);
 
     let stats_up = Arc::clone(&stats);
-    let up = tokio::spawn(async move {
-        let mut buf = vec![0u8; MAX_CHUNK];
+    let mut up = tokio::spawn(async move {
+        let mut buf = vec![0u8; UPLOAD_CHUNK];
         loop {
             match buf_lr.read(&mut buf).await {
-                Ok(0) => break,
+                Ok(0) => {
+                    // Client TCP half-closed (FIN) — do NOT close WS yet so server response arrives!
+                    break;
+                }
                 Ok(n) => {
-                    let mut enc = buf[..n].to_vec();
-                    xor_in_place(&mut enc, &key);
                     stats_up.add_tx(n as u64);
-                    if ws_sink.send(Message::Binary(enc)).await.is_err() {
+                    if ws_writer.send_plaintext(&buf[..n]).await.is_err() {
                         break;
                     }
                 }
                 Err(_) => break,
             }
         }
-        let _ = ws_sink.close().await;
     });
 
     let stats_down = Arc::clone(&stats);
-    let down = tokio::spawn(async move {
+    let mut down = tokio::spawn(async move {
         loop {
-            match ws_stream.next().await {
-                Some(Ok(Message::Binary(mut b))) => {
-                    if b.is_empty() {
+            match ws_reader.read_plaintext().await {
+                Ok(Some(data)) => {
+                    if data.is_empty() {
                         continue;
                     }
-                    let n = b.len();
-                    xor_in_place(&mut b, &key);
-                    stats_down.add_rx(n as u64);
-                    if buf_lw.write_all(&b).await.is_err() {
+                    stats_down.add_rx(data.len() as u64);
+                    if buf_lw.write_all(&data).await.is_err() {
                         break;
                     }
                     if buf_lw.flush().await.is_err() {
                         break;
                     }
                 }
-                Some(Ok(Message::Close(_))) | None => break,
-                Some(Ok(_)) => {}
-                Some(Err(_)) => break,
+                Ok(None) | Err(_) => break,
             }
         }
         let _ = buf_lw.flush().await;
         let _ = buf_lw.shutdown().await;
     });
 
-    let _ = tokio::join!(up, down);
+    tokio::select! {
+        _ = &mut down => {
+            up.abort();
+        }
+        _ = &mut up => {
+            let _ = down.await;
+        }
+    }
 }
 
 pub async fn run_socks5_server(

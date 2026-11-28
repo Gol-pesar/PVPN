@@ -147,7 +147,9 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
     let tun_engine = if tun_fd >= 0 {
         Some(TunEngine::start(
             tun_fd,
-            cfg.socks_port,
+            Arc::clone(&cfg),
+            Arc::clone(&d),
+            Arc::clone(&st),
             rt.handle().clone(),
             shutdown_rx,
         ))

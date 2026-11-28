@@ -151,7 +151,7 @@ class WorkerVpnService : VpnService() {
                 val pfd = establishTun(settings)
                     ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
                 tunPfd = pfd
-                val bridge = TunBridge(pfd, profile, udpProtector = { ds -> protect(ds) }, scope = serviceScope)
+                val bridge = TunBridge(pfd, profile, dialer, udpProtector = { ds -> protect(ds) }, scope = serviceScope)
                 bridge.start()
                 tunBridge = bridge
             }
@@ -268,7 +268,7 @@ class WorkerVpnService : VpnService() {
                 LogLevel.SUCCESS,
                 "RUST",
                 "Rust SOCKS5 127.0.0.1:${profile.socksPort}" +
-                    if (mode == TunnelMode.VPN_AND_SOCKS5) " + Zero-DNS TUN->SOCKS5 active" else " active"
+                    if (mode == TunnelMode.VPN_AND_SOCKS5) " + Direct Zero-DNS TUN active" else " active"
             )
             startTelemetry()
         } catch (e: Throwable) {

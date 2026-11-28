@@ -1,25 +1,28 @@
-use futures_util::{SinkExt, StreamExt};
 use hmac::{Hmac, Mac};
 use rand::RngCore;
+use rustls::pki_types::ServerName;
 use sha2::Sha256;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::io::AsRawFd;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf, ReadHalf, WriteHalf};
 use tokio::net::{TcpSocket, TcpStream};
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{client_async_tls_with_config, Connector, MaybeTlsStream, WebSocketStream};
+use tokio::sync::Mutex;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::TlsConnector;
 use url::Url;
 
 pub type HmacSha256 = Hmac<Sha256>;
-pub type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-pub const MAX_CHUNK: usize = 262_144; // 256 KB
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-pub const CLEAN_TIMEOUT: Duration = Duration::from_secs(6);
-pub const ACK_TIMEOUT: Duration = Duration::from_secs(10);
+pub const MAX_CHUNK: usize = 65_536; // 64 KB I/O buffer (optimal mobile latency + throughput)
+pub const UPLOAD_CHUNK: usize = 32_768; // 32 KB WS upload frame (prevents Cloudflare Worker & uplink stalls)
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+pub const CLEAN_TIMEOUT: Duration = Duration::from_secs(5);
+pub const ACK_TIMEOUT: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Debug)]
 pub struct AmirConfig {
@@ -86,6 +89,51 @@ impl Drop for TunnelGuard {
     }
 }
 
+pub enum TransportStream {
+    Tls(TlsStream<TcpStream>),
+    Plain(TcpStream),
+}
+
+impl AsyncRead for TransportStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            TransportStream::Tls(s) => Pin::new(s).poll_read(cx, buf),
+            TransportStream::Plain(s) => Pin::new(s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for TransportStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            TransportStream::Tls(s) => Pin::new(s).poll_write(cx, buf),
+            TransportStream::Plain(s) => Pin::new(s).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            TransportStream::Tls(s) => Pin::new(s).poll_flush(cx),
+            TransportStream::Plain(s) => Pin::new(s).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            TransportStream::Tls(s) => Pin::new(s).poll_shutdown(cx),
+            TransportStream::Plain(s) => Pin::new(s).poll_shutdown(cx),
+        }
+    }
+}
+
 #[inline]
 pub fn derive_key(uuid: &str, nonce: &[u8; 16]) -> [u8; 16] {
     let tb = uuid.as_bytes();
@@ -110,6 +158,37 @@ pub fn xor_in_place(buf: &mut [u8], key: &[u8; 16]) {
     let rem_start = buf.len() & !15;
     for (i, b) in buf[rem_start..].iter_mut().enumerate() {
         *b ^= key[i];
+    }
+}
+
+#[inline]
+fn fused_xor_and_mask_copy(src: &[u8], dst: &mut [u8], amir_key: Option<&[u8; 16]>, mask: [u8; 4]) {
+    match amir_key {
+        Some(k) => {
+            let mut combined = [0u8; 16];
+            for i in 0..16 {
+                combined[i] = k[i] ^ mask[i & 3];
+            }
+            let n = src.len();
+            let fast_end = n & !15;
+            let mut i = 0;
+            while i < fast_end {
+                let s = &src[i..i + 16];
+                let d = &mut dst[i..i + 16];
+                for j in 0..16 {
+                    d[j] = s[j] ^ combined[j];
+                }
+                i += 16;
+            }
+            for j in fast_end..n {
+                dst[j] = src[j] ^ combined[j & 15];
+            }
+        }
+        None => {
+            for (i, &b) in src.iter().enumerate() {
+                dst[i] = b ^ mask[i & 3];
+            }
+        }
     }
 }
 
@@ -164,6 +243,208 @@ pub fn verify_ack(ack: &[u8], key: &[u8; 16]) -> bool {
     diff == 0
 }
 
+fn base64_encode_16(input: &[u8; 16]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(24);
+    let mut i = 0;
+    while i < 15 {
+        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        out.push(TABLE[(n & 63) as usize] as char);
+        i += 3;
+    }
+    let last = (input[15] as u32) << 16;
+    out.push(TABLE[((last >> 18) & 63) as usize] as char);
+    out.push(TABLE[((last >> 12) & 63) as usize] as char);
+    out.push('=');
+    out.push('=');
+    out
+}
+
+/// Full-duplex RFC 6455 WebSocket writer with fused AMIR XOR + WS mask and 32 KB chunking.
+/// Releases the underlying stream between chunks so reader and writer never starve each other.
+pub struct AmirWriter {
+    writer: Arc<Mutex<WriteHalf<TransportStream>>>,
+    key: [u8; 16],
+    tx_buf: Vec<u8>,
+}
+
+impl AmirWriter {
+    async fn write_frame(&mut self, opcode: u8, data: &[u8], encrypt: bool) -> std::io::Result<()> {
+        let len = data.len();
+        let header_len = if len < 126 {
+            2 + 4
+        } else if len <= 65_535 {
+            4 + 4
+        } else {
+            10 + 4
+        };
+        let total = header_len + len;
+        if self.tx_buf.len() < total {
+            self.tx_buf.resize(total, 0);
+        }
+
+        self.tx_buf[0] = 0x80 | (opcode & 0x0F);
+        let mut p = 1usize;
+        if len < 126 {
+            self.tx_buf[p] = 0x80 | (len as u8);
+            p += 1;
+        } else if len <= 65_535 {
+            self.tx_buf[p] = 0x80 | 126;
+            self.tx_buf[p + 1..p + 3].copy_from_slice(&(len as u16).to_be_bytes());
+            p += 3;
+        } else {
+            self.tx_buf[p] = 0x80 | 127;
+            self.tx_buf[p + 1..p + 9].copy_from_slice(&(len as u64).to_be_bytes());
+            p += 9;
+        }
+
+        let mut mask = [0u8; 4];
+        rand::thread_rng().fill_bytes(&mut mask);
+        self.tx_buf[p..p + 4].copy_from_slice(&mask);
+        p += 4;
+
+        if len > 0 {
+            let k_opt = if encrypt { Some(&self.key) } else { None };
+            fused_xor_and_mask_copy(data, &mut self.tx_buf[p..total], k_opt, mask);
+        }
+
+        let mut guard = self.writer.lock().await;
+        guard.write_all(&self.tx_buf[..total]).await?;
+        guard.flush().await
+    }
+
+    pub async fn send_plaintext(&mut self, data: &[u8]) -> std::io::Result<()> {
+        let mut pos = 0;
+        while pos < data.len() {
+            let end = (pos + UPLOAD_CHUNK).min(data.len());
+            self.write_frame(0x2, &data[pos..end], true).await?;
+            pos = end;
+        }
+        Ok(())
+    }
+
+    pub async fn close_clean(&mut self) {
+        let _ = self.write_frame(0x8, &[], false).await;
+    }
+}
+
+/// Full-duplex RFC 6455 WebSocket reader with in-place AMIR XOR decryption.
+pub struct AmirReader {
+    reader: BufReader<ReadHalf<TransportStream>>,
+    writer_for_pong: Arc<Mutex<WriteHalf<TransportStream>>>,
+    key: [u8; 16],
+}
+
+impl AmirReader {
+    async fn read_message(&mut self, decrypt: bool) -> std::io::Result<Option<Vec<u8>>> {
+        let mut fragmented: Option<Vec<u8>> = None;
+        loop {
+            let mut h2 = [0u8; 2];
+            match self.reader.read_exact(&mut h2).await {
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+                Err(e) => return Err(e),
+            }
+
+            let fin = (h2[0] & 0x80) != 0;
+            let opcode = h2[0] & 0x0F;
+            let masked = (h2[1] & 0x80) != 0;
+            let mut len = (h2[1] & 0x7F) as u64;
+            if len == 126 {
+                let mut b = [0u8; 2];
+                self.reader.read_exact(&mut b).await?;
+                len = u16::from_be_bytes(b) as u64;
+            } else if len == 127 {
+                let mut b = [0u8; 8];
+                self.reader.read_exact(&mut b).await?;
+                len = u64::from_be_bytes(b);
+            }
+            if len > 16 * 1024 * 1024 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "ws frame too large",
+                ));
+            }
+            let payload_len = len as usize;
+            let mask = if masked {
+                let mut m = [0u8; 4];
+                self.reader.read_exact(&mut m).await?;
+                Some(m)
+            } else {
+                None
+            };
+
+            let mut payload = vec![0u8; payload_len];
+            if payload_len > 0 {
+                self.reader.read_exact(&mut payload).await?;
+                if let Some(m) = mask {
+                    for (i, b) in payload.iter_mut().enumerate() {
+                        *b ^= m[i & 3];
+                    }
+                }
+            }
+
+            match opcode {
+                0x8 => return Ok(None),
+                0x9 => {
+                    // Reply Pong
+                    let mut pong = Vec::with_capacity(6 + payload_len.min(125));
+                    let plen = payload_len.min(125);
+                    let mut pm = [0u8; 4];
+                    rand::thread_rng().fill_bytes(&mut pm);
+                    pong.push(0x8A);
+                    pong.push(0x80 | (plen as u8));
+                    pong.extend_from_slice(&pm);
+                    for i in 0..plen {
+                        pong.push(payload[i] ^ pm[i & 3]);
+                    }
+                    let mut guard = self.writer_for_pong.lock().await;
+                    let _ = guard.write_all(&pong).await;
+                    let _ = guard.flush().await;
+                }
+                0xA => {}
+                0x2 | 0x0 => {
+                    if fin && fragmented.is_none() {
+                        if decrypt && !payload.is_empty() {
+                            xor_in_place(&mut payload, &self.key);
+                        }
+                        return Ok(Some(payload));
+                    } else {
+                        let acc = fragmented.get_or_insert_with(|| Vec::with_capacity(payload_len * 2));
+                        acc.extend_from_slice(&payload);
+                        if fin {
+                            let mut full = fragmented.take().unwrap();
+                            if decrypt && !full.is_empty() {
+                                xor_in_place(&mut full, &self.key);
+                            }
+                            return Ok(Some(full));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub async fn read_plaintext(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        self.read_message(true).await
+    }
+}
+
+pub struct AmirSession {
+    pub reader: AmirReader,
+    pub writer: AmirWriter,
+}
+
+impl AmirSession {
+    pub fn split(self) -> (AmirReader, AmirWriter) {
+        (self.reader, self.writer)
+    }
+}
+
 pub struct AmirDialer {
     tls_config: Arc<rustls::ClientConfig>,
 }
@@ -173,9 +454,10 @@ impl AmirDialer {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let mut root_store = rustls::RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let tls_config = rustls::ClientConfig::builder()
+        let mut tls_config = rustls::ClientConfig::builder()
             .with_root_certificates(root_store)
             .with_no_client_auth();
+        tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Self {
             tls_config: Arc::new(tls_config),
         }
@@ -193,41 +475,106 @@ impl AmirDialer {
         Ok(stream)
     }
 
+    async fn read_http_line(reader: &mut BufReader<ReadHalf<TransportStream>>) -> std::io::Result<String> {
+        let mut line = Vec::with_capacity(128);
+        loop {
+            let mut b = [0u8; 1];
+            reader.read_exact(&mut b).await?;
+            if b[0] == b'\n' {
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                return Ok(String::from_utf8_lossy(&line).into_owned());
+            }
+            if line.len() < 4096 {
+                line.push(b[0]);
+            }
+        }
+    }
+
     async fn dial_ws_addr(
         &self,
         addr: SocketAddr,
-        ws_url: &str,
+        path_and_query: &str,
         worker_host: &str,
+        port: u16,
         subprotocol: &str,
         is_tls: bool,
-    ) -> Result<WsStream, String> {
+    ) -> Result<(BufReader<ReadHalf<TransportStream>>, Arc<Mutex<WriteHalf<TransportStream>>>), String>
+    {
         let tcp = Self::connect_protected_tcp(addr)
             .await
             .map_err(|e| format!("TCP connect failed: {e}"))?;
 
-        let mut req = ws_url
-            .into_client_request()
-            .map_err(|e| format!("WS request error: {e}"))?;
-        if let Ok(hv) = worker_host.parse() {
-            req.headers_mut().insert("Host", hv);
-        }
-        if let Ok(sp) = subprotocol.parse() {
-            req.headers_mut().insert("Sec-WebSocket-Protocol", sp);
-        }
-
-        let connector = if is_tls {
-            Connector::Rustls(Arc::clone(&self.tls_config))
+        let stream = if is_tls {
+            let sni = ServerName::try_from(worker_host.to_string())
+                .map_err(|_| format!("Invalid SNI host: {worker_host}"))?;
+            let connector = TlsConnector::from(Arc::clone(&self.tls_config));
+            let tls = connector
+                .connect(sni, tcp)
+                .await
+                .map_err(|e| format!("TLS handshake failed: {e}"))?;
+            TransportStream::Tls(tls)
         } else {
-            Connector::Plain
+            TransportStream::Plain(tcp)
         };
 
-        let (ws, _) = client_async_tls_with_config(req, tcp, None, Some(connector))
+        let (rh, wh) = tokio::io::split(stream);
+        let mut reader = BufReader::with_capacity(MAX_CHUNK, rh);
+        let writer = Arc::new(Mutex::new(wh));
+
+        let mut ws_key_raw = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut ws_key_raw);
+        let ws_key = base64_encode_16(&ws_key_raw);
+
+        let host_hdr = if (is_tls && port == 443) || (!is_tls && port == 80) {
+            worker_host.to_string()
+        } else {
+            format!("{worker_host}:{port}")
+        };
+        let req = format!(
+            "GET {path_and_query} HTTP/1.1\r\n\
+             Host: {host_hdr}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {ws_key}\r\n\
+             Sec-WebSocket-Version: 13\r\n\
+             Sec-WebSocket-Protocol: {subprotocol}\r\n\
+             \r\n"
+        );
+        {
+            let mut wg = writer.lock().await;
+            wg.write_all(req.as_bytes())
+                .await
+                .map_err(|e| format!("WS upgrade write failed: {e}"))?;
+            wg.flush()
+                .await
+                .map_err(|e| format!("WS upgrade flush failed: {e}"))?;
+        }
+
+        let status = Self::read_http_line(&mut reader)
             .await
-            .map_err(|e| format!("TLS/WS handshake failed: {e}"))?;
-        Ok(ws)
+            .map_err(|e| format!("WS upgrade read failed: {e}"))?;
+        if !status.contains(" 101") {
+            return Err(format!("WS upgrade rejected: {status}"));
+        }
+        loop {
+            let line = Self::read_http_line(&mut reader)
+                .await
+                .map_err(|e| format!("WS header read failed: {e}"))?;
+            if line.is_empty() {
+                break;
+            }
+        }
+
+        Ok((reader, writer))
     }
 
-    async fn ws_connect(&self, cfg: &AmirConfig) -> Result<WsStream, String> {
+    async fn ws_connect(
+        &self,
+        cfg: &AmirConfig,
+    ) -> Result<(BufReader<ReadHalf<TransportStream>>, Arc<Mutex<WriteHalf<TransportStream>>>), String>
+    {
         let normalized_url = if cfg.worker_url.starts_with("ws://")
             || cfg.worker_url.starts_with("wss://")
         {
@@ -245,13 +592,22 @@ impl AmirDialer {
         } else {
             cfg.worker_host.trim().to_string()
         };
+        let path_and_query = match parsed.query() {
+            Some(q) => format!("{}?{q}", parsed.path()),
+            None => {
+                if parsed.path().is_empty() {
+                    "/".to_string()
+                } else {
+                    parsed.path().to_string()
+                }
+            }
+        };
         let subproto = if cfg.subprotocol.trim().is_empty() {
             "chat.v2"
         } else {
             cfg.subprotocol.trim()
         };
 
-        // 1. Try Clean IP first (exact SNI & Host = worker_host, TCP connects to clean_ip)
         let mut clean_err: Option<String> = None;
         if cfg.use_clean_ip && !cfg.clean_ip.trim().is_empty() {
             let clean = cfg.clean_ip.trim();
@@ -259,18 +615,17 @@ impl AmirDialer {
                 let addr = SocketAddr::new(ip, port);
                 match tokio::time::timeout(
                     CLEAN_TIMEOUT,
-                    self.dial_ws_addr(addr, &normalized_url, &host, subproto, is_tls),
+                    self.dial_ws_addr(addr, &path_and_query, &host, port, subproto, is_tls),
                 )
                 .await
                 {
-                    Ok(Ok(ws)) => return Ok(ws),
+                    Ok(Ok(pair)) => return Ok(pair),
                     Ok(Err(e)) => clean_err = Some(e),
                     Err(_) => clean_err = Some("Clean IP timeout".to_string()),
                 }
             }
         }
 
-        // 2. Fallback to direct Worker host
         let addrs: Vec<SocketAddr> = tokio::time::timeout(
             CONNECT_TIMEOUT,
             tokio::net::lookup_host((host.as_str(), port)),
@@ -284,11 +639,11 @@ impl AmirDialer {
         for addr in addrs {
             match tokio::time::timeout(
                 CONNECT_TIMEOUT,
-                self.dial_ws_addr(addr, &normalized_url, &host, subproto, is_tls),
+                self.dial_ws_addr(addr, &path_and_query, &host, port, subproto, is_tls),
             )
             .await
             {
-                Ok(Ok(ws)) => return Ok(ws),
+                Ok(Ok(pair)) => return Ok(pair),
                 Ok(Err(e)) => last_err = e,
                 Err(_) => last_err = "Direct worker timeout".to_string(),
             }
@@ -301,32 +656,45 @@ impl AmirDialer {
         cfg: &AmirConfig,
         target_host: &str,
         target_port: u16,
-    ) -> Result<(WsStream, [u8; 16]), String> {
-        let mut ws = self.ws_connect(cfg).await?;
+    ) -> Result<AmirSession, String> {
+        let (reader_half, writer_arc) = self.ws_connect(cfg).await?;
         let (init, key) = build_init(cfg.uuid.trim(), target_host, target_port);
-        ws.send(Message::Binary(init))
+
+        let mut writer = AmirWriter {
+            writer: Arc::clone(&writer_arc),
+            key,
+            tx_buf: Vec::with_capacity(16_384),
+        };
+        let mut reader = AmirReader {
+            reader: reader_half,
+            writer_for_pong: writer_arc,
+            key,
+        };
+
+        writer
+            .write_frame(0x2, &init, false)
             .await
             .map_err(|e| format!("AMIR init send failed: {e}"))?;
 
-        let ack = match tokio::time::timeout(ACK_TIMEOUT, ws.next()).await {
-            Ok(Some(Ok(Message::Binary(b)))) => b,
-            Ok(Some(Ok(_))) => return Err("Unexpected non-binary ACK frame".to_string()),
-            Ok(Some(Err(e))) => return Err(format!("ACK read error: {e}")),
-            Ok(None) => return Err("Worker closed before ACK".to_string()),
+        let ack = match tokio::time::timeout(ACK_TIMEOUT, reader.read_message(false)).await {
+            Ok(Ok(Some(b))) => b,
+            Ok(Ok(None)) => return Err("Worker closed before ACK".to_string()),
+            Ok(Err(e)) => return Err(format!("ACK read error: {e}")),
             Err(_) => return Err("AMIR ACK timeout".to_string()),
         };
 
         if !verify_ack(&ack, &key) {
             return Err("Invalid AMIR HMAC ACK".to_string());
         }
-        Ok((ws, key))
+
+        Ok(AmirSession { reader, writer })
     }
 
     pub async fn measure_latency(&self, cfg: &AmirConfig) -> Result<i64, String> {
         let start = Instant::now();
-        let (mut ws, _) = self.open_tunnel(cfg, "8.8.8.8", 443).await?;
+        let mut sess = self.open_tunnel(cfg, "8.8.8.8", 443).await?;
         let elapsed = start.elapsed().as_millis().max(1) as i64;
-        let _ = ws.close(None).await;
+        sess.writer.close_clean().await;
         Ok(elapsed)
     }
 }

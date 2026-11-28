@@ -15,7 +15,8 @@ import javax.crypto.spec.SecretKeySpec
  * - Data frames: per-frame XOR with repeating 16-byte key starting at offset 0
  */
 object AmirProtocol {
-    const val MAX_CHUNK = 262_144 // 256 KB high-throughput WebSocket frame chunk
+    const val MAX_CHUNK = 65_536 // 64 KB I/O buffer (optimal mobile latency + throughput)
+    const val UPLOAD_CHUNK = 32_768 // 32 KB WS upload frame (prevents Cloudflare Worker & uplink stalls)
     const val SUBPROTOCOL = "chat.v2"
     const val NONCE_SIZE = 16
     const val KEY_SIZE = 16

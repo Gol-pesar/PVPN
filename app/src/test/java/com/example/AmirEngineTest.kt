@@ -187,10 +187,11 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `tunnel engine defaults match 1_1_1_1 DNS, MTU 1500, and 256KB MAX_CHUNK`() {
+    fun `tunnel engine defaults match MTU 1500, 64KB MAX_CHUNK, and 32KB UPLOAD_CHUNK`() {
         assertEquals("1.1.1.1", VpnProfile.DEFAULT_DNS)
         assertEquals(1500, com.example.vpn.TunBridge.TUN_MTU)
-        assertEquals(262_144, AmirProtocol.MAX_CHUNK)
+        assertEquals(65_536, AmirProtocol.MAX_CHUNK)
+        assertEquals(32_768, AmirProtocol.UPLOAD_CHUNK)
     }
 
     @Test

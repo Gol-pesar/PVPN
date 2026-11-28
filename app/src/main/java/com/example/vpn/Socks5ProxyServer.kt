@@ -110,21 +110,25 @@ class Socks5ProxyServer(
             rawOut.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
             rawOut.flush()
 
-            val done = CountDownLatch(2)
+            val downDone = CountDownLatch(1)
 
-            // Upstream: local TCP -> AMIR WebSocket (reads up to MAX_CHUNK per syscall)
-            pool.execute {
-                val buf = ByteArray(AmirProtocol.MAX_CHUNK)
+            // Upstream: local TCP -> AMIR WebSocket (32 KB frames; never closes WS on client TCP FIN!)
+            val upFuture = pool.submit {
+                val buf = ByteArray(AmirProtocol.UPLOAD_CHUNK)
                 try {
                     while (running.get() && activeSession.isOpen) {
                         val n = rawIn.read(buf)
-                        if (n <= 0) break
-                        if (!activeSession.sendPlaintext(buf, 0, n)) break
+                        if (n <= 0) {
+                            // Client TCP half-closed (FIN) — keep WS open so server's HTTP 200 OK arrives!
+                            break
+                        }
+                        if (!activeSession.sendPlaintext(buf, 0, n)) {
+                            activeSession.close()
+                            break
+                        }
                     }
                 } catch (_: IOException) {
-                } finally {
                     activeSession.close()
-                    done.countDown()
                 }
             }
 
@@ -147,11 +151,13 @@ class Socks5ProxyServer(
                 } finally {
                     runCatching { rawOut.flush() }
                     runCatching { socket.shutdownOutput() }
-                    done.countDown()
+                    activeSession.close()
+                    downDone.countDown()
                 }
             }
 
-            done.await()
+            downDone.await()
+            upFuture.cancel(true)
         } catch (_: Exception) {
         } finally {
             session?.close()
