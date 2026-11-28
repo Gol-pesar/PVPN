@@ -1,20 +1,20 @@
-use crate::amir::{xor_in_place, AmirConfig, AmirDialer, CoreStats, TunnelGuard, MAX_CHUNK};
+use crate::amir::MAX_CHUNK;
 use crate::packet::{
-    self, build_dns_empty_noerror, build_dns_fake_ip_response, build_icmp_port_unreachable,
-    build_tcp_packet, build_udp_packet, ip_to_string, parse_dns_question, parse_ipv4, parse_tcp,
-    parse_udp, seq_diff, TcpPacket, UdpPacket, PROTO_TCP, PROTO_UDP, TCP_ACK, TCP_FIN, TCP_PSH,
-    TCP_RST, TCP_SYN,
+    self, build_icmp_port_unreachable, build_tcp_packet, build_udp_packet, ip_to_string,
+    is_private_or_poisoned_ip, parse_ipv4, parse_tcp, parse_udp, seq_diff, TcpPacket, UdpPacket,
+    PROTO_TCP, PROTO_UDP, TCP_ACK, TCP_FIN, TCP_PSH, TCP_RST, TCP_SYN,
 };
-use futures_util::{SinkExt, StreamExt};
 use rand::RngCore;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::os::unix::io::RawFd;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::os::unix::io::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpStream, UdpSocket};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc as tokio_mpsc, watch, Notify};
-use tokio_tungstenite::tungstenite::Message;
 
 const TCP_MSS: u16 = 1460;
 const LOCAL_WSCALE: u8 = 7;
@@ -28,12 +28,6 @@ const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const BASE_RTO_MS: u64 = 40;
 const MAX_RTO_MS: u64 = 1_500;
 const MAX_RETRANSMITS: u8 = 10;
-
-// RFC 2544 Fake-IP pool: 198.18.0.10 .. 198.19.254.254
-const FAKE_IP_BASE: u32 = (198 << 24) | (18 << 16) | 10;
-const FAKE_IP_SPAN: u32 = 130_000;
-const FAKE_IP_MASK: u32 = 0xFFFE_0000;
-const FAKE_IP_NET: u32 = (198 << 24) | (18 << 16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct FlowKey {
@@ -100,70 +94,106 @@ struct TcpSessionInner {
 
 struct TcpSession {
     key: FlowKey,
-    target_host: String,
     inner: Mutex<TcpSessionInner>,
     window_notify: Notify,
     close_notify: Notify,
 }
 
-struct FakeIpTable {
-    domain_to_ip: HashMap<String, u32>,
-    ip_to_domain: HashMap<u32, String>,
-    next_offset: u32,
-}
+async fn socks5_connect_local(
+    socks_port: u16,
+    target_host: &str,
+    target_port: u16,
+) -> std::io::Result<TcpStream> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], socks_port));
+    let mut s = tokio::time::timeout(Duration::from_secs(5), TcpStream::connect(addr))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "local socks5 timeout"))??;
+    let _ = s.set_nodelay(true);
 
-impl FakeIpTable {
-    fn new() -> Self {
-        Self {
-            domain_to_ip: HashMap::new(),
-            ip_to_domain: HashMap::new(),
-            next_offset: 0,
-        }
+    // 1. SOCKS5 Greeting: VER=5, NMETHODS=1, NO AUTH=0
+    s.write_all(&[5, 1, 0]).await?;
+    let mut greet = [0u8; 2];
+    tokio::time::timeout(Duration::from_secs(5), s.read_exact(&mut greet))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "socks5 greet timeout"))??;
+    if greet[0] != 5 || greet[1] != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "socks5 auth rejected",
+        ));
     }
 
-    fn allocate(&mut self, domain: &str) -> u32 {
-        if let Some(&ip) = self.domain_to_ip.get(domain) {
-            return ip;
-        }
-        let off = self.next_offset % FAKE_IP_SPAN;
-        self.next_offset = self.next_offset.wrapping_add(1);
-        let ip = FAKE_IP_BASE + off;
-        if let Some(old) = self.ip_to_domain.insert(ip, domain.to_string()) {
-            self.domain_to_ip.remove(&old);
-        }
-        self.domain_to_ip.insert(domain.to_string(), ip);
-        ip
+    // 2. SOCKS5 CONNECT (ATYP=1 IPv4 or ATYP=3 Domain)
+    let mut req = Vec::with_capacity(64);
+    req.extend_from_slice(&[5, 1, 0]);
+    if let Ok(v4) = target_host.parse::<Ipv4Addr>() {
+        req.push(1);
+        req.extend_from_slice(&v4.octets());
+    } else {
+        let hb = target_host.as_bytes();
+        let len = hb.len().min(255);
+        req.push(3);
+        req.push(len as u8);
+        req.extend_from_slice(&hb[..len]);
     }
+    req.extend_from_slice(&target_port.to_be_bytes());
+    s.write_all(&req).await?;
 
-    fn lookup(&self, ip: u32) -> Option<String> {
-        self.ip_to_domain.get(&ip).cloned()
+    // 3. SOCKS5 Reply
+    let mut hdr = [0u8; 4];
+    tokio::time::timeout(Duration::from_secs(18), s.read_exact(&mut hdr))
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "socks5 connect timeout"))??;
+    if hdr[0] != 5 || hdr[1] != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::ConnectionRefused,
+            "socks5 connect failed",
+        ));
     }
+    match hdr[3] {
+        1 => {
+            let mut rest = [0u8; 6];
+            s.read_exact(&mut rest).await?;
+        }
+        3 => {
+            let mut l = [0u8; 1];
+            s.read_exact(&mut l).await?;
+            let mut rest = vec![0u8; l[0] as usize + 2];
+            s.read_exact(&mut rest).await?;
+        }
+        4 => {
+            let mut rest = [0u8; 18];
+            s.read_exact(&mut rest).await?;
+        }
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid socks5 atyp",
+            ));
+        }
+    }
+    Ok(s)
 }
 
-#[inline]
-fn is_fake_ip(ip: u32) -> bool {
-    (ip & FAKE_IP_MASK) == FAKE_IP_NET
-}
-
+/// Pure Zero-DNS TUN-to-Local-SOCKS5 engine:
+/// Every TCP connection from Android tun0 is tunneled directly into the running Rust SOCKS5
+/// server on 127.0.0.1:<socks_port> (identical to Telegram's built-in SOCKS5 proxy).
+/// TLS SNI / HTTP Host sniffing automatically promotes HTTPS/HTTP & ISP-poisoned IPs to
+/// SOCKS5 domain-connect (ATYP=3) with zero VPN DNS configuration and zero Fake-IP overhead.
 pub struct TunEngine {
-    cfg: Arc<AmirConfig>,
-    dialer: Arc<AmirDialer>,
-    stats: Arc<CoreStats>,
+    socks_port: u16,
     rt: Handle,
     running: AtomicBool,
     tun_fd: AtomicI32,
     tun_tx: mpsc::SyncSender<Vec<u8>>,
     sessions: Mutex<HashMap<FlowKey, Arc<TcpSession>>>,
-    fake_ips: Mutex<FakeIpTable>,
     seq_seed: AtomicU32,
 }
 
 impl TunEngine {
     pub fn start(
         tun_fd: RawFd,
-        cfg: Arc<AmirConfig>,
-        dialer: Arc<AmirDialer>,
-        stats: Arc<CoreStats>,
+        socks_port: u16,
         rt: Handle,
         mut shutdown_rx: watch::Receiver<bool>,
     ) -> Arc<Self> {
@@ -173,15 +203,12 @@ impl TunEngine {
         let seed = (u32::from_be_bytes(seed_bytes) & 0x7FFF_FFFF).saturating_add(1000);
 
         let engine = Arc::new(Self {
-            cfg,
-            dialer,
-            stats,
+            socks_port,
             rt: rt.clone(),
             running: AtomicBool::new(true),
             tun_fd: AtomicI32::new(tun_fd),
             tun_tx,
             sessions: Mutex::new(HashMap::new()),
-            fake_ips: Mutex::new(FakeIpTable::new()),
             seq_seed: AtomicU32::new(seed),
         });
 
@@ -310,9 +337,14 @@ impl TunEngine {
             PROTO_UDP => {
                 if let Some(udp) = parse_udp(buf, ip) {
                     if udp.dst_port == 53 && udp.payload_len > 0 {
-                        let query = &buf[udp.payload_offset..udp.payload_offset + udp.payload_len];
-                        self.handle_dns_fast(udp, query);
+                        // Direct protected system DNS passthrough if Android ever routes UDP/53 into tun0
+                        let query = buf[udp.payload_offset..udp.payload_offset + udp.payload_len].to_vec();
+                        let eng = Arc::clone(self);
+                        self.rt.spawn(async move {
+                            eng.passthrough_udp_dns(udp, query).await;
+                        });
                     } else {
+                        // Instant ICMP Port Unreachable forces QUIC/HTTP3 onto fast TCP SOCKS5
                         self.enqueue_tun(build_icmp_port_unreachable(buf, ip));
                     }
                 }
@@ -321,77 +353,29 @@ impl TunEngine {
         }
     }
 
-    fn handle_dns_fast(self: &Arc<Self>, udp: UdpPacket, query: &[u8]) {
-        if let Some(q) = parse_dns_question(query) {
-            match q.q_type {
-                1 => {
-                    let domain = q.q_name.trim().trim_end_matches('.').to_lowercase();
-                    if !domain.is_empty() {
-                        let fake_ip = self.fake_ips.lock().unwrap().allocate(&domain);
-                        let resp = build_dns_fake_ip_response(query, q.question_end, fake_ip, 1);
-                        self.send_dns_reply(udp, &resp);
-                        return;
-                    }
-                }
-                28 | 64 | 65 => {
-                    let resp = build_dns_empty_noerror(query, q.question_end);
-                    self.send_dns_reply(udp, &resp);
-                    return;
-                }
-                _ => {}
-            }
+    async fn passthrough_udp_dns(self: Arc<Self>, udp: UdpPacket, query: Vec<u8>) {
+        let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else {
+            return;
+        };
+        crate::protect_fd(sock.as_raw_fd());
+        let dst = SocketAddr::from((Ipv4Addr::from(udp.ip.dst_ip), udp.dst_port));
+        if sock.send_to(&query, dst).await.is_err() {
+            return;
         }
-
-        // Rare non-A DNS record (TXT/SRV/MX/PTR) -> resolve asynchronously over Worker TCP DNS
-        let query_vec = query.to_vec();
-        let eng = Arc::clone(self);
-        self.rt.spawn(async move {
-            if let Some(resp) = eng.resolve_dns_over_tcp(&query_vec).await {
-                eng.send_dns_reply(udp, &resp);
-            }
-        });
-    }
-
-    async fn resolve_dns_over_tcp(&self, query: &[u8]) -> Option<Vec<u8>> {
-        let (mut ws, key) = self.dialer.open_tunnel(&self.cfg, "8.8.8.8", 53).await.ok()?;
-        let mut framed = Vec::with_capacity(2 + query.len());
-        framed.extend_from_slice(&(query.len() as u16).to_be_bytes());
-        framed.extend_from_slice(query);
-        xor_in_place(&mut framed, &key);
-        ws.send(Message::Binary(framed)).await.ok()?;
-
-        let mut acc = Vec::with_capacity(512);
-        let mut expected: Option<usize> = None;
-        while let Ok(Some(Ok(Message::Binary(mut b)))) =
-            tokio::time::timeout(Duration::from_secs(6), ws.next()).await
+        let mut resp = vec![0u8; 4096];
+        if let Ok(Ok((n, _))) =
+            tokio::time::timeout(Duration::from_secs(3), sock.recv_from(&mut resp)).await
         {
-            if b.is_empty() {
-                continue;
-            }
-            xor_in_place(&mut b, &key);
-            acc.extend_from_slice(&b);
-            if expected.is_none() && acc.len() >= 2 {
-                expected = Some(packet::read_u16(&acc, 0) as usize);
-            }
-            if let Some(exp) = expected {
-                if acc.len() >= exp + 2 {
-                    let _ = ws.close(None).await;
-                    return Some(acc[2..2 + exp].to_vec());
-                }
+            if n > 0 {
+                self.enqueue_tun(build_udp_packet(
+                    udp.ip.dst_ip,
+                    udp.ip.src_ip,
+                    udp.dst_port,
+                    udp.src_port,
+                    &resp[..n],
+                ));
             }
         }
-        let _ = ws.close(None).await;
-        None
-    }
-
-    fn send_dns_reply(&self, udp: UdpPacket, dns_resp: &[u8]) {
-        self.enqueue_tun(build_udp_packet(
-            udp.ip.dst_ip,
-            udp.ip.src_ip,
-            udp.dst_port,
-            udp.src_port,
-            dns_resp,
-        ));
     }
 
     fn on_tcp_packet(self: &Arc<Self>, raw: &[u8], tcp: TcpPacket) {
@@ -431,30 +415,6 @@ impl TunEngine {
                 }
                 return;
             }
-
-            let target_host = if is_fake_ip(key.remote_ip) {
-                match self.fake_ips.lock().unwrap().lookup(key.remote_ip) {
-                    Some(domain) => domain,
-                    None => {
-                        self.enqueue_tun(build_tcp_packet(
-                            key.remote_ip,
-                            key.client_ip,
-                            key.remote_port,
-                            key.client_port,
-                            0,
-                            tcp.seq_num.wrapping_add(1),
-                            TCP_RST | TCP_ACK,
-                            0,
-                            &[],
-                            None,
-                            None,
-                        ));
-                        return;
-                    }
-                }
-            } else {
-                ip_to_string(key.remote_ip)
-            };
 
             let (up_tx, up_rx) = tokio_mpsc::unbounded_channel::<Vec<u8>>();
             let init_seq = self.seq_seed.fetch_add(64_000, Ordering::Relaxed);
@@ -513,7 +473,6 @@ impl TunEngine {
 
             let session = Arc::new(TcpSession {
                 key,
-                target_host,
                 inner: Mutex::new(inner),
                 window_notify: Notify::new(),
                 close_notify: Notify::new(),
@@ -743,12 +702,48 @@ impl TunEngine {
         session: Arc<TcpSession>,
         mut up_rx: tokio_mpsc::UnboundedReceiver<Vec<u8>>,
     ) {
-        let (ws, key) = match self
-            .dialer
-            .open_tunnel(&self.cfg, &session.target_host, session.key.remote_port)
-            .await
-        {
-            Ok(v) => v,
+        let remote_ip = session.key.remote_ip;
+        let remote_port = session.key.remote_port;
+        let poisoned_ip = is_private_or_poisoned_ip(remote_ip);
+        let should_sniff = poisoned_ip
+            || remote_port == 443
+            || remote_port == 80
+            || remote_port == 8080
+            || remote_port == 8443;
+
+        let mut target_host = ip_to_string(remote_ip);
+        let mut initial_payload: Option<Vec<u8>> = None;
+
+        // Sniff TLS SNI / HTTP Host on first client packet (<1ms on local TUN) so HTTPS/HTTP
+        // and ISP-poisoned domains connect via SOCKS5 ATYP=3 (domain) with ZERO VPN DNS!
+        if should_sniff {
+            let sniff_wait = if poisoned_ip {
+                Duration::from_millis(150)
+            } else {
+                Duration::from_millis(25)
+            };
+            match tokio::time::timeout(sniff_wait, up_rx.recv()).await {
+                Ok(Some(first)) => {
+                    if let Some(domain) =
+                        packet::extract_tls_sni(&first).or_else(|| packet::extract_http_host(&first))
+                    {
+                        target_host = domain;
+                    }
+                    initial_payload = Some(first);
+                }
+                Ok(None) => {
+                    self.close_session(&session, false);
+                    return;
+                }
+                Err(_) => {
+                    // Server-speaks-first protocol -> connect directly by IP
+                }
+            }
+        }
+
+        // Tunnel straight into the running local Rust SOCKS5 server (127.0.0.1:<socks_port>)
+        let socks = match socks5_connect_local(self.socks_port, &target_host, remote_port).await {
+            Ok(s) => s,
             Err(_) => {
                 self.close_session(&session, true);
                 return;
@@ -762,13 +757,21 @@ impl TunEngine {
             }
         }
 
-        let _guard = TunnelGuard::new(Arc::clone(&self.stats));
-        let (mut ws_sink, mut ws_stream) = ws.split();
+        let (mut sr, mut sw) = socks.into_split();
 
-        // Upstream task: coalesce bursts up to 256 KB, XOR in-place, send directly over Rustls WS
+        // Upstream task: TUN -> local Rust SOCKS5 stream (coalesced up to 256 KB)
         let eng_up = Arc::clone(&self);
         let sess_up = Arc::clone(&session);
         let up = tokio::spawn(async move {
+            if let Some(first) = initial_payload {
+                let first_len = first.len();
+                if sw.write_all(&first).await.is_err() {
+                    eng_up.close_session(&sess_up, true);
+                    return;
+                }
+                eng_up.account_upstream_drained(&sess_up, first_len);
+            }
+
             while let Some(mut batch) = up_rx.recv().await {
                 if !eng_up.running.load(Ordering::Relaxed) {
                     break;
@@ -780,71 +783,28 @@ impl TunEngine {
                     }
                 }
                 let sent_len = batch.len();
-                let mut pos = 0usize;
-                let mut failed = false;
-                while pos < sent_len {
-                    let end = (pos + MAX_CHUNK).min(sent_len);
-                    let mut frame = if pos == 0 && end == sent_len {
-                        std::mem::take(&mut batch)
-                    } else {
-                        batch[pos..end].to_vec()
-                    };
-                    let flen = frame.len();
-                    xor_in_place(&mut frame, &key);
-                    eng_up.stats.add_tx(flen as u64);
-                    if ws_sink.send(Message::Binary(frame)).await.is_err() {
-                        failed = true;
-                        break;
-                    }
-                    pos = end;
-                }
-                if failed {
+                if sw.write_all(&batch).await.is_err() {
                     eng_up.close_session(&sess_up, true);
                     break;
                 }
-                let win_update = {
-                    let mut inn = sess_up.inner.lock().unwrap();
-                    inn.upstream_queued_bytes = inn.upstream_queued_bytes.saturating_sub(sent_len);
-                    inn.last_activity = Instant::now();
-                    if inn.state == TcpState::Established && !inn.client_fin_received {
-                        let prev = inn.last_advertised_win;
-                        let avail = UPSTREAM_WINDOW_TARGET.saturating_sub(inn.upstream_queued_bytes);
-                        if (prev < (TCP_MSS as usize) * 16 && avail >= (TCP_MSS as usize) * 64)
-                            || avail.saturating_sub(prev) >= UPSTREAM_WINDOW_TARGET / 8
-                        {
-                            Some(Self::build_ack_pkt(&sess_up.key, &mut inn))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                };
-                if let Some(pkt) = win_update {
-                    eng_up.enqueue_tun(pkt);
-                }
+                eng_up.account_upstream_drained(&sess_up, sent_len);
             }
-            let _ = ws_sink.close().await;
+            let _ = sw.shutdown().await;
         });
 
-        // Downstream task: read WS frames -> XOR in-place -> segment into 1460-byte TCP packets
+        // Downstream task: local Rust SOCKS5 stream -> segment into 1460-byte TCP packets -> TUN
         let eng_down = Arc::clone(&self);
         let sess_down = Arc::clone(&session);
         let down = tokio::spawn(async move {
+            let mut buf = vec![0u8; MAX_CHUNK];
             loop {
-                let next_msg = tokio::select! {
+                let read_res = tokio::select! {
                     _ = sess_down.close_notify.notified() => break,
-                    msg = ws_stream.next() => msg,
+                    r = sr.read(&mut buf) => r,
                 };
-                match next_msg {
-                    Some(Ok(Message::Binary(mut b))) => {
-                        if b.is_empty() {
-                            continue;
-                        }
-                        let blen = b.len();
-                        xor_in_place(&mut b, &key);
-                        eng_down.stats.add_rx(blen as u64);
-
+                match read_res {
+                    Ok(0) => break,
+                    Ok(n) => {
                         let mut packets = Vec::new();
                         let must_wait = {
                             let mut inn = sess_down.inner.lock().unwrap();
@@ -854,14 +814,9 @@ impl TunEngine {
                             inn.last_activity = Instant::now();
                             let mss = TCP_MSS as usize;
                             let mut off = 0;
-                            while off < blen {
-                                let end = (off + mss).min(blen);
-                                if off == 0 && end == blen {
-                                    inn.send_queue.push_back(std::mem::take(&mut b));
-                                    break;
-                                } else {
-                                    inn.send_queue.push_back(b[off..end].to_vec());
-                                }
+                            while off < n {
+                                let end = (off + mss).min(n);
+                                inn.send_queue.push_back(buf[off..end].to_vec());
                                 off = end;
                             }
                             Self::drain_downstream_locked(&sess_down.key, &mut inn, &mut packets);
@@ -876,7 +831,10 @@ impl TunEngine {
                                     let inn = sess_down.inner.lock().unwrap();
                                     (inn.state == TcpState::Closed, inn.send_queue.len())
                                 };
-                                if closed || qlen < SEND_QUEUE_RESUME_SEGS || !eng_down.running.load(Ordering::Relaxed) {
+                                if closed
+                                    || qlen < SEND_QUEUE_RESUME_SEGS
+                                    || !eng_down.running.load(Ordering::Relaxed)
+                                {
                                     break;
                                 }
                                 let _ = tokio::time::timeout(
@@ -887,9 +845,7 @@ impl TunEngine {
                             }
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => break,
-                    Some(Ok(_)) => {}
-                    Some(Err(_)) => {
+                    Err(_) => {
                         eng_down.close_session(&sess_down, true);
                         return;
                     }
@@ -914,6 +870,30 @@ impl TunEngine {
         });
 
         let _ = tokio::join!(up, down);
+    }
+
+    fn account_upstream_drained(&self, session: &Arc<TcpSession>, drained: usize) {
+        let win_update = {
+            let mut inn = session.inner.lock().unwrap();
+            inn.upstream_queued_bytes = inn.upstream_queued_bytes.saturating_sub(drained);
+            inn.last_activity = Instant::now();
+            if inn.state == TcpState::Established && !inn.client_fin_received {
+                let prev = inn.last_advertised_win;
+                let avail = UPSTREAM_WINDOW_TARGET.saturating_sub(inn.upstream_queued_bytes);
+                if (prev < (TCP_MSS as usize) * 16 && avail >= (TCP_MSS as usize) * 64)
+                    || avail.saturating_sub(prev) >= UPSTREAM_WINDOW_TARGET / 8
+                {
+                    Some(Self::build_ack_pkt(&session.key, &mut inn))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(pkt) = win_update {
+            self.enqueue_tun(pkt);
+        }
     }
 
     fn drain_downstream_locked(

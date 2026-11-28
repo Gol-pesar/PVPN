@@ -7,15 +7,20 @@ import com.example.model.LogLevel
 import com.example.model.VpnProfile
 import kotlinx.coroutines.CoroutineScope
 import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.TreeMap
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedDeque
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -24,46 +29,36 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
 
 /**
- * High-speed SOCKS5-style TUN-to-AMIR TCP bridge:
- * - 0ms Fake-IP DNS (198.18.0.0/15): apps get instant A replies and connect straight through
- *   the Worker by domain name (atyp=2), identical to Telegram SOCKS5 (atyp=3) with zero DNS RTT!
- * - Unbounded cached thread pool for blocking socket I/O (eliminates Dispatchers.IO 64-thread deadlock)
- * - Dedicated 25ms TCP retransmit timer with NewReno Fast Recovery & 40ms local TUN RTO
- * - Zero-window safe downstream + delayed-ACK coalesced upload + MTU 1500 / MSS 1460 / 256 KB MAX_CHUNK
+ * Zero-DNS TUN-to-Local-SOCKS5 tunnel fallback (mirrors Rust TunEngine):
+ * - Tunnels every TCP flow directly into local SOCKS5 (127.0.0.1:<socksPort>)
+ * - Zero VPN DNS server, zero Fake-IP table (Telegram SOCKS5 behavior)
+ * - Automatic TLS SNI / HTTP Host sniffing upgrades HTTPS/HTTP & ISP-poisoned IPs to SOCKS5 ATYP=3
+ * - Any OS-routed UDP/53 packet passes straight through a protected local UDP socket
  */
 class TunBridge(
     private val tunFd: ParcelFileDescriptor,
     private val profile: VpnProfile,
-    private val dialer: DirectAmirDialer,
+    private val udpProtector: (DatagramSocket) -> Boolean = { true },
     @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope
 ) {
     companion object {
         const val TUN_MTU = 1500
         private const val TCP_MSS = 1460
         private const val LOCAL_WSCALE = 7
-        private const val UPSTREAM_WINDOW_TARGET = 2 * 1024 * 1024 // 2 MB active uplink TCP window
-        private const val MAX_IN_FLIGHT_BYTES = 2 * 1024 * 1024 // 2 MB active downlink TCP window
-        private const val UPSTREAM_COALESCE_BYTES = AmirProtocol.MAX_CHUNK // 256 KB coalesced upload frames
+        private const val UPSTREAM_WINDOW_TARGET = 2 * 1024 * 1024
+        private const val MAX_IN_FLIGHT_BYTES = 2 * 1024 * 1024
+        private const val UPSTREAM_COALESCE_BYTES = AmirProtocol.MAX_CHUNK
         private const val SEND_QUEUE_PAUSE_SEGS = 512
         private const val SEND_QUEUE_RESUME_SEGS = 256
         private const val SEND_QUEUE_WAKE_SEGS = 384
         private const val MAX_PACKET_SIZE = 32_768
         private const val SESSION_IDLE_TIMEOUT_MS = 120_000L
-        private const val DNS_POOL_MAX = 4
-        private const val DNS_POOL_IDLE_MS = 25_000L
-        private const val BASE_RTO_MS = 40L // Local /dev/tun RTT is <1ms
+        private const val BASE_RTO_MS = 40L
         private const val MAX_RTO_MS = 1_500L
         private const val MAX_RETRANSMITS = 10
         private const val MAX_OOO_SEGMENTS = 256
-
-        // RFC 2544 Fake-IP pool: 198.18.0.10 .. 198.19.254.254 (~130,000 domains)
-        private const val FAKE_IP_BASE = (198 shl 24) or (18 shl 16) or 10
-        private const val FAKE_IP_SPAN = 130_000
-        private const val FAKE_IP_MASK = 0xFFFE0000.toInt()
-        private const val FAKE_IP_NET = (198 shl 24) or (18 shl 16)
     }
 
     private data class FlowKey(
@@ -93,11 +88,8 @@ class TunBridge(
             }
     }
 
-    private data class PooledDnsTunnel(val session: DirectAmirSession, val lastUsedMs: Long)
-
     private inner class TcpSession(
         val key: FlowKey,
-        val targetHost: String,
         initialClientSeq: Long,
         initialPeerWindow: Int,
         val peerWindowScale: Int,
@@ -115,7 +107,7 @@ class TunBridge(
         @Volatile var inFastRecovery: Boolean = false
         @Volatile var recoverySeq: Long = serverSeq
         @Volatile var unackedRxPkts: Int = 0
-        @Volatile var amirSession: DirectAmirSession? = null
+        @Volatile var socksSocket: Socket? = null
         @Volatile var connectFuture: Future<*>? = null
         @Volatile var readerFuture: Future<*>? = null
         @Volatile var writerFuture: Future<*>? = null
@@ -138,13 +130,7 @@ class TunBridge(
     private val tunInput = FileInputStream(tunFd.fileDescriptor)
     private val tunOutput = FileOutputStream(tunFd.fileDescriptor)
     private val tunWriteQueue = ArrayBlockingQueue<ByteArray>(16384)
-
     private val sessions = ConcurrentHashMap<FlowKey, TcpSession>()
-    private val domainToFakeIp = ConcurrentHashMap<String, Int>()
-    private val fakeIpToDomain = ConcurrentHashMap<Int, String>()
-    private val nextFakeIpOffset = AtomicInteger(0)
-    private val dnsTunnelPool = ConcurrentLinkedDeque<PooledDnsTunnel>()
-    private val lastWarnLogMs = AtomicLong(0L)
     private val threadCounter = AtomicInteger(1)
 
     private var ioExecutor: ExecutorService? = null
@@ -162,7 +148,7 @@ class TunBridge(
         VpnStateStore.log(
             LogLevel.SUCCESS,
             "TUN",
-            "SOCKS5-mode TUN active (0ms Fake-IP DNS, MTU $TUN_MTU, MSS $TCP_MSS, Chunk ${AmirProtocol.MAX_CHUNK / 1024}KB)"
+            "Zero-DNS TUN -> SOCKS5 127.0.0.1:${profile.socksPort} active (MTU $TUN_MTU, MSS $TCP_MSS)"
         )
 
         writerThread = Thread({
@@ -200,22 +186,16 @@ class TunBridge(
             start()
         }
 
-        // Dedicated non-starvable 25ms TCP timer thread
         timerThread = Thread({
-            var tick = 0
             while (running.get()) {
                 try {
                     Thread.sleep(25L)
                 } catch (_: InterruptedException) {
                     if (!running.get()) break
                 }
-                tick++
                 val now = System.currentTimeMillis()
                 for (s in sessions.values) {
                     tickSessionTimers(s, now)
-                }
-                if (tick % 400 == 0) {
-                    pruneIdleDnsTunnels(now)
                 }
             }
         }, "palang-tun-timer").apply {
@@ -234,16 +214,12 @@ class TunBridge(
             s.upstreamClosed.set(true)
             s.upstreamQueue.offer(ByteArray(0))
             synchronized(s.windowMonitor) { s.windowMonitor.notifyAll() }
-            s.amirSession?.close()
+            runCatching { s.socksSocket?.close() }
             s.connectFuture?.cancel(true)
             s.readerFuture?.cancel(true)
             s.writerFuture?.cancel(true)
         }
         sessions.clear()
-        while (true) {
-            val d = dnsTunnelPool.pollFirst() ?: break
-            d.session.close()
-        }
         ioExecutor?.shutdownNow()
         ioExecutor = null
         runCatching { tunInput.close() }
@@ -261,164 +237,40 @@ class TunBridge(
                 val udp = PacketCodec.parseUdp(buf, ip) ?: return
                 if (udp.dstPort == 53 && udp.payloadLength > 0) {
                     val query = buf.copyOfRange(udp.payloadOffset, udp.payloadOffset + udp.payloadLength)
-                    handleDnsFast(udp, query)
+                    ioExecutor?.execute { passthroughUdpDns(udp, query) }
                 } else {
-                    // Instant ICMP Port Unreachable forces QUIC/HTTP3 (UDP:443) onto fast TCP immediately
                     enqueueTunWrite(PacketCodec.buildIcmpPortUnreachable(buf, ip))
                 }
             }
         }
     }
 
-    /**
-     * 0ms Fake-IP DNS responder:
-     * - A (1): assigns 198.18.x.x instantaneously -> TCP SYN dials Worker by domain (like SOCKS5!)
-     * - AAAA (28), HTTPS (65), SVCB (64): instant empty NOERROR (zero IPv6/QUIC DNS delay)
-     * - Other record types (TXT/MX/SRV/PTR): resolved over reusable TCP DNS tunnel
-     */
-    private fun handleDnsFast(udp: PacketCodec.UdpPacket, query: ByteArray) {
-        val q = PacketCodec.parseDnsQuestion(query)
-        if (q != null) {
-            when (q.qType) {
-                1 -> { // A record -> 0ms Fake-IP!
-                    val domain = q.qName.trim().trimEnd('.').lowercase()
-                    if (domain.isNotEmpty()) {
-                        val fakeIp = allocateFakeIp(domain)
-                        val reply = PacketCodec.buildDnsFakeIpResponse(
-                            query = query,
-                            questionEndOffset = q.questionEndOffset,
-                            ipv4 = fakeIp,
-                            ttlSeconds = 1
-                        )
-                        sendDnsReply(udp, reply)
-                        return
-                    }
-                }
-                28, 64, 65 -> { // AAAA / SVCB / HTTPS -> instant empty NOERROR
-                    sendDnsReply(udp, PacketCodec.buildEmptyDnsNoErrorResponse(query, q.questionEndOffset))
-                    return
-                }
+    private fun passthroughUdpDns(udp: PacketCodec.UdpPacket, query: ByteArray) {
+        var ds: DatagramSocket? = null
+        try {
+            ds = DatagramSocket()
+            udpProtector(ds)
+            ds.soTimeout = 3_000
+            val dstAddr = InetAddress.getByName(PacketCodec.ipToString(udp.ip.dstIp))
+            ds.send(DatagramPacket(query, query.size, dstAddr, udp.dstPort))
+            val rxBuf = ByteArray(4096)
+            val rxPkt = DatagramPacket(rxBuf, rxBuf.size)
+            ds.receive(rxPkt)
+            if (rxPkt.length > 0) {
+                enqueueTunWrite(
+                    PacketCodec.buildUdpPacket(
+                        srcIp = udp.ip.dstIp,
+                        dstIp = udp.ip.srcIp,
+                        srcPort = udp.dstPort,
+                        dstPort = udp.srcPort,
+                        payload = rxBuf.copyOf(rxPkt.length)
+                    )
+                )
             }
-        }
-        // Rare non-A DNS record (TXT/SRV/MX/PTR) -> resolve asynchronously via TCP tunnel
-        ioExecutor?.execute {
-            val response = resolveDnsOverTcpTunnel(query)
-            if (response != null) {
-                sendDnsReply(udp, response)
-            } else {
-                logWarnRateLimited("DNS", "Lookup failed for ${q?.qName ?: "unknown"}")
-            }
-        }
-    }
-
-    private fun allocateFakeIp(domain: String): Int {
-        domainToFakeIp[domain]?.let { return it }
-        synchronized(domainToFakeIp) {
-            domainToFakeIp[domain]?.let { return it }
-            val offset = (nextFakeIpOffset.getAndIncrement() and 0x7FFFFFFF) % FAKE_IP_SPAN
-            val ip = FAKE_IP_BASE + offset
-            fakeIpToDomain[ip]?.let { oldDomain -> domainToFakeIp.remove(oldDomain, ip) }
-            domainToFakeIp[domain] = ip
-            fakeIpToDomain[ip] = domain
-            return ip
-        }
-    }
-
-    private fun isFakeIp(ip: Int): Boolean = (ip and FAKE_IP_MASK) == FAKE_IP_NET
-
-    private fun resolveDnsOverTcpTunnel(query: ByteArray): ByteArray? {
-        val framed = ByteArray(2 + query.size)
-        framed[0] = ((query.size ushr 8) and 0xFF).toByte()
-        framed[1] = (query.size and 0xFF).toByte()
-        System.arraycopy(query, 0, framed, 2, query.size)
-
-        val pooled = pollReusableDnsTunnel()
-        if (pooled != null) {
-            val res = exchangeTcpDns(pooled, framed)
-            if (res != null) {
-                returnReusableDnsTunnel(pooled)
-                return res
-            }
-            pooled.close()
-        }
-
-        // Cloudflare Workers allows dialing 8.8.8.8:53 reliably (1.1.1.1 is blocked as self-IP by CF Workers)
-        val session = runCatching {
-            dialer.openTunnel(profile, "8.8.8.8", 53, countAsActiveTunnel = false)
-        }.getOrNull() ?: return null
-        val res = exchangeTcpDns(session, framed)
-        if (res != null) {
-            returnReusableDnsTunnel(session)
-            return res
-        }
-        session.close()
-        return null
-    }
-
-    private fun exchangeTcpDns(session: DirectAmirSession, framed: ByteArray): ByteArray? {
-        return try {
-            if (!session.sendPlaintext(framed)) return null
-            val acc = ByteArrayOutputStream(512)
-            var expectedLen = -1
-            while (running.get()) {
-                val chunk = session.readPlaintext() ?: break
-                if (chunk.isEmpty()) continue
-                acc.write(chunk)
-                val bytes = acc.toByteArray()
-                if (expectedLen < 0 && bytes.size >= 2) {
-                    expectedLen = ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
-                }
-                if (expectedLen > 0 && bytes.size >= expectedLen + 2) {
-                    return bytes.copyOfRange(2, 2 + expectedLen)
-                }
-            }
-            null
         } catch (_: Exception) {
-            null
+        } finally {
+            runCatching { ds?.close() }
         }
-    }
-
-    private fun pollReusableDnsTunnel(): DirectAmirSession? {
-        val now = System.currentTimeMillis()
-        while (true) {
-            val item = dnsTunnelPool.pollFirst() ?: return null
-            if (!item.session.isOpen || (now - item.lastUsedMs) > DNS_POOL_IDLE_MS) {
-                item.session.close()
-                continue
-            }
-            return item.session
-        }
-    }
-
-    private fun returnReusableDnsTunnel(session: DirectAmirSession) {
-        if (!running.get() || !session.isOpen || dnsTunnelPool.size >= DNS_POOL_MAX) {
-            session.close()
-            return
-        }
-        dnsTunnelPool.addFirst(PooledDnsTunnel(session, System.currentTimeMillis()))
-    }
-
-    private fun pruneIdleDnsTunnels(now: Long) {
-        val it = dnsTunnelPool.iterator()
-        while (it.hasNext()) {
-            val item = it.next()
-            if (!item.session.isOpen || (now - item.lastUsedMs) > DNS_POOL_IDLE_MS) {
-                it.remove()
-                item.session.close()
-            }
-        }
-    }
-
-    private fun sendDnsReply(udp: PacketCodec.UdpPacket, dnsResponse: ByteArray) {
-        enqueueTunWrite(
-            PacketCodec.buildUdpPacket(
-                srcIp = udp.ip.dstIp,
-                dstIp = udp.ip.srcIp,
-                srcPort = udp.dstPort,
-                dstPort = udp.srcPort,
-                payload = dnsResponse
-            )
-        )
     }
 
     private fun onTcpPacket(rawBuf: ByteArray, tcp: PacketCodec.TcpPacket) {
@@ -445,31 +297,9 @@ class TunBridge(
                 return
             }
 
-            // Resolve Fake-IP -> exact domain name (same as SOCKS5 atyp=3), or use literal IP (like Telegram DCs)
-            val targetHost = if (isFakeIp(key.remoteIp)) {
-                fakeIpToDomain[key.remoteIp] ?: run {
-                    // Stale Fake-IP from a previous VPN session -> reset immediately so app re-queries DNS
-                    enqueueTunWrite(
-                        PacketCodec.buildTcpPacket(
-                            srcIp = key.remoteIp,
-                            dstIp = key.clientIp,
-                            srcPort = key.remotePort,
-                            dstPort = key.clientPort,
-                            seqNum = 0L,
-                            ackNum = PacketCodec.wrapUInt32(tcp.seqNum + 1L),
-                            flags = PacketCodec.TCP_RST or PacketCodec.TCP_ACK
-                        )
-                    )
-                    return
-                }
-            } else {
-                PacketCodec.ipToString(key.remoteIp)
-            }
-
             val clientWScale = tcp.windowScaleOption
             val session = TcpSession(
                 key = key,
-                targetHost = targetHost,
                 initialClientSeq = tcp.seqNum,
                 initialPeerWindow = tcp.window,
                 peerWindowScale = clientWScale ?: 0,
@@ -477,7 +307,6 @@ class TunBridge(
             )
             if (sessions.putIfAbsent(key, session) != null) return
 
-            // 0ms optimistic SYN-ACK so app sends TLS ClientHello/MTProto while AMIR dials in parallel
             synchronized(session.lock) {
                 val synAck = SentSeg(
                     seq = session.serverSeq,
@@ -513,7 +342,6 @@ class TunBridge(
 
         session.lastActivityMs = System.currentTimeMillis()
 
-        // 1. Peer ACK, Window Update, & NewReno Fast Recovery
         if (isAck) {
             var closeNow = false
             var wakeDown = false
@@ -538,7 +366,6 @@ class TunBridge(
                             break
                         }
                     }
-                    // NewReno partial ACK handling: immediately retransmit next lost segment without waiting for RTO
                     if (session.inFastRecovery) {
                         if (PacketCodec.seqDiff(session.peerAck, session.recoverySeq) >= 0L) {
                             session.inFastRecovery = false
@@ -555,7 +382,6 @@ class TunBridge(
                         closeNow = true
                     }
                 } else if (adv == 0L && scaledWin > prevWin) {
-                    // RFC 793 Window Update: resume sending immediately
                     session.dupAckCount = 0
                     drainDownstreamLocked(session)
                     if (session.sendQueue.size < SEND_QUEUE_WAKE_SEGS) wakeDown = true
@@ -580,7 +406,6 @@ class TunBridge(
             }
         }
 
-        // 2. Incoming upstream payload from app -> TUN (with RFC 5681 ACK coalescing)
         if (tcp.payloadLength > 0 && !session.clientFinReceived) {
             val ordered = ArrayList<ByteArray>(2)
             var mustAckNow = false
@@ -606,7 +431,7 @@ class TunBridge(
                 } else if (diff > 0L && session.oooBuffer.size < MAX_OOO_SEGMENTS) {
                     session.oooBuffer[tcp.seqNum] =
                         rawBuf.copyOfRange(tcp.payloadOffset, tcp.payloadOffset + tcp.payloadLength)
-                    mustAckNow = true // DupACK immediately triggers fast recovery on sender
+                    mustAckNow = true
                     session.unackedRxPkts = 0
                 } else {
                     mustAckNow = true
@@ -623,7 +448,6 @@ class TunBridge(
             }
         }
 
-        // 3. Client FIN
         if (isFin) {
             var closeNow = false
             synchronized(session.lock) {
@@ -650,22 +474,111 @@ class TunBridge(
         }
     }
 
+    private fun openLocalSocks5(targetHost: String, targetPort: Int): Socket {
+        val sock = Socket()
+        sock.tcpNoDelay = true
+        sock.soTimeout = 18_000
+        sock.connect(InetSocketAddress("127.0.0.1", profile.socksPort), 5_000)
+        val out = sock.getOutputStream()
+        val inp = DataInputStream(sock.getInputStream())
+
+        out.write(byteArrayOf(5, 1, 0))
+        out.flush()
+        val greet = ByteArray(2)
+        inp.readFully(greet)
+        if (greet[0].toInt() != 5 || greet[1].toInt() != 0) {
+            sock.close()
+            throw IOException("SOCKS5 greeting rejected")
+        }
+
+        val req = ByteArrayOutputStream(64)
+        req.write(5)
+        req.write(1)
+        req.write(0)
+        val v4 = AmirProtocol.parseIpv4Literal(targetHost)
+        if (v4 != null) {
+            req.write(1)
+            req.write(v4)
+        } else {
+            val hb = targetHost.toByteArray(Charsets.UTF_8)
+            val l = minOf(hb.size, 255)
+            req.write(3)
+            req.write(l)
+            req.write(hb, 0, l)
+        }
+        req.write((targetPort ushr 8) and 0xFF)
+        req.write(targetPort and 0xFF)
+        out.write(req.toByteArray())
+        out.flush()
+
+        val hdr = ByteArray(4)
+        inp.readFully(hdr)
+        if (hdr[0].toInt() != 5 || hdr[1].toInt() != 0) {
+            sock.close()
+            throw IOException("SOCKS5 connect failed: rep=${hdr[1].toInt() and 0xFF}")
+        }
+        when (hdr[3].toInt() and 0xFF) {
+            1 -> inp.readFully(ByteArray(6))
+            3 -> {
+                val l = inp.readUnsignedByte()
+                inp.readFully(ByteArray(l + 2))
+            }
+            4 -> inp.readFully(ByteArray(18))
+            else -> {
+                sock.close()
+                throw IOException("Invalid SOCKS5 reply ATYP")
+            }
+        }
+        sock.soTimeout = 0
+        return sock
+    }
+
     private fun connectSession(session: TcpSession) {
         val pool = ioExecutor ?: return
         try {
-            val ws = dialer.openTunnel(profile, session.targetHost, session.key.remotePort)
-            synchronized(session.lock) {
-                if (session.state == TcpState.CLOSED || !running.get()) {
-                    ws.close()
-                    return
+            val remoteIp = session.key.remoteIp
+            val remotePort = session.key.remotePort
+            val poisoned = PacketCodec.isPrivateOrPoisonedIp(remoteIp)
+            val shouldSniff = poisoned || remotePort == 443 || remotePort == 80 || remotePort == 8080 || remotePort == 8443
+
+            var targetHost = PacketCodec.ipToString(remoteIp)
+            var initialPayload: ByteArray? = null
+            if (shouldSniff) {
+                val waitMs = if (poisoned) 150L else 25L
+                val first = session.upstreamQueue.poll(waitMs, TimeUnit.MILLISECONDS)
+                if (first != null) {
+                    if (first.isEmpty() && session.upstreamClosed.get()) {
+                        closeSession(session, sendRst = false)
+                        return
+                    }
+                    val sniffed = PacketCodec.extractTlsSni(first) ?: PacketCodec.extractHttpHost(first)
+                    if (sniffed != null) targetHost = sniffed
+                    initialPayload = first
                 }
-                session.amirSession = ws
             }
 
-            // Upstream worker: coalesces bursts up to 256 KB, writes straight to BoringSSL socket
+            val sock = openLocalSocks5(targetHost, remotePort)
+            synchronized(session.lock) {
+                if (session.state == TcpState.CLOSED || !running.get()) {
+                    runCatching { sock.close() }
+                    return
+                }
+                session.socksSocket = sock
+            }
+
+            val sockOut = sock.getOutputStream()
+            val sockIn = sock.getInputStream()
+
             session.writerFuture = pool.submit {
                 val batchBuf = ByteArrayOutputStream(minOf(UPSTREAM_COALESCE_BYTES, 65_536))
                 try {
+                    if (initialPayload != null) {
+                        sockOut.write(initialPayload)
+                        sockOut.flush()
+                        session.upstreamQueuedBytes.addAndGet(-initialPayload.size)
+                        session.lastActivityMs = System.currentTimeMillis()
+                        maybeSendWindowUpdate(session)
+                    }
                     while (running.get() && session.state != TcpState.CLOSED) {
                         val first = session.upstreamQueue.take()
                         if (first.isEmpty() && session.upstreamClosed.get()) break
@@ -673,10 +586,11 @@ class TunBridge(
 
                         var taken = first.size
                         val second = session.upstreamQueue.poll()
-                        val ok = if (second == null) {
-                            ws.sendPlaintext(first, 0, first.size)
-                        } else if (second.isEmpty() && session.upstreamClosed.get()) {
-                            ws.sendPlaintext(first, 0, first.size)
+                        if (second == null || (second.isEmpty() && session.upstreamClosed.get())) {
+                            sockOut.write(first)
+                            sockOut.flush()
+                            session.upstreamQueuedBytes.addAndGet(-taken)
+                            if (second != null) break
                         } else {
                             batchBuf.reset()
                             batchBuf.write(first)
@@ -692,49 +606,35 @@ class TunBridge(
                                 batchBuf.write(next)
                                 taken += next.size
                             }
-                            val merged = batchBuf.toByteArray()
-                            val sent = ws.sendPlaintext(merged, 0, merged.size)
-                            if (sawClose) {
-                                session.upstreamQueuedBytes.addAndGet(-taken)
-                                if (!sent) closeSession(session, sendRst = true)
-                                break
-                            }
-                            sent
-                        }
-
-                        session.upstreamQueuedBytes.addAndGet(-taken)
-                        if (!ok) {
-                            closeSession(session, sendRst = true)
-                            break
+                            batchBuf.writeTo(sockOut)
+                            sockOut.flush()
+                            session.upstreamQueuedBytes.addAndGet(-taken)
+                            if (sawClose) break
                         }
                         session.lastActivityMs = System.currentTimeMillis()
                         maybeSendWindowUpdate(session)
                     }
+                    runCatching { sock.shutdownOutput() }
                 } catch (_: InterruptedException) {
                 } catch (_: Exception) {
                     closeSession(session, sendRst = true)
                 }
             }
 
-            // Downstream worker: tight blocking read from BoringSSL -> zero-delay TUN emission
             session.readerFuture = pool.submit {
+                val buf = ByteArray(AmirProtocol.MAX_CHUNK)
                 try {
                     while (running.get() && session.state != TcpState.CLOSED) {
-                        val chunk = ws.readPlaintext() ?: break
-                        if (chunk.isEmpty()) continue
+                        val n = sockIn.read(buf)
+                        if (n <= 0) break
                         session.lastActivityMs = System.currentTimeMillis()
 
                         var mustWait = false
                         synchronized(session.lock) {
                             var off = 0
-                            while (off < chunk.size) {
-                                val sliceLen = minOf(TCP_MSS, chunk.size - off)
-                                val slice = if (off == 0 && sliceLen == chunk.size) {
-                                    chunk
-                                } else {
-                                    chunk.copyOfRange(off, off + sliceLen)
-                                }
-                                session.sendQueue.addLast(slice)
+                            while (off < n) {
+                                val sliceLen = minOf(TCP_MSS, n - off)
+                                session.sendQueue.addLast(buf.copyOfRange(off, off + sliceLen))
                                 off += sliceLen
                             }
                             drainDownstreamLocked(session)
@@ -760,22 +660,25 @@ class TunBridge(
                     }
                 } catch (_: InterruptedException) {
                 } catch (_: Exception) {
-                    closeSession(session, sendRst = true)
+                    if (running.get() && session.state != TcpState.CLOSED) {
+                        closeSession(session, sendRst = true)
+                    }
                 }
             }
-        } catch (e: Exception) {
-            logWarnRateLimited("TCP", "${session.targetHost}:${session.key.remotePort}: ${e.message}")
-            closeSession(session, sendRst = true)
+        } catch (_: Exception) {
+            if (running.get()) {
+                closeSession(session, sendRst = true)
+            }
         }
     }
 
     private fun drainDownstreamLocked(session: TcpSession) {
         if (session.state == TcpState.CLOSED || session.state == TcpState.SYN_SENT) return
-        val winLimit = session.peerWindow.coerceIn(0, MAX_IN_FLIGHT_BYTES)
-        while (session.sendQueue.isNotEmpty() && session.unackedBytes < winLimit) {
+        val windowLimit = minOf(session.peerWindow, MAX_IN_FLIGHT_BYTES)
+        while (session.sendQueue.isNotEmpty() && session.unackedBytes < windowLimit) {
             val payload = session.sendQueue.removeFirst()
-            val isEnd = session.sendQueue.isEmpty() || (session.unackedBytes + payload.size) >= winLimit
-            val flags = if (isEnd) (PacketCodec.TCP_PSH or PacketCodec.TCP_ACK) else PacketCodec.TCP_ACK
+            val isEndOfBurst = session.sendQueue.isEmpty() || (session.unackedBytes + payload.size) >= windowLimit
+            val flags = if (isEndOfBurst) PacketCodec.TCP_PSH or PacketCodec.TCP_ACK else PacketCodec.TCP_ACK
             val seg = SentSeg(seq = session.serverSeq, flags = flags, data = payload)
             session.serverSeq = PacketCodec.wrapUInt32(session.serverSeq + payload.size)
             session.unacked.addLast(seg)
@@ -785,77 +688,71 @@ class TunBridge(
         if (session.serverFinQueued && session.sendQueue.isEmpty()) {
             val hasFin = session.unacked.any { (it.flags and PacketCodec.TCP_FIN) != 0 }
             if (!hasFin) {
-                val fin = SentSeg(
+                val finSeg = SentSeg(
                     seq = session.serverSeq,
                     flags = PacketCodec.TCP_FIN or PacketCodec.TCP_ACK,
                     data = ByteArray(0)
                 )
                 session.serverSeq = PacketCodec.wrapUInt32(session.serverSeq + 1L)
-                session.unacked.addLast(fin)
-                sendSeg(session, fin)
+                session.unacked.addLast(finSeg)
+                sendSeg(session, finSeg)
             }
         }
     }
 
     private fun tickSessionTimers(session: TcpSession, now: Long) {
-        var abort = false
-        var flushPendingAck = false
+        var shouldClose = false
         synchronized(session.lock) {
-            if (session.state == TcpState.CLOSED) {
-                sessions.remove(session.key, session)
-                return
-            }
-            if ((now - session.lastActivityMs) > SESSION_IDLE_TIMEOUT_MS) {
-                abort = true
+            if (session.state == TcpState.CLOSED) return
+            if (now - session.lastActivityMs > SESSION_IDLE_TIMEOUT_MS) {
+                shouldClose = true
             } else {
-                // Flush any single delayed upload ACK within 25ms
                 if (session.unackedRxPkts > 0) {
                     session.unackedRxPkts = 0
-                    flushPendingAck = true
+                    sendAckLocked(session)
                 }
-                if (session.unacked.isNotEmpty()) {
-                    val head = session.unacked.peekFirst()
-                    if (head != null) {
-                        val rto = (BASE_RTO_MS shl head.retries.coerceAtMost(5)).coerceAtMost(MAX_RTO_MS)
-                        if ((now - head.sentAtMs) >= rto) {
-                            if (head.retries >= MAX_RETRANSMITS) {
-                                abort = true
-                            } else {
-                                head.retries++
-                                head.sentAtMs = now
-                                sendSeg(session, head)
-                            }
+                val head = session.unacked.peekFirst()
+                if (head != null) {
+                    val rto = minOf(BASE_RTO_MS shl minOf(head.retries, 5), MAX_RTO_MS)
+                    if (now - head.sentAtMs >= rto) {
+                        if (head.retries >= MAX_RETRANSMITS) {
+                            shouldClose = true
+                        } else {
+                            head.retries++
+                            head.sentAtMs = now
+                            sendSeg(session, head)
                         }
                     }
                 } else if (session.sendQueue.isNotEmpty() && session.peerWindow == 0 && (now - session.lastActivityMs) >= 250L) {
-                    // Zero-window probe: nudge Android kernel to send a Window Update
                     session.lastActivityMs = now
-                    flushPendingAck = true
+                    sendAckLocked(session)
                 }
             }
         }
-        if (flushPendingAck && !abort) sendAck(session)
-        if (abort) closeSession(session, sendRst = false)
+        if (shouldClose) closeSession(session, sendRst = false)
     }
 
-    private fun computeWindowField(session: TcpSession, isSynAck: Boolean): Int {
+    private fun computeAdvertisedWindow(session: TcpSession, isSynAck: Boolean): Int {
         if (isSynAck) return 65535
-        val avail = (UPSTREAM_WINDOW_TARGET - session.upstreamQueuedBytes.get().coerceAtLeast(0)).coerceAtLeast(0)
+        val avail = (UPSTREAM_WINDOW_TARGET - session.upstreamQueuedBytes.get()).coerceAtLeast(0)
         session.lastAdvertisedWin.set(avail)
         return (avail ushr session.localWindowScale).coerceIn(0, 65535)
     }
 
     private fun maybeSendWindowUpdate(session: TcpSession) {
-        if (session.state != TcpState.ESTABLISHED || session.clientFinReceived) return
-        val prev = session.lastAdvertisedWin.get()
-        val avail = (UPSTREAM_WINDOW_TARGET - session.upstreamQueuedBytes.get().coerceAtLeast(0)).coerceAtLeast(0)
-        if ((prev < TCP_MSS * 16 && avail >= TCP_MSS * 64) || (avail - prev) >= UPSTREAM_WINDOW_TARGET / 8) {
-            sendAck(session)
+        synchronized(session.lock) {
+            if (session.state != TcpState.ESTABLISHED || session.clientFinReceived) return
+            val prev = session.lastAdvertisedWin.get()
+            val avail = (UPSTREAM_WINDOW_TARGET - session.upstreamQueuedBytes.get()).coerceAtLeast(0)
+            if ((prev < TCP_MSS * 16 && avail >= TCP_MSS * 64) || (avail - prev) >= UPSTREAM_WINDOW_TARGET / 8) {
+                sendAckLocked(session)
+            }
         }
     }
 
     private fun sendSeg(session: TcpSession, seg: SentSeg) {
         val isSynAck = (seg.flags and PacketCodec.TCP_SYN) != 0
+        val win = computeAdvertisedWindow(session, isSynAck)
         enqueueTunWrite(
             PacketCodec.buildTcpPacket(
                 srcIp = session.key.remoteIp,
@@ -865,7 +762,7 @@ class TunBridge(
                 seqNum = seg.seq,
                 ackNum = session.clientNextSeq,
                 flags = seg.flags,
-                window = computeWindowField(session, isSynAck),
+                window = win,
                 payload = seg.data,
                 mssOption = seg.mssOption,
                 windowScaleOption = seg.wscaleOption
@@ -874,7 +771,13 @@ class TunBridge(
     }
 
     private fun sendAck(session: TcpSession) {
-        val pkt = synchronized(session.lock) {
+        synchronized(session.lock) { sendAckLocked(session) }
+    }
+
+    private fun sendAckLocked(session: TcpSession) {
+        if (session.state == TcpState.CLOSED) return
+        val win = computeAdvertisedWindow(session, isSynAck = false)
+        enqueueTunWrite(
             PacketCodec.buildTcpPacket(
                 srcIp = session.key.remoteIp,
                 dstIp = session.key.clientIp,
@@ -883,55 +786,56 @@ class TunBridge(
                 seqNum = session.serverSeq,
                 ackNum = session.clientNextSeq,
                 flags = PacketCodec.TCP_ACK,
-                window = computeWindowField(session, isSynAck = false)
+                window = win
             )
-        }
-        enqueueTunWrite(pkt)
+        )
     }
 
     private fun closeSession(session: TcpSession, sendRst: Boolean) {
-        val rst = synchronized(session.lock) {
+        var shouldSendRst = false
+        var rstSeq = 0L
+        var rstAck = 0L
+        synchronized(session.lock) {
             if (session.state == TcpState.CLOSED) return
             session.state = TcpState.CLOSED
+            if (sendRst && running.get()) {
+                shouldSendRst = true
+                rstSeq = session.serverSeq
+                rstAck = session.clientNextSeq
+            }
             session.sendQueue.clear()
             session.unacked.clear()
+            session.unackedBytes = 0
             session.oooBuffer.clear()
-            if (sendRst && running.get()) {
-                PacketCodec.buildTcpPacket(
-                    srcIp = session.key.remoteIp,
-                    dstIp = session.key.clientIp,
-                    srcPort = session.key.remotePort,
-                    dstPort = session.key.clientPort,
-                    seqNum = session.serverSeq,
-                    ackNum = session.clientNextSeq,
-                    flags = PacketCodec.TCP_RST or PacketCodec.TCP_ACK
-                )
-            } else null
         }
         sessions.remove(session.key, session)
         session.upstreamClosed.set(true)
         session.upstreamQueue.offer(ByteArray(0))
         synchronized(session.windowMonitor) { session.windowMonitor.notifyAll() }
-        rst?.let { enqueueTunWrite(it) }
-        session.amirSession?.close()
+        runCatching { session.socksSocket?.close() }
+        session.socksSocket = null
         session.connectFuture?.cancel(true)
         session.readerFuture?.cancel(true)
         session.writerFuture?.cancel(true)
+
+        if (shouldSendRst) {
+            enqueueTunWrite(
+                PacketCodec.buildTcpPacket(
+                    srcIp = session.key.remoteIp,
+                    dstIp = session.key.clientIp,
+                    srcPort = session.key.remotePort,
+                    dstPort = session.key.clientPort,
+                    seqNum = rstSeq,
+                    ackNum = rstAck,
+                    flags = PacketCodec.TCP_RST or PacketCodec.TCP_ACK,
+                    window = 0
+                )
+            )
+        }
     }
 
     private fun enqueueTunWrite(packet: ByteArray) {
         if (!running.get()) return
-        if (tunWriteQueue.offer(packet)) return
-        if (Thread.currentThread() !== readerThread) {
-            runCatching { tunWriteQueue.offer(packet, 40L, TimeUnit.MILLISECONDS) }
-        }
-    }
-
-    private fun logWarnRateLimited(tag: String, msg: String) {
-        val now = System.currentTimeMillis()
-        val prev = lastWarnLogMs.get()
-        if ((now - prev) >= 2_500L && lastWarnLogMs.compareAndSet(prev, now)) {
-            VpnStateStore.log(LogLevel.WARN, tag, msg)
-        }
+        tunWriteQueue.offer(packet)
     }
 }

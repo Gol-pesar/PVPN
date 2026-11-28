@@ -442,4 +442,97 @@ object PacketCodec {
         val d = (a - b) and 0xFFFFFFFFL
         return if (d >= 0x80000000L) d - 0x100000000L else d
     }
+
+    fun isPrivateOrPoisonedIp(ip: Int): Boolean {
+        val b0 = (ip ushr 24) and 0xFF
+        val b1 = (ip ushr 16) and 0xFF
+        return b0 == 10 ||
+            b0 == 127 ||
+            (b0 == 172 && b1 in 16..31) ||
+            (b0 == 192 && b1 == 168) ||
+            (b0 == 198 && (b1 == 18 || b1 == 19)) ||
+            (b0 == 100 && b1 in 64..127)
+    }
+
+    private fun isValidHostname(host: String): Boolean {
+        if (host.isEmpty() || host.length > 253 || !host.contains('.')) return false
+        if (AmirProtocol.parseIpv4Literal(host) != null) return false
+        return host.all { ch ->
+            (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '-' || ch == '.'
+        }
+    }
+
+    fun extractTlsSni(data: ByteArray): String? {
+        if (data.size < 43 || data[0].toInt() != 0x16 || data[1].toInt() != 0x03) return null
+        val recLen = readUShort(data, 3)
+        val end = minOf(5 + recLen, data.size)
+        if (end < 43 || data[5].toInt() != 0x01) return null
+        var pos = 43
+        if (pos >= end) return null
+        val sidLen = data[pos].toInt() and 0xFF
+        pos += 1 + sidLen
+        if (pos + 2 > end) return null
+        val csLen = readUShort(data, pos)
+        pos += 2 + csLen
+        if (pos + 1 > end) return null
+        val cmLen = data[pos].toInt() and 0xFF
+        pos += 1 + cmLen
+        if (pos + 2 > end) return null
+        val extTotal = readUShort(data, pos)
+        pos += 2
+        val extEnd = minOf(pos + extTotal, end)
+        while (pos + 4 <= extEnd) {
+            val extType = readUShort(data, pos)
+            val extLen = readUShort(data, pos + 2)
+            pos += 4
+            if (pos + extLen > extEnd) break
+            if (extType == 0x0000 && extLen >= 5) {
+                var p = pos + 2
+                val sniEnd = pos + extLen
+                while (p + 3 <= sniEnd) {
+                    val nameType = data[p].toInt() and 0xFF
+                    val nameLen = readUShort(data, p + 1)
+                    p += 3
+                    if (p + nameLen > sniEnd) break
+                    if (nameType == 0x00) {
+                        val host = String(data, p, nameLen, Charsets.US_ASCII)
+                            .trim()
+                            .trimEnd('.')
+                            .lowercase()
+                        if (isValidHostname(host)) return host
+                    }
+                    p += nameLen
+                }
+            }
+            pos += extLen
+        }
+        return null
+    }
+
+    fun extractHttpHost(data: ByteArray): String? {
+        val len = minOf(data.size, 2048)
+        if (len < 12) return null
+        val text = String(data, 0, len, Charsets.ISO_8859_1)
+        val isHttp = text.startsWith("GET ") ||
+            text.startsWith("POST ") ||
+            text.startsWith("HEAD ") ||
+            text.startsWith("PUT ") ||
+            text.startsWith("DELETE ") ||
+            text.startsWith("OPTIONS ") ||
+            text.startsWith("PATCH ") ||
+            text.startsWith("CONNECT ")
+        if (!isHttp) return null
+        val lines = text.split("\r\n")
+        for (i in 1 until lines.size) {
+            val line = lines[i]
+            if (line.isEmpty()) break
+            val colon = line.indexOf(':')
+            if (colon > 0 && line.substring(0, colon).trim().equals("Host", ignoreCase = true)) {
+                val raw = line.substring(colon + 1).trim()
+                val hostOnly = raw.substringBefore(':').trim().lowercase()
+                if (isValidHostname(hostOnly)) return hostOnly
+            }
+        }
+        return null
+    }
 }

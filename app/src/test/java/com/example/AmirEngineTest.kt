@@ -246,4 +246,52 @@ class AmirEngineTest {
         assertEquals(3, second.activeTunnels)
         assertEquals(15L, second.totalTunnels)
     }
+
+    @Test
+    fun `packetCodec sniffs TLS SNI, HTTP Host, and detects poisoned IPs for Zero-DNS SOCKS5 tunneling`() {
+        // Poisoned Iranian ISP IP (10.10.34.35) vs real Telegram DC IP (149.154.167.50)
+        val poisonedIp = (10 shl 24) or (10 shl 16) or (34 shl 8) or 35
+        val telegramIp = (149 shl 24) or (154 shl 16) or (167 shl 8) or 50
+        assertTrue(PacketCodec.isPrivateOrPoisonedIp(poisonedIp))
+        assertFalse(PacketCodec.isPrivateOrPoisonedIp(telegramIp))
+
+        // Build minimal valid TLS 1.2 ClientHello with SNI = "youtube.com"
+        val sniHost = "youtube.com".toByteArray(Charsets.US_ASCII)
+        val sniEntryLen = 3 + sniHost.size
+        val sniExtLen = 2 + sniEntryLen
+        val extsLen = 4 + sniExtLen
+        val bodyLen = 2 + 32 + 1 + 2 + 2 + 1 + 1 + 2 + extsLen
+        val hello = java.io.ByteArrayOutputStream()
+        // Record header: handshake (0x16), TLS 1.0 (0x03 0x01), length = 4 + bodyLen
+        hello.write(byteArrayOf(0x16, 0x03, 0x01, (((4 + bodyLen) ushr 8) and 0xFF).toByte(), ((4 + bodyLen) and 0xFF).toByte()))
+        // Handshake header: ClientHello (0x01), 3-byte length
+        hello.write(byteArrayOf(0x01, 0x00, ((bodyLen ushr 8) and 0xFF).toByte(), (bodyLen and 0xFF).toByte()))
+        // Client version (TLS 1.2) + 32 zero random bytes
+        hello.write(byteArrayOf(0x03, 0x03))
+        hello.write(ByteArray(32))
+        // Session ID len = 0
+        hello.write(0)
+        // Cipher suites: len=2, 1 suite (0x1301)
+        hello.write(byteArrayOf(0x00, 0x02, 0x13, 0x01))
+        // Compression methods: len=1, null
+        hello.write(byteArrayOf(0x01, 0x00))
+        // Extensions total length
+        hello.write(byteArrayOf(((extsLen ushr 8) and 0xFF).toByte(), (extsLen and 0xFF).toByte()))
+        // SNI extension (type 0x0000)
+        hello.write(byteArrayOf(0x00, 0x00, ((sniExtLen ushr 8) and 0xFF).toByte(), (sniExtLen and 0xFF).toByte()))
+        hello.write(byteArrayOf(((sniEntryLen ushr 8) and 0xFF).toByte(), (sniEntryLen and 0xFF).toByte()))
+        hello.write(byteArrayOf(0x00, ((sniHost.size ushr 8) and 0xFF).toByte(), (sniHost.size and 0xFF).toByte()))
+        hello.write(sniHost)
+
+        assertEquals("youtube.com", PacketCodec.extractTlsSni(hello.toByteArray()))
+
+        // HTTP Host header sniffing
+        val httpReq = "GET / HTTP/1.1\r\nHost: Example.ORG:8080\r\nUser-Agent: test\r\n\r\n".toByteArray(Charsets.US_ASCII)
+        assertEquals("example.org", PacketCodec.extractHttpHost(httpReq))
+
+        // Non-TLS binary payload (e.g., Telegram MTProto) returns null -> connects straight by IP
+        val mtproto = ByteArray(64) { (it * 7 + 11).toByte() }
+        assertEquals(null, PacketCodec.extractTlsSni(mtproto))
+        assertEquals(null, PacketCodec.extractHttpHost(mtproto))
+    }
 }

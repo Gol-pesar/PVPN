@@ -392,7 +392,6 @@ private fun ProfileEditorDialog(
     var cleanIp by remember { mutableStateOf(initial?.cleanIp.orEmpty()) }
     var useCleanIp by remember { mutableStateOf(initial?.useCleanIp ?: true) }
     var socksPort by remember { mutableStateOf((initial?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT).toString()) }
-    var dnsServer by remember { mutableStateOf(initial?.dnsServer ?: VpnProfile.DEFAULT_DNS) }
 
     val canSave = uuid.isNotBlank() && workerUrl.isNotBlank()
 
@@ -440,22 +439,13 @@ private fun ProfileEditorDialog(
                     Text(strings.useCleanIpLabel, style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = useCleanIp, onCheckedChange = { useCleanIp = it })
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = socksPort,
-                        onValueChange = { socksPort = it.filter { ch -> ch.isDigit() } },
-                        label = { Text(strings.socksPortHint) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = dnsServer,
-                        onValueChange = { dnsServer = it },
-                        label = { Text(strings.dnsServerHint) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                OutlinedTextField(
+                    value = socksPort,
+                    onValueChange = { socksPort = it.filter { ch -> ch.isDigit() } },
+                    label = { Text(strings.socksPortHint) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         },
         confirmButton = {
@@ -475,7 +465,7 @@ private fun ProfileEditorDialog(
                             useCleanIp = useCleanIp && cleanIp.isNotBlank(),
                             socksPort = socksPort.toIntOrNull()?.coerceIn(1024, 65535)
                                 ?: VpnProfile.DEFAULT_SOCKS_PORT,
-                            dnsServer = dnsServer.trim().ifEmpty { VpnProfile.DEFAULT_DNS }
+                            dnsServer = ""
                         )
                     )
                 },

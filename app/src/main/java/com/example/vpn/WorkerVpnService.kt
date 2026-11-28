@@ -148,10 +148,10 @@ class WorkerVpnService : VpnService() {
             socksServer = socks
 
             if (mode == TunnelMode.VPN_AND_SOCKS5) {
-                val pfd = establishTun(profile, settings)
+                val pfd = establishTun(settings)
                     ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
                 tunPfd = pfd
-                val bridge = TunBridge(pfd, profile, dialer, serviceScope)
+                val bridge = TunBridge(pfd, profile, udpProtector = { ds -> protect(ds) }, scope = serviceScope)
                 bridge.start()
                 tunBridge = bridge
             }
@@ -227,7 +227,7 @@ class WorkerVpnService : VpnService() {
 
         try {
             val tunFdForRust = if (mode == TunnelMode.VPN_AND_SOCKS5) {
-                val pfd = establishTun(profile, settings)
+                val pfd = establishTun(settings)
                     ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
                 tunPfd = pfd
                 pfd.dup().detachFd()
@@ -267,8 +267,8 @@ class WorkerVpnService : VpnService() {
             VpnStateStore.log(
                 LogLevel.SUCCESS,
                 "RUST",
-                "Tokio SOCKS5 127.0.0.1:${profile.socksPort}" +
-                    if (mode == TunnelMode.VPN_AND_SOCKS5) " + TUN active" else " active"
+                "Rust SOCKS5 127.0.0.1:${profile.socksPort}" +
+                    if (mode == TunnelMode.VPN_AND_SOCKS5) " + Zero-DNS TUN->SOCKS5 active" else " active"
             )
             startTelemetry()
         } catch (e: Throwable) {
@@ -281,16 +281,13 @@ class WorkerVpnService : VpnService() {
         }
     }
 
-    private fun establishTun(profile: VpnProfile, settings: StoredSettings): ParcelFileDescriptor? {
-        val primaryDns = profile.dnsServer.trim().ifEmpty { VpnProfile.DEFAULT_DNS }
-        val secondaryDns = if (primaryDns == "1.0.0.1") "1.1.1.1" else "1.0.0.1"
+    private fun establishTun(settings: StoredSettings): ParcelFileDescriptor? {
+        // Zero-DNS TUN interface (identical to Telegram SOCKS5 proxy: no addDnsServer override)
         val builder = Builder()
             .setSession(getString(R.string.vpn_service_session_name))
             .setMtu(TunBridge.TUN_MTU)
             .addAddress("10.8.0.2", 24)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer(primaryDns)
-            .addDnsServer(secondaryDns)
             .setBlocking(true)
 
         // Guarantee PNG always bypasses itself while applying Per-App Proxy rules

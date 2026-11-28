@@ -45,13 +45,6 @@ pub struct UdpPacket {
     pub payload_len: usize,
 }
 
-#[derive(Clone, Debug)]
-pub struct DnsQuestion {
-    pub q_name: String,
-    pub q_type: u16,
-    pub question_end: usize,
-}
-
 #[inline]
 pub fn read_u16(b: &[u8], off: usize) -> u16 {
     u16::from_be_bytes([b[off], b[off + 1]])
@@ -315,78 +308,127 @@ pub fn build_icmp_port_unreachable(original: &[u8], ip: Ipv4Header) -> Vec<u8> {
     out
 }
 
-pub fn parse_dns_question(dns: &[u8]) -> Option<DnsQuestion> {
-    if dns.len() < 12 || read_u16(dns, 4) < 1 {
+#[inline]
+pub fn is_private_or_poisoned_ip(ip: u32) -> bool {
+    let b0 = (ip >> 24) & 0xFF;
+    let b1 = (ip >> 16) & 0xFF;
+    // 10.0.0.0/8 (includes Iranian ISP poisoned DNS 10.10.34.x),
+    // 127.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 198.18.0.0/15, 100.64.0.0/10
+    b0 == 10
+        || b0 == 127
+        || (b0 == 172 && (16..=31).contains(&b1))
+        || (b0 == 192 && b1 == 168)
+        || (b0 == 198 && (b1 == 18 || b1 == 19))
+        || (b0 == 100 && (64..=127).contains(&b1))
+}
+
+fn is_valid_hostname(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 || !host.contains('.') {
+        return false;
+    }
+    if host.parse::<Ipv4Addr>().is_ok() {
+        return false;
+    }
+    host.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+}
+
+pub fn extract_tls_sni(data: &[u8]) -> Option<String> {
+    if data.len() < 43 || data[0] != 0x16 || data[1] != 0x03 {
         return None;
     }
-    let mut pos = 12usize;
-    let mut name = String::with_capacity(64);
-    let mut guard = 0;
-    while pos < dns.len() && guard < 64 {
-        guard += 1;
-        let len = dns[pos] as usize;
-        if len == 0 {
-            pos += 1;
-            if pos + 4 > dns.len() {
-                return None;
+    let rec_len = read_u16(data, 3) as usize;
+    let end = (5 + rec_len).min(data.len());
+    if end < 43 || data[5] != 0x01 {
+        return None;
+    }
+    // Skip record header (5) + handshake header (4) + client version (2) + random (32)
+    let mut pos = 43usize;
+    if pos >= end {
+        return None;
+    }
+    // Session ID
+    let sid_len = data[pos] as usize;
+    pos += 1 + sid_len;
+    if pos + 2 > end {
+        return None;
+    }
+    // Cipher suites
+    let cs_len = read_u16(data, pos) as usize;
+    pos += 2 + cs_len;
+    if pos + 1 > end {
+        return None;
+    }
+    // Compression methods
+    let cm_len = data[pos] as usize;
+    pos += 1 + cm_len;
+    if pos + 2 > end {
+        return None;
+    }
+    // Extensions
+    let ext_total = read_u16(data, pos) as usize;
+    pos += 2;
+    let ext_end = (pos + ext_total).min(end);
+    while pos + 4 <= ext_end {
+        let ext_type = read_u16(data, pos);
+        let ext_len = read_u16(data, pos + 2) as usize;
+        pos += 4;
+        if pos + ext_len > ext_end {
+            break;
+        }
+        if ext_type == 0x0000 && ext_len >= 5 {
+            let mut p = pos + 2; // skip server_name_list length
+            let sni_end = pos + ext_len;
+            while p + 3 <= sni_end {
+                let name_type = data[p];
+                let name_len = read_u16(data, p + 1) as usize;
+                p += 3;
+                if p + name_len > sni_end {
+                    break;
+                }
+                if name_type == 0x00 {
+                    if let Ok(s) = std::str::from_utf8(&data[p..p + name_len]) {
+                        let host = s.trim().trim_end_matches('.').to_ascii_lowercase();
+                        if is_valid_hostname(&host) {
+                            return Some(host);
+                        }
+                    }
+                }
+                p += name_len;
             }
-            let q_type = read_u16(dns, pos);
-            return Some(DnsQuestion {
-                q_name: name,
-                q_type,
-                question_end: pos + 4,
-            });
         }
-        if (len & 0xC0) != 0 {
-            return None;
-        }
-        pos += 1;
-        if pos + len > dns.len() {
-            return None;
-        }
-        if !name.is_empty() {
-            name.push('.');
-        }
-        if let Ok(label) = std::str::from_utf8(&dns[pos..pos + len]) {
-            name.push_str(label);
-        } else {
-            return None;
-        }
-        pos += len;
+        pos += ext_len;
     }
     None
 }
 
-pub fn build_dns_empty_noerror(query: &[u8], q_end: usize) -> Vec<u8> {
-    let len = q_end.min(query.len());
-    let mut out = query[..len].to_vec();
-    let rd = query[2] & 0x01;
-    out[2] = 0x80 | rd;
-    out[3] = 0x80;
-    out[4..6].copy_from_slice(&1u16.to_be_bytes());
-    out[6..8].copy_from_slice(&0u16.to_be_bytes());
-    out[8..10].copy_from_slice(&0u16.to_be_bytes());
-    out[10..12].copy_from_slice(&0u16.to_be_bytes());
-    out
-}
-
-pub fn build_dns_fake_ip_response(query: &[u8], q_end: usize, ipv4: u32, ttl: u32) -> Vec<u8> {
-    let len = q_end.min(query.len());
-    let mut out = vec![0u8; len + 16];
-    out[..len].copy_from_slice(&query[..len]);
-    let rd = query[2] & 0x01;
-    out[2] = 0x80 | rd;
-    out[3] = 0x80;
-    out[4..6].copy_from_slice(&1u16.to_be_bytes());
-    out[6..8].copy_from_slice(&1u16.to_be_bytes());
-    out[8..10].copy_from_slice(&0u16.to_be_bytes());
-    out[10..12].copy_from_slice(&0u16.to_be_bytes());
-    out[len] = 0xC0;
-    out[len + 1] = 0x0C;
-    out[len + 2..len + 4].copy_from_slice(&1u16.to_be_bytes()); // A
-    out[len + 4..len + 6].copy_from_slice(&1u16.to_be_bytes()); // IN
-    out[len + 6..len + 10].copy_from_slice(&ttl.to_be_bytes());
-    out[len + 10..len + 12].copy_from_slice(&4u16.to_be_bytes());
-    out[len + 12..len + 16].copy_from_slice(&ipv4.to_be_bytes());
-    out
+pub fn extract_http_host(data: &[u8]) -> Option<String> {
+    let head = &data[..data.len().min(2048)];
+    let is_http = head.starts_with(b"GET ")
+        || head.starts_with(b"POST ")
+        || head.starts_with(b"HEAD ")
+        || head.starts_with(b"PUT ")
+        || head.starts_with(b"DELETE ")
+        || head.starts_with(b"OPTIONS ")
+        || head.starts_with(b"PATCH ")
+        || head.starts_with(b"CONNECT ");
+    if !is_http {
+        return None;
+    }
+    let text = std::str::from_utf8(head).ok()?;
+    for line in text.split("\r\n").skip(1) {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("host") {
+                let raw = v.trim();
+                let host_only = raw.split(':').next().unwrap_or(raw).trim().to_ascii_lowercase();
+                if is_valid_hostname(&host_only) {
+                    return Some(host_only);
+                }
+            }
+        }
+    }
+    None
 }
