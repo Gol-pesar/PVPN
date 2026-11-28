@@ -18,7 +18,9 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.util.UpdateChecker
+import com.example.vpn.AmirProtocol
 import com.example.vpn.DirectAmirDialer
+import com.example.vpn.RustCoreBridge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -106,18 +108,45 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         if (_isPinging.value) return
         _isPinging.value = true
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                DirectAmirDialer().measureLatency(profile)
-            }
-            result.fold(
-                onSuccess = { res ->
-                    VpnStateStore.updatePing(res.latencyMs, res.endpoint)
-                    VpnStateStore.log(LogLevel.SUCCESS, "PING", "${res.latencyMs}ms via ${res.endpoint}")
-                },
-                onFailure = { err ->
-                    VpnStateStore.log(LogLevel.ERROR, "PING", err.message ?: "Ping failed")
+            if (RustCoreBridge.isAvailable) {
+                val routeLabel = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) {
+                    "${profile.cleanIp.trim()} (Rust)"
+                } else {
+                    "${profile.workerHost} (Rust)"
                 }
-            )
+                val ms = withContext(Dispatchers.IO) {
+                    runCatching {
+                        RustCoreBridge.nativePing(
+                            vpnService = null,
+                            uuid = profile.uuid,
+                            workerHost = profile.workerHost,
+                            workerUrl = profile.workerUrl,
+                            cleanIp = profile.cleanIp,
+                            useCleanIp = profile.useCleanIp,
+                            subprotocol = AmirProtocol.SUBPROTOCOL
+                        )
+                    }.getOrDefault(-1L)
+                }
+                if (ms >= 0L) {
+                    VpnStateStore.updatePing(ms, routeLabel)
+                    VpnStateStore.log(LogLevel.SUCCESS, "RUST", "Ping ${ms}ms via $routeLabel")
+                } else {
+                    VpnStateStore.log(LogLevel.ERROR, "RUST", "Rust AMIR ping failed")
+                }
+            } else {
+                val result = withContext(Dispatchers.IO) {
+                    DirectAmirDialer().measureLatency(profile)
+                }
+                result.fold(
+                    onSuccess = { res ->
+                        VpnStateStore.updatePing(res.latencyMs, res.endpoint)
+                        VpnStateStore.log(LogLevel.SUCCESS, "PING", "${res.latencyMs}ms via ${res.endpoint}")
+                    },
+                    onFailure = { err ->
+                        VpnStateStore.log(LogLevel.ERROR, "PING", err.message ?: "Ping failed")
+                    }
+                )
+            }
             _isPinging.value = false
         }
     }

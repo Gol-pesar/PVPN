@@ -111,6 +111,34 @@ object VpnStateStore {
         }
     }
 
+    fun syncNativeStats(
+        rxBytes: Long,
+        txBytes: Long,
+        activeTunnelsCount: Int,
+        totalTunnelsCount: Long
+    ) {
+        val safeRx = rxBytes.coerceAtLeast(0L)
+        val safeTx = txBytes.coerceAtLeast(0L)
+        val safeActive = activeTunnelsCount.coerceAtLeast(0)
+        val safeTotal = totalTunnelsCount.coerceAtLeast(0L)
+        rxCounter.set(safeRx)
+        txCounter.set(safeTx)
+        activeTunnels.set(safeActive)
+        totalTunnels.set(safeTotal)
+        val rxDelta = (safeRx - prevRx.getAndSet(safeRx)).coerceAtLeast(0L)
+        val txDelta = (safeTx - prevTx.getAndSet(safeTx)).coerceAtLeast(0L)
+        _stats.update {
+            it.copy(
+                rxBytes = safeRx,
+                txBytes = safeTx,
+                rxBps = rxDelta,
+                txBps = txDelta,
+                activeTunnels = safeActive,
+                totalTunnels = safeTotal
+            )
+        }
+    }
+
     fun log(level: LogLevel, tag: String, message: String) {
         val timeText = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
         val entry = LogEntry(

@@ -1,0 +1,44 @@
+package com.example.vpn
+
+import android.net.VpnService
+
+object RustCoreBridge {
+    val isAvailable: Boolean = try {
+        System.loadLibrary("palang_rust")
+        true
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+
+    @JvmStatic
+    external fun nativeStart(
+        vpnService: VpnService?,
+        tunFd: Int,
+        uuid: String,
+        workerHost: String,
+        workerUrl: String,
+        cleanIp: String,
+        useCleanIp: Boolean,
+        socksPort: Int,
+        subprotocol: String
+    ): String
+
+    @JvmStatic
+    external fun nativeStop()
+
+    @JvmStatic
+    external fun nativePing(
+        vpnService: VpnService?,
+        uuid: String,
+        workerHost: String,
+        workerUrl: String,
+        cleanIp: String,
+        useCleanIp: Boolean,
+        subprotocol: String
+    ): Long
+
+    @JvmStatic
+    external fun nativeGetStats(): LongArray
+}

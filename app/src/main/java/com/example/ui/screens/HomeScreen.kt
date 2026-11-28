@@ -75,6 +75,7 @@ import com.example.ui.theme.StatusConnectedDark
 import com.example.ui.theme.StatusConnectedLight
 import com.example.ui.theme.StatusConnectingDark
 import com.example.ui.theme.StatusConnectingLight
+import com.example.vpn.RustCoreBridge
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -186,7 +187,7 @@ fun HomeScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = strings.protocolBadge,
+                        text = if (RustCoreBridge.isAvailable) strings.protocolBadgeRust else strings.protocolBadge,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )

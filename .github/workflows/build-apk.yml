@@ -28,6 +28,66 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
+      - name: Set up Rust toolchain for Android ABIs
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core -> target
+
+      - name: Build Native Rust VPN Core (libpalang_rust.so)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(ls -d "${SDK_DIR}/ndk/"* 2>/dev/null | sort -V | tail -n1 || true)"
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "Installing Android NDK via sdkmanager..."
+            yes | "${SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="${SDK_DIR}/ndk/27.2.12479018"
+          fi
+
+          TOOLCHAIN="${NDK_DIR}/toolchains/llvm/prebuilt/linux-x86_64"
+          if [ ! -d "${TOOLCHAIN}/bin" ]; then
+            echo "::error::Android NDK LLVM toolchain not found at ${TOOLCHAIN}/bin"
+            exit 1
+          fi
+          echo "Using Android NDK toolchain: ${TOOLCHAIN}"
+
+          export PATH="${TOOLCHAIN}/bin:${PATH}"
+
+          export CC_aarch64_linux_android="${TOOLCHAIN}/bin/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="${TOOLCHAIN}/bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${TOOLCHAIN}/bin/aarch64-linux-android24-clang"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+
+          export CC_armv7_linux_androideabi="${TOOLCHAIN}/bin/armv7a-linux-androideabi24-clang"
+          export AR_armv7_linux_androideabi="${TOOLCHAIN}/bin/llvm-ar"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="${TOOLCHAIN}/bin/armv7a-linux-androideabi24-clang"
+
+          export CC_x86_64_linux_android="${TOOLCHAIN}/bin/x86_64-linux-android24-clang"
+          export AR_x86_64_linux_android="${TOOLCHAIN}/bin/llvm-ar"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="${TOOLCHAIN}/bin/x86_64-linux-android24-clang"
+          export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+
+          cargo build --manifest-path rust-core/Cargo.toml --release --target aarch64-linux-android
+          cargo build --manifest-path rust-core/Cargo.toml --release --target armv7-linux-androideabi
+          cargo build --manifest-path rust-core/Cargo.toml --release --target x86_64-linux-android
+
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a app/src/main/jniLibs/x86_64
+          cp rust-core/target/aarch64-linux-android/release/libpalang_rust.so app/src/main/jniLibs/arm64-v8a/
+          cp rust-core/target/armv7-linux-androideabi/release/libpalang_rust.so app/src/main/jniLibs/armeabi-v7a/
+          cp rust-core/target/x86_64-linux-android/release/libpalang_rust.so app/src/main/jniLibs/x86_64/
+
+          ls -lh app/src/main/jniLibs/*/libpalang_rust.so
+
       - name: Prepare consistent signing keystore
         id: signing
         shell: bash
@@ -176,6 +236,7 @@ jobs:
           cat <<EOF > "$NOTES_FILE"
           PNG (PalaNG / AMIR) Release **v${APP_VERSION_NAME}** (versionCode: ${APP_VERSION_CODE})
 
+          - Native Rust VPN & SOCKS5 Core (\`libpalang_rust.so\` compiled with Tokio + Rustls for \`arm64-v8a\`, \`armeabi-v7a\`, \`x86_64\`).
           - Consistent release signature: installs cleanly over previous versions without uninstalling.
           - Signed non-debuggable Release APK (\`android:debuggable=false\`).
           - Commit: \`${GITHUB_SHA}\`

@@ -16,6 +16,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AmirProtocol {
     const val MAX_CHUNK = 262_144 // 256 KB high-throughput WebSocket frame chunk
+    const val SUBPROTOCOL = "chat.v2"
     const val NONCE_SIZE = 16
     const val KEY_SIZE = 16
     const val INIT_TAG_SIZE = 8

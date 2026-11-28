@@ -58,6 +58,7 @@ class WorkerVpnService : VpnService() {
     private var socksServer: Socks5ProxyServer? = null
     private var tunBridge: TunBridge? = null
     private var tunPfd: ParcelFileDescriptor? = null
+    private var rustEngineActive: Boolean = false
     private var telemetryJob: Job? = null
     private var startJob: Job? = null
 
@@ -77,7 +78,7 @@ class WorkerVpnService : VpnService() {
                 val mode = TunnelMode.fromId(intent?.getStringExtra(EXTRA_MODE))
                 promoteForeground(
                     title = getString(R.string.vpn_notification_title_connecting),
-                    detail = "PalaNG • AMIR"
+                    detail = "PalaNG • Rust AMIR"
                 )
                 startJob?.cancel()
                 startJob = serviceScope.launch { startVpn(mode) }
@@ -113,6 +114,12 @@ class WorkerVpnService : VpnService() {
         }
 
         VpnStateStore.setState(VpnState.Connecting(profile.name, mode))
+
+        if (RustCoreBridge.isAvailable) {
+            startNativeRustVpn(profile, settings, mode)
+            return
+        }
+
         VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} -> ${profile.workerHost}")
 
         val dialer = DirectAmirDialer(socketProtector = { sock -> protect(sock) })
@@ -173,6 +180,107 @@ class WorkerVpnService : VpnService() {
         }
     }
 
+    private fun startNativeRustVpn(
+        profile: VpnProfile,
+        settings: StoredSettings,
+        mode: TunnelMode
+    ) {
+        VpnStateStore.log(
+            LogLevel.INFO,
+            "RUST",
+            "Starting Native Rust Core (libpalang_rust.so) -> ${profile.workerHost}"
+        )
+
+        val routeLabel = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) {
+            "${profile.cleanIp.trim()} (Rust)"
+        } else {
+            "${profile.workerHost} (Rust)"
+        }
+
+        val pingMs = try {
+            RustCoreBridge.nativePing(
+                vpnService = this,
+                uuid = profile.uuid,
+                workerHost = profile.workerHost,
+                workerUrl = profile.workerUrl,
+                cleanIp = profile.cleanIp,
+                useCleanIp = profile.useCleanIp,
+                subprotocol = AmirProtocol.SUBPROTOCOL
+            )
+        } catch (e: Throwable) {
+            VpnStateStore.log(LogLevel.ERROR, "RUST", e.message ?: "Rust ping failed")
+            -1L
+        }
+
+        if (pingMs < 0L) {
+            val reason = "Rust AMIR handshake failed"
+            VpnStateStore.log(LogLevel.ERROR, "RUST", reason)
+            teardown()
+            VpnStateStore.setState(VpnState.Error(reason))
+            stopForegroundCompat()
+            stopSelf()
+            return
+        }
+
+        VpnStateStore.updatePing(pingMs, routeLabel)
+        VpnStateStore.log(LogLevel.SUCCESS, "RUST", "ACK OK in ${pingMs}ms via $routeLabel")
+
+        try {
+            val tunFdForRust = if (mode == TunnelMode.VPN_AND_SOCKS5) {
+                val pfd = establishTun(profile, settings)
+                    ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
+                tunPfd = pfd
+                pfd.dup().detachFd()
+            } else {
+                -1
+            }
+
+            val startResult = RustCoreBridge.nativeStart(
+                vpnService = this,
+                tunFd = tunFdForRust,
+                uuid = profile.uuid,
+                workerHost = profile.workerHost,
+                workerUrl = profile.workerUrl,
+                cleanIp = profile.cleanIp,
+                useCleanIp = profile.useCleanIp,
+                socksPort = profile.socksPort,
+                subprotocol = AmirProtocol.SUBPROTOCOL
+            )
+            if (startResult != "OK") {
+                throw IllegalStateException("Rust core start failed: $startResult")
+            }
+
+            rustEngineActive = true
+            VpnStateStore.resetSessionCounters()
+            VpnStateStore.setState(
+                VpnState.Connected(
+                    profileName = profile.name,
+                    mode = mode,
+                    socksEndpoint = "127.0.0.1:${profile.socksPort}",
+                    routeLabel = routeLabel
+                )
+            )
+            promoteForeground(
+                title = getString(R.string.vpn_notification_title_connected),
+                detail = "${profile.name} • $routeLabel"
+            )
+            VpnStateStore.log(
+                LogLevel.SUCCESS,
+                "RUST",
+                "Tokio SOCKS5 127.0.0.1:${profile.socksPort}" +
+                    if (mode == TunnelMode.VPN_AND_SOCKS5) " + TUN active" else " active"
+            )
+            startTelemetry()
+        } catch (e: Throwable) {
+            val msg = e.message ?: "Failed to start Rust VPN core"
+            VpnStateStore.log(LogLevel.ERROR, "RUST", msg)
+            teardown()
+            VpnStateStore.setState(VpnState.Error(msg))
+            stopForegroundCompat()
+            stopSelf()
+        }
+    }
+
     private fun establishTun(profile: VpnProfile, settings: StoredSettings): ParcelFileDescriptor? {
         val primaryDns = profile.dnsServer.trim().ifEmpty { VpnProfile.DEFAULT_DNS }
         val secondaryDns = if (primaryDns == "1.0.0.1") "1.1.1.1" else "1.0.0.1"
@@ -221,7 +329,19 @@ class WorkerVpnService : VpnService() {
         telemetryJob = serviceScope.launch {
             while (isActive) {
                 delay(1_000L)
-                VpnStateStore.tickSpeedSample()
+                if (rustEngineActive) {
+                    val nativeStats = runCatching { RustCoreBridge.nativeGetStats() }.getOrNull()
+                    if (nativeStats != null && nativeStats.size >= 4) {
+                        VpnStateStore.syncNativeStats(
+                            rxBytes = nativeStats[0],
+                            txBytes = nativeStats[1],
+                            activeTunnelsCount = nativeStats[2].toInt(),
+                            totalTunnelsCount = nativeStats[3]
+                        )
+                    }
+                } else {
+                    VpnStateStore.tickSpeedSample()
+                }
             }
         }
     }
@@ -238,6 +358,10 @@ class WorkerVpnService : VpnService() {
     private fun teardown() {
         telemetryJob?.cancel()
         telemetryJob = null
+        if (rustEngineActive) {
+            runCatching { RustCoreBridge.nativeStop() }
+            rustEngineActive = false
+        }
         tunBridge?.stop()
         tunBridge = null
         socksServer?.stop()

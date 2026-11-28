@@ -213,4 +213,37 @@ class AmirEngineTest {
         assertEquals(1, records.size)
         assertEquals("198.18.0.42" to "example.com", records[0])
     }
+
+    @Test
+    fun `rustCoreBridge initializes safely without native binary and native stats sync computes speed`() {
+        // On host JVM unit tests libpalang_rust.so is absent; isAvailable must cleanly be false without throwing
+        assertFalse(com.example.vpn.RustCoreBridge.isAvailable)
+
+        com.example.data.VpnStateStore.resetSessionCounters()
+        com.example.data.VpnStateStore.syncNativeStats(
+            rxBytes = 1_048_576L,
+            txBytes = 262_144L,
+            activeTunnelsCount = 4,
+            totalTunnelsCount = 12L
+        )
+        val first = com.example.data.VpnStateStore.stats.value
+        assertEquals(1_048_576L, first.rxBytes)
+        assertEquals(262_144L, first.txBytes)
+        assertEquals(1_048_576L, first.rxBps)
+        assertEquals(262_144L, first.txBps)
+        assertEquals(4, first.activeTunnels)
+        assertEquals(12L, first.totalTunnels)
+
+        com.example.data.VpnStateStore.syncNativeStats(
+            rxBytes = 2_097_152L,
+            txBytes = 393_216L,
+            activeTunnelsCount = 3,
+            totalTunnelsCount = 15L
+        )
+        val second = com.example.data.VpnStateStore.stats.value
+        assertEquals(1_048_576L, second.rxBps)
+        assertEquals(131_072L, second.txBps)
+        assertEquals(3, second.activeTunnels)
+        assertEquals(15L, second.totalTunnels)
+    }
 }
