@@ -19,12 +19,12 @@ import org.json.JSONObject
 private val Context.vpnPrefsDataStore by preferencesDataStore(name = "palang_vpn_fresh_v1")
 
 data class StoredSettings(
-    val profiles: List<VpnProfile> = listOf(VpnProfile.DEFAULT_FROM_SPEC),
-    val activeProfileId: String = VpnProfile.DEFAULT_FROM_SPEC.id,
+    val profiles: List<VpnProfile> = emptyList(),
+    val activeProfileId: String = "",
     val tunnelMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5,
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
-    val themePref: ThemePref = ThemePref.LIGHT,
+    val themePref: ThemePref = ThemePref.SYSTEM,
     val lang: AppLang = AppLang.FA
 ) {
     val activeProfile: VpnProfile?
@@ -57,6 +57,25 @@ class VpnPrefsRepo(private val context: Context) {
             if (setActive || current.activeProfileId.isBlank()) {
                 prefs[Keys.ACTIVE_PROFILE_ID] = profile.id
             }
+        }
+    }
+
+    suspend fun setProfileUseCleanIp(profileId: String, useCleanIp: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val list = current.profiles.map { p ->
+                if (p.id == profileId) {
+                    val ensuredCleanIp = if (useCleanIp && p.cleanIp.isBlank()) {
+                        VpnProfile.DEFAULT_CLEAN_IP
+                    } else {
+                        p.cleanIp
+                    }
+                    p.copy(useCleanIp = useCleanIp, cleanIp = ensuredCleanIp)
+                } else {
+                    p
+                }
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(list)
         }
     }
 
@@ -118,11 +137,16 @@ class VpnPrefsRepo(private val context: Context) {
     private fun decode(prefs: Preferences): StoredSettings {
         val rawProfiles = prefs[Keys.PROFILES_JSON]
         val profiles = if (rawProfiles == null) {
-            listOf(VpnProfile.DEFAULT_FROM_SPEC)
+            emptyList()
         } else {
             decodeProfiles(rawProfiles)
         }
-        val activeId = prefs[Keys.ACTIVE_PROFILE_ID] ?: profiles.firstOrNull()?.id.orEmpty()
+        val storedActiveId = prefs[Keys.ACTIVE_PROFILE_ID].orEmpty()
+        val activeId = if (profiles.any { it.id == storedActiveId }) {
+            storedActiveId
+        } else {
+            profiles.firstOrNull()?.id.orEmpty()
+        }
         val rawPkgs = prefs[Keys.PER_APP_PACKAGES]
         val pkgSet = buildSet {
             if (!rawPkgs.isNullOrBlank()) {
@@ -173,23 +197,12 @@ class VpnPrefsRepo(private val context: Context) {
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
+                    if (id == VpnProfile.LEGACY_DEFAULT_ID) continue
                     val host = obj.optString("workerHost").trim()
                     val url = obj.optString("workerUrl").trim()
                     val uuid = obj.optString("uuid").trim()
                     if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
-                    val id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
-                    val rawCleanIp = obj.optString("cleanIp").trim()
-                    val rawSubproto = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO }
-                    val migratedCleanIp = if (id == VpnProfile.DEFAULT_FROM_SPEC.id && rawCleanIp == "172.67.70.244") {
-                        VpnProfile.DEFAULT_CLEAN_IP
-                    } else {
-                        rawCleanIp
-                    }
-                    val migratedSubproto = if (id == VpnProfile.DEFAULT_FROM_SPEC.id && rawSubproto == "chat.v2") {
-                        VpnProfile.DEFAULT_SUBPROTO
-                    } else {
-                        rawSubproto
-                    }
                     add(
                         VpnProfile(
                             id = id,
@@ -197,10 +210,10 @@ class VpnPrefsRepo(private val context: Context) {
                             uuid = uuid,
                             workerHost = host.ifEmpty { com.example.model.AmirConfigCodec.extractHost(url) },
                             workerUrl = url.ifEmpty { "wss://$host/" },
-                            cleanIp = migratedCleanIp,
+                            cleanIp = obj.optString("cleanIp").trim(),
                             useCleanIp = obj.optBoolean("useCleanIp", true),
                             socksPort = obj.optInt("socksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535),
-                            subprotocol = migratedSubproto,
+                            subprotocol = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO },
                             dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS }
                         )
                     )

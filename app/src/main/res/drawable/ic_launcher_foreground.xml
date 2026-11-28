@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_png_shield_fg_v3_1795800456911"
+        android:drawable="@drawable/ic_palang_logo_fg"
         android:gravity="center" />
 </layer-list>

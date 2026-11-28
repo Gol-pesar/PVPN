@@ -9,6 +9,8 @@ import com.example.data.VpnStateStore
 import com.example.model.AmirConfigCodec
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
+import com.example.model.ConfigLatencyState
+import com.example.model.GeoLocationInfo
 import com.example.model.LogEntry
 import com.example.model.LogLevel
 import com.example.model.PerAppMode
@@ -18,16 +20,22 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.util.UpdateChecker
-import com.example.vpn.AmirProtocol
 import com.example.vpn.DirectAmirDialer
-import com.example.vpn.RustCoreBridge
+import com.example.vpn.TunnelDiagnostics
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 class VpnViewModel(application: Application) : AndroidViewModel(application) {
@@ -46,6 +54,21 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _isPinging = MutableStateFlow(false)
     val isPinging: StateFlow<Boolean> = _isPinging.asStateFlow()
 
+    private val _configLatencies = MutableStateFlow<Map<String, ConfigLatencyState>>(emptyMap())
+    val configLatencies: StateFlow<Map<String, ConfigLatencyState>> = _configLatencies.asStateFlow()
+
+    private val _isTestingAllLatencies = MutableStateFlow(false)
+    val isTestingAllLatencies: StateFlow<Boolean> = _isTestingAllLatencies.asStateFlow()
+
+    private val _geoLocation = MutableStateFlow<GeoLocationInfo?>(null)
+    val geoLocation: StateFlow<GeoLocationInfo?> = _geoLocation.asStateFlow()
+
+    private val _isTestingGeo = MutableStateFlow(false)
+    val isTestingGeo: StateFlow<Boolean> = _isTestingGeo.asStateFlow()
+
+    private val _geoError = MutableStateFlow<String?>(null)
+    val geoError: StateFlow<String?> = _geoError.asStateFlow()
+
     private val _availableUpdate = MutableStateFlow<AppUpdateInfo?>(null)
     val availableUpdate: StateFlow<AppUpdateInfo?> = _availableUpdate.asStateFlow()
 
@@ -58,8 +81,36 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateDismissed = MutableStateFlow(false)
     val updateDismissed: StateFlow<Boolean> = _updateDismissed.asStateFlow()
 
+    private var lastAutoGeoConnectedSince: Long? = null
+
     init {
         checkForUpdates(silent = true)
+        observeConnectionForAutoGeo()
+    }
+
+    private fun observeConnectionForAutoGeo() {
+        viewModelScope.launch {
+            VpnStateStore.state.collect { state ->
+                when (state) {
+                    is VpnState.Connected -> {
+                        val connectedSince = VpnStateStore.stats.value.connectedSinceMs ?: System.currentTimeMillis()
+                        if (lastAutoGeoConnectedSince != connectedSince) {
+                            lastAutoGeoConnectedSince = connectedSince
+                            delay(450L)
+                            if (VpnStateStore.state.value is VpnState.Connected) {
+                                testConnectionLocation()
+                            }
+                        }
+                    }
+                    is VpnState.Disconnected -> {
+                        lastAutoGeoConnectedSince = null
+                        _geoLocation.value = null
+                        _geoError.value = null
+                    }
+                    else -> Unit
+                }
+            }
+        }
     }
 
     fun selectProfile(profileId: String) {
@@ -71,7 +122,15 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteProfile(profileId: String) {
+        _configLatencies.update { it - profileId }
         viewModelScope.launch { repo.deleteProfile(profileId) }
+    }
+
+    fun setActiveProfileUseCleanIp(useCleanIp: Boolean) {
+        val active = settings.value.activeProfile ?: return
+        viewModelScope.launch {
+            repo.setProfileUseCleanIp(active.id, useCleanIp)
+        }
     }
 
     fun importFromText(text: String): Int {
@@ -91,9 +150,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cycleTheme() {
         val next = when (settings.value.themePref) {
-            ThemePref.LIGHT -> ThemePref.DARK
-            ThemePref.DARK -> ThemePref.LIGHT
             ThemePref.SYSTEM -> ThemePref.DARK
+            ThemePref.DARK -> ThemePref.LIGHT
+            ThemePref.LIGHT -> ThemePref.SYSTEM
         }
         viewModelScope.launch { repo.setTheme(next) }
     }
@@ -107,49 +166,139 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         val profile = settings.value.activeProfile ?: return
         if (_isPinging.value) return
         _isPinging.value = true
+        _configLatencies.update { it + (profile.id to ConfigLatencyState.Testing) }
         viewModelScope.launch {
-            if (RustCoreBridge.isAvailable) {
-                val cleanIps = profile.cleanIpList
-                val routeLabel = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
-                    val ipSummary = if (cleanIps.size > 1) "${cleanIps.size} Clean IPs" else cleanIps.first()
-                    "$ipSummary (Rust)"
-                } else {
-                    "${profile.workerHost} (Rust)"
+            val result = withContext(Dispatchers.IO) {
+                DirectAmirDialer().measureRealDelay(profile)
+            }
+            result.fold(
+                onSuccess = { res ->
+                    VpnStateStore.updatePing(res.latencyMs, res.endpoint)
+                    _configLatencies.update { it + (profile.id to ConfigLatencyState.Success(res.latencyMs)) }
+                    VpnStateStore.log(
+                        LogLevel.SUCCESS,
+                        "DELAY",
+                        "${profile.name}: ${res.latencyMs}ms via ${res.endpoint}"
+                    )
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Real delay failed"
+                    _configLatencies.update { it + (profile.id to ConfigLatencyState.Failed(msg)) }
+                    VpnStateStore.log(LogLevel.ERROR, "DELAY", "${profile.name}: $msg")
                 }
-                val ms = withContext(Dispatchers.IO) {
-                    runCatching {
-                        RustCoreBridge.nativePing(
-                            vpnService = null,
-                            uuid = profile.uuid,
-                            workerHost = profile.workerHost,
-                            workerUrl = profile.workerUrl,
-                            cleanIp = profile.cleanIp,
-                            useCleanIp = profile.useCleanIp,
-                            subprotocol = profile.subprotocol
-                        )
-                    }.getOrDefault(-1L)
-                }
-                if (ms >= 0L) {
-                    VpnStateStore.updatePing(ms, routeLabel)
-                    VpnStateStore.log(LogLevel.SUCCESS, "RUST", "Ping ${ms}ms via $routeLabel")
-                } else {
-                    VpnStateStore.log(LogLevel.ERROR, "RUST", "Rust AMIR ping failed")
-                }
-            } else {
-                val result = withContext(Dispatchers.IO) {
-                    DirectAmirDialer().measureLatency(profile)
-                }
-                result.fold(
-                    onSuccess = { res ->
+            )
+            _isPinging.value = false
+        }
+    }
+
+    fun testConfigRealDelay(profile: VpnProfile) {
+        if (_configLatencies.value[profile.id] is ConfigLatencyState.Testing) return
+        _configLatencies.update { it + (profile.id to ConfigLatencyState.Testing) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                DirectAmirDialer().measureRealDelay(profile)
+            }
+            result.fold(
+                onSuccess = { res ->
+                    _configLatencies.update { it + (profile.id to ConfigLatencyState.Success(res.latencyMs)) }
+                    if (settings.value.activeProfile?.id == profile.id) {
                         VpnStateStore.updatePing(res.latencyMs, res.endpoint)
-                        VpnStateStore.log(LogLevel.SUCCESS, "PING", "${res.latencyMs}ms via ${res.endpoint}")
-                    },
-                    onFailure = { err ->
-                        VpnStateStore.log(LogLevel.ERROR, "PING", err.message ?: "Ping failed")
                     }
+                    VpnStateStore.log(
+                        LogLevel.SUCCESS,
+                        "DELAY",
+                        "${profile.name}: ${res.latencyMs}ms via ${res.endpoint}"
+                    )
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "Failed"
+                    _configLatencies.update { it + (profile.id to ConfigLatencyState.Failed(msg)) }
+                    VpnStateStore.log(LogLevel.ERROR, "DELAY", "${profile.name}: $msg")
+                }
+            )
+        }
+    }
+
+    fun testAllConfigsRealDelay() {
+        val list = settings.value.profiles
+        if (list.isEmpty() || _isTestingAllLatencies.value) return
+        _isTestingAllLatencies.value = true
+        _configLatencies.update { current ->
+            current + list.associate { it.id to ConfigLatencyState.Testing }
+        }
+        viewModelScope.launch {
+            val semaphore = Semaphore(4)
+            coroutineScope {
+                list.map { profile ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val result = DirectAmirDialer().measureRealDelay(profile)
+                            result.fold(
+                                onSuccess = { res ->
+                                    _configLatencies.update {
+                                        it + (profile.id to ConfigLatencyState.Success(res.latencyMs))
+                                    }
+                                    if (settings.value.activeProfile?.id == profile.id) {
+                                        VpnStateStore.updatePing(res.latencyMs, res.endpoint)
+                                    }
+                                    VpnStateStore.log(
+                                        LogLevel.SUCCESS,
+                                        "DELAY",
+                                        "${profile.name}: ${res.latencyMs}ms (${res.endpoint})"
+                                    )
+                                },
+                                onFailure = { err ->
+                                    val msg = err.message ?: "Failed"
+                                    _configLatencies.update {
+                                        it + (profile.id to ConfigLatencyState.Failed(msg))
+                                    }
+                                    VpnStateStore.log(LogLevel.WARN, "DELAY", "${profile.name}: $msg")
+                                }
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+            _isTestingAllLatencies.value = false
+        }
+    }
+
+    fun testConnectionLocation() {
+        if (_isTestingGeo.value) return
+        val connectedState = vpnState.value as? VpnState.Connected
+        val connectedSocksPort = connectedState?.socksEndpoint
+            ?.substringAfterLast(':')
+            ?.toIntOrNull()
+        val activeProfile = settings.value.activeProfile
+        if (connectedSocksPort == null && activeProfile == null) return
+
+        _isTestingGeo.value = true
+        _geoError.value = null
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                TunnelDiagnostics.fetchConnectionLocation(
+                    activeProfile = activeProfile,
+                    connectedSocksPort = connectedSocksPort
                 )
             }
-            _isPinging.value = false
+            result.fold(
+                onSuccess = { info ->
+                    _geoLocation.value = info
+                    _geoError.value = null
+                    val cityPart = if (info.city.isNotBlank()) ", ${info.city}" else ""
+                    VpnStateStore.log(
+                        LogLevel.SUCCESS,
+                        "GEO",
+                        "${info.flagEmoji} ${info.countryNameEn}$cityPart (${info.ip})"
+                    )
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: "GeoIP lookup failed"
+                    _geoError.value = msg
+                    VpnStateStore.log(LogLevel.WARN, "GEO", msg)
+                }
+            )
+            _isTestingGeo.value = false
         }
     }
 

@@ -11,8 +11,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import com.example.R
@@ -95,31 +96,36 @@ fun LeopardBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val invertFilter = if (isDark) {
-        ColorFilter.colorMatrix(
-            ColorMatrix(
-                floatArrayOf(
-                    -1f, 0f, 0f, 0f, 255f,
-                    0f, -1f, 0f, 0f, 255f,
-                    0f, 0f, -1f, 0f, 255f,
-                    0f, 0f, 0f, 1f, 0f
-                )
-            )
-        )
-    } else null
+    val bg = MaterialTheme.colorScheme.background
+    val spotTint = if (isDark) LeopardSpotDark else LeopardSpotLight
+    val spotAlpha = if (isDark) 0.10f else 0.26f
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(bg)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_leopard_bg_v2_1795800440704),
+            painter = painterResource(id = R.drawable.img_leopard_pattern_mask),
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            alpha = if (isDark) 0.14f else 0.70f,
-            colorFilter = invertFilter,
+            alpha = spotAlpha,
+            colorFilter = ColorFilter.tint(spotTint),
             modifier = Modifier.fillMaxSize()
+        )
+        // Subtle depth vignette so dark mode stays deep & glare-free and cards remain ultra-legible
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            bg.copy(alpha = if (isDark) 0.55f else 0.25f),
+                            Color.Transparent,
+                            bg.copy(alpha = if (isDark) 0.72f else 0.35f)
+                        )
+                    )
+                )
         )
         content()
     }

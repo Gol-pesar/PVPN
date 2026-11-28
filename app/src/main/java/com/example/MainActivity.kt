@@ -17,6 +17,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,9 +28,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -46,6 +51,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,15 +61,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -89,6 +100,7 @@ import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.LeopardBackdrop
 import com.example.ui.theme.PalangTheme
 import com.example.vpn.WorkerVpnService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -104,6 +116,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbar = remember { SnackbarHostState() }
     val uiScope = rememberCoroutineScope()
@@ -113,6 +126,11 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val stats by vm.stats.collectAsState()
     val logs by vm.logs.collectAsState()
     val isPinging by vm.isPinging.collectAsState()
+    val configLatencies by vm.configLatencies.collectAsState()
+    val isTestingAllLatencies by vm.isTestingAllLatencies.collectAsState()
+    val geoLocation by vm.geoLocation.collectAsState()
+    val isTestingGeo by vm.isTestingGeo.collectAsState()
+    val geoError by vm.geoError.collectAsState()
     val availableUpdate by vm.availableUpdate.collectAsState()
     val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
     val updateStatusMsg by vm.updateStatusMsg.collectAsState()
@@ -124,6 +142,15 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
         ThemePref.DARK -> true
         ThemePref.LIGHT -> false
         ThemePref.SYSTEM -> isSystemInDarkTheme()
+    }
+
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !isDark
+            controller.isAppearanceLightNavigationBars = !isDark
+        }
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -216,24 +243,42 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column {
-                                Text(
-                                    text = strings.brandTitle,
-                                    style = MaterialTheme.typography.displaySmall.copy(
-                                        fontFamily = DisplayFont,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onBackground
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_palang_logo_fg),
+                                    contentDescription = strings.brandTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
                                 )
-                                Text(
-                                    text = strings.brandSubtitle,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = DisplayFont,
-                                        letterSpacing = 3.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
+                                Column {
+                                    Text(
+                                        text = strings.brandTitle,
+                                        style = MaterialTheme.typography.headlineSmall.copy(
+                                            fontFamily = DisplayFont,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Text(
+                                        text = strings.brandSubtitle,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = DisplayFont,
+                                            letterSpacing = 2.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -246,13 +291,18 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+                                val (themeIcon, themeDesc) = when (settings.themePref) {
+                                    ThemePref.SYSTEM -> Icons.Filled.BrightnessAuto to strings.themeSystemDesc
+                                    ThemePref.DARK -> Icons.Filled.DarkMode to strings.themeDarkDesc
+                                    ThemePref.LIGHT -> Icons.Filled.LightMode to strings.themeLightDesc
+                                }
                                 IconButton(
                                     onClick = { vm.cycleTheme() },
                                     modifier = Modifier.testTag("toggle_theme_button")
                                 ) {
                                     Icon(
-                                        imageVector = if (isDark) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                        contentDescription = "Theme",
+                                        imageVector = themeIcon,
+                                        contentDescription = themeDesc,
                                         tint = MaterialTheme.colorScheme.secondary
                                     )
                                 }
@@ -295,18 +345,32 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                         when (selectedTab) {
                             0 -> HomeScreen(
                                 isDark = isDark,
+                                lang = settings.lang,
                                 strings = strings,
                                 vpnState = vpnState,
                                 stats = stats,
                                 activeProfile = settings.activeProfile,
                                 tunnelMode = settings.tunnelMode,
                                 isPinging = isPinging,
+                                geoLocation = geoLocation,
+                                isTestingGeo = isTestingGeo,
+                                geoError = geoError,
                                 batteryExempt = batteryExempt,
                                 availableUpdate = availableUpdate,
                                 updateDismissed = updateDismissed,
                                 onToggleConnect = onToggleConnect,
                                 onSelectMode = { vm.setTunnelMode(it) },
+                                onToggleUseCleanIp = { enabled ->
+                                    vm.setActiveProfileUseCleanIp(enabled)
+                                    if (vpnState is VpnState.Connected) {
+                                        uiScope.launch {
+                                            delay(200L)
+                                            startServiceNow()
+                                        }
+                                    }
+                                },
                                 onTestPing = { vm.testActiveProfileLatency() },
+                                onTestGeoLocation = { vm.testConnectionLocation() },
                                 onRequestBatteryExempt = {
                                     runCatching { batteryLauncher.launch(buildBatteryExemptionIntent(context)) }
                                 },
@@ -328,9 +392,12 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                             )
 
                             1 -> ConfigsScreen(
+                                isDark = isDark,
                                 strings = strings,
                                 profiles = settings.profiles,
                                 activeProfileId = settings.activeProfile?.id.orEmpty(),
+                                configLatencies = configLatencies,
+                                isTestingAllLatencies = isTestingAllLatencies,
                                 perAppMode = settings.perAppMode,
                                 perAppCount = settings.perAppPackages.size,
                                 isCheckingUpdate = isCheckingUpdate,
@@ -338,6 +405,8 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 onSelectProfile = { vm.selectProfile(it) },
                                 onSaveProfile = { vm.saveProfile(it) },
                                 onDeleteProfile = { vm.deleteProfile(it) },
+                                onTestConfigLatency = { vm.testConfigRealDelay(it) },
+                                onTestAllLatencies = { vm.testAllConfigsRealDelay() },
                                 onImportClipboard = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()

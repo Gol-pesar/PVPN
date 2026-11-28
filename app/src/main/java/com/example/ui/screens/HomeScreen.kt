@@ -1,21 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,20 +25,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,13 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -78,7 +65,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
+import com.example.model.GeoLocationInfo
 import com.example.model.TunnelMode
 import com.example.model.VpnProfile
 import com.example.model.VpnState
@@ -99,18 +88,24 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     isDark: Boolean,
+    lang: AppLang,
     strings: AppStrings,
     vpnState: VpnState,
     stats: VpnStats,
     activeProfile: VpnProfile?,
     tunnelMode: TunnelMode,
     isPinging: Boolean,
+    geoLocation: GeoLocationInfo?,
+    isTestingGeo: Boolean,
+    geoError: String?,
     batteryExempt: Boolean,
     availableUpdate: AppUpdateInfo?,
     updateDismissed: Boolean,
     onToggleConnect: () -> Unit,
     onSelectMode: (TunnelMode) -> Unit,
+    onToggleUseCleanIp: (Boolean) -> Unit,
     onTestPing: () -> Unit,
+    onTestGeoLocation: () -> Unit,
     onRequestBatteryExempt: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onDismissUpdate: () -> Unit,
@@ -131,7 +126,7 @@ fun HomeScreen(
             is VpnState.Error -> errorAccent
             is VpnState.Disconnected -> idleAccent
         },
-        animationSpec = tween(400),
+        animationSpec = tween(350),
         label = "palang_accent"
     )
 
@@ -147,6 +142,9 @@ fun HomeScreen(
     } else {
         0L
     }
+
+    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.90f else 0.94f)
+    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.65f else 0.55f)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -177,75 +175,84 @@ fun HomeScreen(
                 )
             }
 
-            // Status pill
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = accentColor.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(9.dp)
-                            .clip(CircleShape)
-                            .background(accentColor)
-                    )
-                    Text(
-                        text = when (vpnState) {
-                            is VpnState.Connected -> strings.statusConnected
-                            is VpnState.Connecting -> strings.statusConnecting
-                            is VpnState.Error -> strings.statusError
-                            is VpnState.Disconnected -> strings.statusDisconnected
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accentColor
-                    )
-                }
-            }
-
-            // Power Button
-            PalangPowerOrb(
-                isConnected = isConnected,
-                isConnecting = isConnecting,
+            // Executive Full-Width Connection Control Bar
+            ConnectionControlBar(
+                isDark = isDark,
+                vpnState = vpnState,
+                elapsedSec = elapsedSec,
                 accentColor = accentColor,
+                connectedAccent = connectedAccent,
+                errorAccent = errorAccent,
+                strings = strings,
                 onClick = onToggleConnect
             )
 
-            // Timer / hint
-            if (isConnected) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            // Connection Geo-Location Bar (Globe Icon + Country Flag Emoji & Name)
+            GeoLocationCard(
+                lang = lang,
+                strings = strings,
+                geoLocation = geoLocation,
+                isTestingGeo = isTestingGeo,
+                geoError = geoError,
+                canTest = isConnected || activeProfile != null,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                errorAccent = errorAccent,
+                onTestGeo = onTestGeoLocation
+            )
+
+            // Clean IP Toggle Directly on Home Screen + Slow-Speed Hint
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = BorderStroke(1.dp, cardBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Dns,
+                                contentDescription = strings.cleanIpToggleTitle,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = strings.cleanIpToggleTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Switch(
+                            checked = activeProfile?.useCleanIp == true,
+                            enabled = activeProfile != null,
+                            onCheckedChange = onToggleUseCleanIp,
+                            modifier = Modifier.testTag("home_clean_ip_switch")
+                        )
+                    }
                     Text(
-                        text = formatDuration(elapsedSec),
-                        style = MaterialTheme.typography.displaySmall.copy(
-                            fontFamily = MonoFont,
-                            fontSize = 26.sp
-                        ),
-                        color = connectedAccent
+                        text = strings.cleanIpSlowHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    text = strings.tapToDisconnect,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                val hint = when (vpnState) {
-                    is VpnState.Connecting -> strings.connectingHint
-                    is VpnState.Error -> vpnState.message
-                    else -> strings.tapToConnect
-                }
-                Text(
-                    text = hint,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (vpnState is VpnState.Error) errorAccent else MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
 
-            // Tunnel Mode Toggle
+            // Tunnel Mode Selector
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -285,7 +292,9 @@ fun HomeScreen(
                     iconTint = connectedAccent,
                     title = strings.downloadLabel,
                     speedText = "${formatBytes(stats.rxBps)}/s",
-                    totalText = formatBytes(stats.rxBytes)
+                    totalText = formatBytes(stats.rxBytes),
+                    cardBg = cardBg,
+                    cardBorder = cardBorder
                 )
                 MetricCard(
                     modifier = Modifier.weight(1f),
@@ -293,18 +302,18 @@ fun HomeScreen(
                     iconTint = MaterialTheme.colorScheme.secondary,
                     title = strings.uploadLabel,
                     speedText = "${formatBytes(stats.txBps)}/s",
-                    totalText = formatBytes(stats.txBytes)
+                    totalText = formatBytes(stats.txBytes),
+                    cardBg = cardBg,
+                    cardBorder = cardBorder
                 )
             }
 
-            // Latency & Flows Card
+            // Real Delay & Flows Card
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = BorderStroke(1.dp, cardBorder)
             ) {
                 Row(
                     modifier = Modifier
@@ -320,12 +329,12 @@ fun HomeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Speed,
-                            contentDescription = strings.pingLabel,
+                            contentDescription = strings.realDelayLabel,
                             tint = MaterialTheme.colorScheme.secondary
                         )
                         Column {
                             Text(
-                                text = strings.pingLabel,
+                                text = strings.realDelayLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -358,7 +367,7 @@ fun HomeScreen(
                             Spacer(Modifier.width(6.dp))
                             Text(strings.testingPing, style = MaterialTheme.typography.labelMedium)
                         } else {
-                            Text(strings.testPingAction)
+                            Text(strings.testRealDelayAction)
                         }
                     }
                 }
@@ -371,10 +380,8 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .testTag("active_config_card"),
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                ),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = BorderStroke(1.dp, cardBorder)
             ) {
                 Column(
                     modifier = Modifier
@@ -393,7 +400,7 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Public,
+                                imageVector = Icons.Filled.Tune,
                                 contentDescription = strings.activeConfigLabel,
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
@@ -438,6 +445,12 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    } else {
+                        Text(
+                            text = strings.noConfigBody,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -467,107 +480,326 @@ fun HomeScreen(
 }
 
 @Composable
-private fun PalangPowerOrb(
-    isConnected: Boolean,
-    isConnecting: Boolean,
+private fun ConnectionControlBar(
+    isDark: Boolean,
+    vpnState: VpnState,
+    elapsedSec: Long,
     accentColor: Color,
+    connectedAccent: Color,
+    errorAccent: Color,
+    strings: AppStrings,
     onClick: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "orb_transition")
-    val rotation by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = if (isConnecting) 1500 else if (isConnected) 6500 else 13000,
-                easing = LinearEasing
-            ),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "orb_rot"
-    )
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.93f,
-        targetValue = 1.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isConnecting) 900 else 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "orb_pulse"
-    )
-    val coreScale by animateFloatAsState(
-        targetValue = if (isConnected) 1.03f else 1.0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "orb_scale"
-    )
+    val isConnected = vpnState is VpnState.Connected
+    val isConnecting = vpnState is VpnState.Connecting
 
-    val surfaceColor = MaterialTheme.colorScheme.surface
-    val surfaceHighColor = MaterialTheme.colorScheme.surfaceVariant
+    val barContainer = when {
+        isConnected -> MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.94f else 0.98f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.92f else 0.96f)
+    }
+    val borderColor = when {
+        isConnected || isConnecting || vpnState is VpnState.Error -> accentColor.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.70f)
+    }
 
-    Box(
-        modifier = Modifier.size(204.dp),
-        contentAlignment = Alignment.Center
+    Card(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 82.dp)
+            .testTag("vpn_connect_button"),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = barContainer),
+        border = BorderStroke(if (isConnected) 1.5.dp else 1.dp, borderColor)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val outerR = (size.minDimension / 2f) - 10.dp.toPx()
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = if (isConnected) 0.28f else 0.14f),
-                        Color.Transparent
-                    ),
-                    center = center,
-                    radius = outerR * pulse
-                ),
-                radius = outerR * pulse,
-                center = center
-            )
-            drawCircle(
-                color = accentColor.copy(alpha = 0.22f),
-                radius = outerR,
-                center = center,
-                style = Stroke(width = 1.5.dp.toPx())
-            )
-            drawArc(
-                color = accentColor,
-                startAngle = rotation,
-                sweepAngle = if (isConnecting) 210f else 120f,
-                useCenter = false,
-                topLeft = Offset(center.x - outerR, center.y - outerR),
-                size = Size(outerR * 2f, outerR * 2f),
-                style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-            )
-        }
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Status Emblem
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.5.dp,
+                            color = accentColor
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isConnected) Icons.Filled.Shield else Icons.Filled.PowerSettingsNew,
+                            contentDescription = if (isConnected) strings.disconnectAction else strings.connectAction,
+                            tint = accentColor,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
 
-        Box(
-            modifier = Modifier
-                .size(138.dp)
-                .scale(coreScale)
-                .clip(CircleShape)
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(surfaceHighColor, surfaceColor)
-                    )
-                )
-                .border(2.dp, accentColor, CircleShape)
-                .clickable(onClick = onClick)
-                .testTag("vpn_connect_button"),
-            contentAlignment = Alignment.Center
-        ) {
+                // Status & Live Timer / Hint
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accentColor)
+                        )
+                        Text(
+                            text = when (vpnState) {
+                                is VpnState.Connected -> strings.statusConnected
+                                is VpnState.Connecting -> strings.statusConnecting
+                                is VpnState.Error -> strings.statusError
+                                is VpnState.Disconnected -> strings.statusDisconnected
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (isConnected) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = formatDuration(elapsedSec),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = MonoFont,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 1.sp
+                                ),
+                                color = connectedAccent,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        val subtitle = when (vpnState) {
+                            is VpnState.Connecting -> strings.connectingHint
+                            is VpnState.Error -> vpnState.message
+                            else -> strings.tapToConnect
+                        }
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (vpnState is VpnState.Error) errorAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Action Pill
+                val pillBg = when {
+                    isConnected -> errorAccent.copy(alpha = if (isDark) 0.22f else 0.12f)
+                    isConnecting -> accentColor.copy(alpha = 0.16f)
+                    else -> MaterialTheme.colorScheme.primary
+                }
+                val pillFg = when {
+                    isConnected -> errorAccent
+                    isConnecting -> accentColor
+                    else -> MaterialTheme.colorScheme.onPrimary
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = pillBg
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PowerSettingsNew,
+                            contentDescription = null,
+                            tint = pillFg,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = when {
+                                isConnected -> strings.disconnectAction
+                                isConnecting -> strings.cancelConnectAction
+                                else -> strings.connectAction
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = pillFg
+                        )
+                    }
+                }
+            }
+
             if (isConnecting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(50.dp),
-                    strokeWidth = 4.dp,
-                    color = accentColor
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = accentColor,
+                    trackColor = accentColor.copy(alpha = 0.18f)
                 )
-            } else {
-                Icon(
-                    imageVector = Icons.Filled.PowerSettingsNew,
-                    contentDescription = if (isConnected) "Disconnect" else "Connect",
-                    tint = accentColor,
-                    modifier = Modifier.size(54.dp)
+            } else if (isConnected) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(connectedAccent.copy(alpha = 0.85f))
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeoLocationCard(
+    lang: AppLang,
+    strings: AppStrings,
+    geoLocation: GeoLocationInfo?,
+    isTestingGeo: Boolean,
+    geoError: String?,
+    canTest: Boolean,
+    cardBg: Color,
+    cardBorder: Color,
+    errorAccent: Color,
+    onTestGeo: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        border = BorderStroke(1.dp, cardBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Country Flag Emoji Badge
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center
+            ) {
+                if (geoLocation != null) {
+                    Text(
+                        text = geoLocation.flagEmoji,
+                        fontSize = 24.sp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Public,
+                        contentDescription = strings.geoLocationTitle,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = strings.geoLocationTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                when {
+                    isTestingGeo -> {
+                        Text(
+                            text = strings.geoTesting,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    geoLocation != null -> {
+                        Text(
+                            text = "${geoLocation.flagEmoji} ${geoLocation.displayCountry(lang)}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val meta = buildString {
+                            if (geoLocation.city.isNotBlank()) append(geoLocation.city)
+                            if (geoLocation.ip.isNotBlank()) {
+                                if (isNotEmpty()) append(" • ")
+                                append(geoLocation.ip)
+                            }
+                        }
+                        if (meta.isNotEmpty()) {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    geoError != null -> {
+                        Text(
+                            text = strings.geoFailed,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = errorAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = strings.geoTapToTest,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Globe Icon Action Button (48dp touch target)
+            FilledTonalIconButton(
+                onClick = onTestGeo,
+                enabled = canTest && !isTestingGeo,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("geo_location_test_button")
+            ) {
+                if (isTestingGeo) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Public,
+                        contentDescription = strings.geoTestButtonDesc,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -580,15 +812,15 @@ private fun MetricCard(
     title: String,
     speedText: String,
     totalText: String,
+    cardBg: Color,
+    cardBorder: Color,
     modifier: Modifier = Modifier
 ) {
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        border = BorderStroke(1.dp, cardBorder)
     ) {
         Column(
             modifier = Modifier

@@ -195,14 +195,22 @@ class AmirEngineTest {
         assertEquals(32_768, AmirProtocol.UPLOAD_CHUNK)
         assertEquals(131_072, AmirProtocol.STREAM_BUFFER)
 
-        val defaultProfile = VpnProfile.DEFAULT_FROM_SPEC
+        val sampleProfile = VpnProfile(
+            name = "Test Profile",
+            uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd",
+            workerHost = "example.workers.dev",
+            workerUrl = "wss://example.workers.dev/",
+            cleanIp = VpnProfile.DEFAULT_CLEAN_IP,
+            useCleanIp = true,
+            subprotocol = VpnProfile.DEFAULT_SUBPROTO
+        )
         assertEquals(
             listOf("172.67.70.244", "104.16.132.229", "104.17.70.14", "188.114.96.1"),
-            defaultProfile.cleanIpList
+            sampleProfile.cleanIpList
         )
         assertEquals(
             listOf("chat.v2", "chat", "superchat", "echo"),
-            defaultProfile.subprotocolList
+            sampleProfile.subprotocolList
         )
 
         repeat(100) {
@@ -211,10 +219,49 @@ class AmirEngineTest {
         }
 
         // ACK with extra trailing bytes (>= 16 bytes) must still validate first 16 bytes
-        val key = AmirProtocol.deriveKey(defaultProfile.uuid, ByteArray(16) { it.toByte() })
+        val key = AmirProtocol.deriveKey(sampleProfile.uuid, ByteArray(16) { it.toByte() })
         val okMac = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8)).copyOfRange(0, 16)
         val wireAckExtended = AmirProtocol.xorCopy(okMac, 0, 16, key) + byteArrayOf(0x11, 0x22, 0x33)
         assertTrue(AmirProtocol.verifyAck(wireAckExtended, key))
+    }
+
+    @Test
+    fun `defaults use system theme and empty profile list`() {
+        assertEquals(com.example.model.ThemePref.SYSTEM, com.example.model.ThemePref.fromId(null))
+        assertEquals(com.example.model.ThemePref.SYSTEM, com.example.model.ThemePref.fromId("unknown"))
+
+        val defaults = com.example.data.StoredSettings()
+        assertTrue(defaults.profiles.isEmpty())
+        assertEquals(null, defaults.activeProfile)
+        assertEquals(com.example.model.ThemePref.SYSTEM, defaults.themePref)
+    }
+
+    @Test
+    fun `tunnelDiagnostics converts country codes to flags and parses geo json responses`() {
+        assertEquals("🇩🇪", com.example.vpn.TunnelDiagnostics.countryCodeToFlagEmoji("DE"))
+        assertEquals("🇺🇸", com.example.vpn.TunnelDiagnostics.countryCodeToFlagEmoji("us"))
+        assertEquals("🇳🇱", com.example.vpn.TunnelDiagnostics.countryCodeToFlagEmoji("NL"))
+        assertEquals("🇮🇷", com.example.vpn.TunnelDiagnostics.countryCodeToFlagEmoji("IR"))
+        assertEquals("🌐", com.example.vpn.TunnelDiagnostics.countryCodeToFlagEmoji("invalid"))
+
+        val ipApiJson = """{"status":"success","country":"Germany","countryCode":"DE","city":"Frankfurt","query":"104.28.10.1"}"""
+        val de = com.example.vpn.TunnelDiagnostics.parseGeoJson(ipApiJson)
+        assertNotNull(de)
+        assertEquals("DE", de!!.countryCode)
+        assertEquals("🇩🇪", de.flagEmoji)
+        assertEquals("آلمان", de.displayCountry(com.example.model.AppLang.FA))
+        assertEquals("Germany", de.displayCountry(com.example.model.AppLang.EN))
+        assertEquals("Frankfurt", de.city)
+        assertEquals("104.28.10.1", de.ip)
+
+        val ipWhoJson = """{"success":true,"ip":"185.10.20.30","country":"Netherlands","country_code":"NL","city":"Amsterdam"}"""
+        val nl = com.example.vpn.TunnelDiagnostics.parseGeoJson(ipWhoJson)
+        assertNotNull(nl)
+        assertEquals("NL", nl!!.countryCode)
+        assertEquals("🇳🇱", nl.flagEmoji)
+        assertEquals("هلند", nl.displayCountry(com.example.model.AppLang.FA))
+        assertEquals("Amsterdam", nl.city)
+        assertEquals("185.10.20.30", nl.ip)
     }
 
     @Test

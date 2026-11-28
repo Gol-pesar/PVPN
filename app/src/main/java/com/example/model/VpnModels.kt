@@ -27,7 +27,7 @@ enum class ThemePref(val id: String) {
     DARK("dark");
 
     companion object {
-        fun fromId(id: String?): ThemePref = entries.firstOrNull { it.id == id } ?: LIGHT
+        fun fromId(id: String?): ThemePref = entries.firstOrNull { it.id == id } ?: SYSTEM
     }
 }
 
@@ -75,19 +75,7 @@ data class VpnProfile(
         val DEFAULT_CLEAN_IP = DEFAULT_CLEAN_IPS.joinToString(", ")
         val DEFAULT_SUBPROTO = DEFAULT_SUBPROTOS.joinToString(", ")
         const val DEFAULT_DNS = "1.1.1.1"
-
-        val DEFAULT_FROM_SPEC = VpnProfile(
-            id = "palang-default-amir",
-            name = "PalaNG Main",
-            uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd",
-            workerHost = "twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev",
-            workerUrl = "wss://twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev/",
-            cleanIp = DEFAULT_CLEAN_IP,
-            useCleanIp = true,
-            socksPort = DEFAULT_SOCKS_PORT,
-            subprotocol = DEFAULT_SUBPROTO,
-            dnsServer = DEFAULT_DNS
-        )
+        const val LEGACY_DEFAULT_ID = "palang-default-amir"
     }
 }
 
@@ -118,6 +106,25 @@ data class PingResult(
     val viaCleanIp: Boolean,
     val endpoint: String
 )
+
+sealed interface ConfigLatencyState {
+    data object Idle : ConfigLatencyState
+    data object Testing : ConfigLatencyState
+    data class Success(val latencyMs: Long) : ConfigLatencyState
+    data class Failed(val reason: String) : ConfigLatencyState
+}
+
+data class GeoLocationInfo(
+    val countryCode: String,
+    val countryNameEn: String,
+    val countryNameFa: String,
+    val flagEmoji: String,
+    val city: String = "",
+    val ip: String = ""
+) {
+    fun displayCountry(lang: AppLang): String =
+        if (lang == AppLang.FA) countryNameFa.ifBlank { countryNameEn } else countryNameEn.ifBlank { countryNameFa }
+}
 
 data class VpnStats(
     val rxBytes: Long = 0L,
