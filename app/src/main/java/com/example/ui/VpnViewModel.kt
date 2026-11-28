@@ -109,8 +109,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         _isPinging.value = true
         viewModelScope.launch {
             if (RustCoreBridge.isAvailable) {
-                val routeLabel = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) {
-                    "${profile.cleanIp.trim()} (Rust)"
+                val cleanIps = profile.cleanIpList
+                val routeLabel = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
+                    val ipSummary = if (cleanIps.size > 1) "${cleanIps.size} Clean IPs" else cleanIps.first()
+                    "$ipSummary (Rust)"
                 } else {
                     "${profile.workerHost} (Rust)"
                 }
@@ -123,7 +125,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                             workerUrl = profile.workerUrl,
                             cleanIp = profile.cleanIp,
                             useCleanIp = profile.useCleanIp,
-                            subprotocol = AmirProtocol.SUBPROTOCOL
+                            subprotocol = profile.subprotocol
                         )
                     }.getOrDefault(-1L)
                 }

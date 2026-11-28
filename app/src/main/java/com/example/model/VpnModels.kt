@@ -52,9 +52,28 @@ data class VpnProfile(
     val subprotocol: String = DEFAULT_SUBPROTO,
     val dnsServer: String = DEFAULT_DNS
 ) {
+    val cleanIpList: List<String>
+        get() = cleanIp.split(',', ';', '\n', '\r', ' ')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    val subprotocolList: List<String>
+        get() = subprotocol.split(',', ';', '\n', '\r')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .ifEmpty { DEFAULT_SUBPROTOS }
+
     companion object {
         const val DEFAULT_SOCKS_PORT = 40446
-        const val DEFAULT_SUBPROTO = "chat.v2"
+        val DEFAULT_CLEAN_IPS = listOf(
+            "172.67.70.244",
+            "104.16.132.229",
+            "104.17.70.14",
+            "188.114.96.1"
+        )
+        val DEFAULT_SUBPROTOS = listOf("chat.v2", "chat", "superchat", "echo")
+        val DEFAULT_CLEAN_IP = DEFAULT_CLEAN_IPS.joinToString(", ")
+        val DEFAULT_SUBPROTO = DEFAULT_SUBPROTOS.joinToString(", ")
         const val DEFAULT_DNS = "1.1.1.1"
 
         val DEFAULT_FROM_SPEC = VpnProfile(
@@ -63,7 +82,7 @@ data class VpnProfile(
             uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd",
             workerHost = "twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev",
             workerUrl = "wss://twilight-dream-9e3c.aliahmadiphotoofficial.workers.dev/",
-            cleanIp = "172.67.70.244",
+            cleanIp = DEFAULT_CLEAN_IP,
             useCleanIp = true,
             socksPort = DEFAULT_SOCKS_PORT,
             subprotocol = DEFAULT_SUBPROTO,

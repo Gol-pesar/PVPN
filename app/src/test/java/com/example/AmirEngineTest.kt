@@ -187,11 +187,34 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `tunnel engine defaults match MTU 1500, 64KB MAX_CHUNK, and 32KB UPLOAD_CHUNK`() {
+    fun `tunnel engine defaults match MTU 1500, 32-64KB randomized chunks, 128KB stream buffer, and multi-IP and subproto pools`() {
         assertEquals("1.1.1.1", VpnProfile.DEFAULT_DNS)
         assertEquals(1500, com.example.vpn.TunBridge.TUN_MTU)
+        assertEquals(32_768, AmirProtocol.MIN_CHUNK)
         assertEquals(65_536, AmirProtocol.MAX_CHUNK)
         assertEquals(32_768, AmirProtocol.UPLOAD_CHUNK)
+        assertEquals(131_072, AmirProtocol.STREAM_BUFFER)
+
+        val defaultProfile = VpnProfile.DEFAULT_FROM_SPEC
+        assertEquals(
+            listOf("172.67.70.244", "104.16.132.229", "104.17.70.14", "188.114.96.1"),
+            defaultProfile.cleanIpList
+        )
+        assertEquals(
+            listOf("chat.v2", "chat", "superchat", "echo"),
+            defaultProfile.subprotocolList
+        )
+
+        repeat(100) {
+            val chunk = AmirProtocol.randomChunkSize()
+            assertTrue("chunk $chunk out of [32768, 65536]", chunk in 32_768..65_536)
+        }
+
+        // ACK with extra trailing bytes (>= 16 bytes) must still validate first 16 bytes
+        val key = AmirProtocol.deriveKey(defaultProfile.uuid, ByteArray(16) { it.toByte() })
+        val okMac = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8)).copyOfRange(0, 16)
+        val wireAckExtended = AmirProtocol.xorCopy(okMac, 0, 16, key) + byteArrayOf(0x11, 0x22, 0x33)
+        assertTrue(AmirProtocol.verifyAck(wireAckExtended, key))
     }
 
     @Test

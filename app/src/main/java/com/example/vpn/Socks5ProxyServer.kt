@@ -30,7 +30,7 @@ class Socks5ProxyServer(
 ) {
     companion object {
         private const val HANDSHAKE_TIMEOUT_MS = 5_000
-        private const val LOCAL_BUF_BYTES = 65_536
+        private const val LOCAL_BUF_BYTES = AmirProtocol.STREAM_BUFFER
     }
 
     private var serverSocket: ServerSocket? = null
@@ -112,12 +112,13 @@ class Socks5ProxyServer(
 
             val downDone = CountDownLatch(1)
 
-            // Upstream: local TCP -> AMIR WebSocket (32 KB frames; never closes WS on client TCP FIN!)
+            // Upstream: local TCP -> AMIR WebSocket (randomized 32-64 KB frames; never closes WS on client TCP FIN!)
             val upFuture = pool.submit {
-                val buf = ByteArray(AmirProtocol.UPLOAD_CHUNK)
+                val buf = ByteArray(AmirProtocol.MAX_CHUNK)
                 try {
                     while (running.get() && activeSession.isOpen) {
-                        val n = rawIn.read(buf)
+                        val targetLen = AmirProtocol.randomChunkSize()
+                        val n = rawIn.read(buf, 0, targetLen)
                         if (n <= 0) {
                             // Client TCP half-closed (FIN) — keep WS open so server's HTTP 200 OK arrives!
                             break

@@ -506,16 +506,17 @@ class TunBridge(
                 session.amirSession = ws
             }
 
-            // Upstream writer: direct TUN -> AMIR WS with 32 KB coalescing & true end-to-end TCP window
+            // Upstream writer: direct TUN -> AMIR WS with randomized 32-64 KB coalescing & true end-to-end TCP window
             session.writerFuture = pool.submit {
-                val batchBuf = ByteArrayOutputStream(UPSTREAM_COALESCE_BYTES)
+                val batchBuf = ByteArrayOutputStream(AmirProtocol.MAX_CHUNK)
                 try {
                     if (initialPayload != null) {
                         batchBuf.reset()
                         batchBuf.write(initialPayload)
                         var taken = initialPayload.size
                         var sawClose = false
-                        while (batchBuf.size() < UPSTREAM_COALESCE_BYTES) {
+                        val targetChunk = AmirProtocol.randomChunkSize()
+                        while (batchBuf.size() < targetChunk) {
                             val next = session.upstreamQueue.poll() ?: break
                             if (next.isEmpty() && session.upstreamClosed.get()) {
                                 sawClose = true
@@ -555,7 +556,8 @@ class TunBridge(
                             batchBuf.write(second)
                             taken += second.size
                             var sawClose = false
-                            while (batchBuf.size() < UPSTREAM_COALESCE_BYTES) {
+                            val targetChunk = AmirProtocol.randomChunkSize()
+                            while (batchBuf.size() < targetChunk) {
                                 val next = session.upstreamQueue.poll() ?: break
                                 if (next.isEmpty() && session.upstreamClosed.get()) {
                                     sawClose = true

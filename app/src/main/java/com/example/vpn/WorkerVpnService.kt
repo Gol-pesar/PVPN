@@ -191,8 +191,10 @@ class WorkerVpnService : VpnService() {
             "Starting Native Rust Core (libpalang_rust.so) -> ${profile.workerHost}"
         )
 
-        val routeLabel = if (profile.useCleanIp && profile.cleanIp.isNotBlank()) {
-            "${profile.cleanIp.trim()} (Rust)"
+        val cleanIps = profile.cleanIpList
+        val routeLabel = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
+            val ipSummary = if (cleanIps.size > 1) "${cleanIps.size} Clean IPs" else cleanIps.first()
+            "$ipSummary (Rust)"
         } else {
             "${profile.workerHost} (Rust)"
         }
@@ -205,7 +207,7 @@ class WorkerVpnService : VpnService() {
                 workerUrl = profile.workerUrl,
                 cleanIp = profile.cleanIp,
                 useCleanIp = profile.useCleanIp,
-                subprotocol = AmirProtocol.SUBPROTOCOL
+                subprotocol = profile.subprotocol
             )
         } catch (e: Throwable) {
             VpnStateStore.log(LogLevel.ERROR, "RUST", e.message ?: "Rust ping failed")
@@ -244,7 +246,7 @@ class WorkerVpnService : VpnService() {
                 cleanIp = profile.cleanIp,
                 useCleanIp = profile.useCleanIp,
                 socksPort = profile.socksPort,
-                subprotocol = AmirProtocol.SUBPROTOCOL
+                subprotocol = profile.subprotocol
             )
             if (startResult != "OK") {
                 throw IllegalStateException("Rust core start failed: $startResult")

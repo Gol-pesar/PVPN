@@ -1,4 +1,4 @@
-use crate::amir::{AmirConfig, AmirDialer, CoreStats, TunnelGuard, UPLOAD_CHUNK};
+use crate::amir::{random_chunk_size, AmirConfig, AmirDialer, CoreStats, TunnelGuard};
 use crate::packet::{
     self, build_icmp_port_unreachable, build_tcp_packet, build_udp_packet, ip_to_string,
     is_private_or_poisoned_ip, parse_ipv4, parse_tcp, parse_udp, seq_diff, TcpPacket, UdpPacket,
@@ -691,7 +691,8 @@ impl TunEngine {
         let mut up = tokio::spawn(async move {
             if let Some(first) = initial_payload {
                 let mut batch = first;
-                while batch.len() < UPLOAD_CHUNK {
+                let target_chunk = random_chunk_size();
+                while batch.len() < target_chunk {
                     match up_rx.try_recv() {
                         Ok(more) => batch.extend_from_slice(&more),
                         Err(_) => break,
@@ -710,7 +711,8 @@ impl TunEngine {
                 if !eng_up.running.load(Ordering::Relaxed) {
                     break;
                 }
-                while batch.len() < UPLOAD_CHUNK {
+                let target_chunk = random_chunk_size();
+                while batch.len() < target_chunk {
                     match up_rx.try_recv() {
                         Ok(more) => batch.extend_from_slice(&more),
                         Err(_) => break,

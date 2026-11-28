@@ -4,6 +4,7 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ThreadLocalRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -12,18 +13,24 @@ import javax.crypto.spec.SecretKeySpec
  * - Key: UUID[i % len] ^ nonce[i] (16 bytes)
  * - Init frame: nonce(16) || XOR(body, key) || HMAC-SHA256(key, enc)[0..8]
  * - ACK: XOR(ack[0..16], key) == HMAC-SHA256(key, "OK")[0..16]
- * - Data frames: per-frame XOR with repeating 16-byte key starting at offset 0
+ * - Data frames: randomized 32-64 KB chunks with per-frame XOR
  */
 object AmirProtocol {
-    const val MAX_CHUNK = 65_536 // 64 KB I/O buffer (optimal mobile latency + throughput)
-    const val UPLOAD_CHUNK = 32_768 // 32 KB WS upload frame (prevents Cloudflare Worker & uplink stalls)
+    const val MIN_CHUNK = 32_768 // 32 KB min WS frame
+    const val MAX_CHUNK = 65_536 // 64 KB max WS frame
+    const val UPLOAD_CHUNK = MIN_CHUNK
+    const val STREAM_BUFFER = MAX_CHUNK * 2 // 128 KB stream buffer
     const val SUBPROTOCOL = "chat.v2"
+    val SUBPROTOCOLS = listOf("chat.v2", "chat", "superchat", "echo")
     const val NONCE_SIZE = 16
     const val KEY_SIZE = 16
     const val INIT_TAG_SIZE = 8
     const val ACK_TAG_SIZE = 16
 
     private val secureRandom = SecureRandom()
+
+    fun randomChunkSize(): Int =
+        ThreadLocalRandom.current().nextInt(MIN_CHUNK, MAX_CHUNK + 1)
 
     data class InitFrame(
         val payload: ByteArray,

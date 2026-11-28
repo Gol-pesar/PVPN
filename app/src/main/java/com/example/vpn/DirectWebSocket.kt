@@ -64,7 +64,7 @@ class DirectAmirSession(
         val end = offset + length
         while (pos < end) {
             if (closed.get()) return false
-            val chunkLen = minOf(AmirProtocol.UPLOAD_CHUNK, end - pos)
+            val chunkLen = minOf(AmirProtocol.randomChunkSize(), end - pos)
             try {
                 writeFrameLocked(
                     opcode = 0x2,
@@ -282,9 +282,9 @@ class DirectAmirDialer(
 ) {
     companion object {
         private const val CLEAN_CONNECT_TIMEOUT_MS = 5_000
-        private const val DIRECT_CONNECT_TIMEOUT_MS = 8_000
-        private const val ACK_TIMEOUT_MS = 8_000
-        private const val INPUT_BUFFER_BYTES = 65_536
+        private const val DIRECT_CONNECT_TIMEOUT_MS = 15_000
+        private const val ACK_TIMEOUT_MS = 10_000
+        private const val INPUT_BUFFER_BYTES = AmirProtocol.STREAM_BUFFER
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     }
 
@@ -310,11 +310,14 @@ class DirectAmirDialer(
                 append('?').append(uri.rawQuery)
             }
         }
-        val subproto = profile.subprotocol.trim().ifEmpty { VpnProfile.DEFAULT_SUBPROTO }
-        val cleanIp = profile.cleanIp.trim()
+        val rng = ThreadLocalRandom.current()
+        val subprotos = profile.subprotocolList
+        val subproto = subprotos[rng.nextInt(subprotos.size)]
+        val cleanIps = profile.cleanIpList
 
         var cleanError: Exception? = null
-        if (profile.useCleanIp && cleanIp.isNotEmpty()) {
+        if (profile.useCleanIp && cleanIps.isNotEmpty()) {
+            val cleanIp = cleanIps[rng.nextInt(cleanIps.size)]
             try {
                 return dialAndHandshake(
                     dialHost = cleanIp,

@@ -1,5 +1,5 @@
 use hmac::{Hmac, Mac};
-use rand::RngCore;
+use rand::{Rng, RngCore};
 use rustls::pki_types::ServerName;
 use sha2::Sha256;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -18,11 +18,24 @@ use url::Url;
 
 pub type HmacSha256 = Hmac<Sha256>;
 
-pub const MAX_CHUNK: usize = 65_536; // 64 KB I/O buffer (optimal mobile latency + throughput)
-pub const UPLOAD_CHUNK: usize = 32_768; // 32 KB WS upload frame (prevents Cloudflare Worker & uplink stalls)
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+pub const DEFAULT_CLEAN_IPS: &[&str] = &[
+    "172.67.70.244",
+    "104.16.132.229",
+    "104.17.70.14",
+    "188.114.96.1",
+];
+pub const DEFAULT_SUBPROTOS: &[&str] = &["chat.v2", "chat", "superchat", "echo"];
+pub const MIN_CHUNK: usize = 32_768; // 32 KB min WS frame
+pub const MAX_CHUNK: usize = 65_536; // 64 KB max WS frame
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const CLEAN_TIMEOUT: Duration = Duration::from_secs(5);
-pub const ACK_TIMEOUT: Duration = Duration::from_secs(8);
+pub const ACK_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[inline]
+pub fn random_chunk_size() -> usize {
+    let mut rng = rand::thread_rng();
+    rng.gen_range(MIN_CHUNK..=MAX_CHUNK)
+}
 
 #[derive(Clone, Debug)]
 pub struct AmirConfig {
@@ -33,6 +46,41 @@ pub struct AmirConfig {
     pub use_clean_ip: bool,
     pub socks_port: u16,
     pub subprotocol: String,
+}
+
+impl AmirConfig {
+    pub fn clean_ips(&self) -> Vec<IpAddr> {
+        let parsed: Vec<IpAddr> = self
+            .clean_ip
+            .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .filter_map(|s| s.parse::<IpAddr>().ok())
+            .collect();
+        if parsed.is_empty() && !self.clean_ip.trim().is_empty() {
+            DEFAULT_CLEAN_IPS
+                .iter()
+                .filter_map(|s| s.parse::<IpAddr>().ok())
+                .collect()
+        } else {
+            parsed
+        }
+    }
+
+    pub fn subprotocols(&self) -> Vec<String> {
+        let list: Vec<String> = self
+            .subprotocol
+            .split(|c: char| c == ',' || c == ';' || c == '\n' || c == '\r')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
+        if list.is_empty() {
+            DEFAULT_SUBPROTOS.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            list
+        }
+    }
 }
 
 #[derive(Default)]
@@ -147,16 +195,20 @@ pub fn derive_key(uuid: &str, nonce: &[u8; 16]) -> [u8; 16] {
     k
 }
 
-#[inline]
-pub fn xor_in_place(buf: &mut [u8], key: &[u8; 16]) {
-    let chunks = buf.chunks_exact_mut(16);
-    for chunk in chunks {
-        for i in 0..16 {
-            chunk[i] ^= key[i];
-        }
+#[inline(always)]
+pub fn xor_in_place(data: &mut [u8], key: &[u8; 16]) {
+    let k0 = u64::from_ne_bytes(key[0..8].try_into().unwrap());
+    let k1 = u64::from_ne_bytes(key[8..16].try_into().unwrap());
+
+    let mut chunks = data.chunks_exact_mut(16);
+    for chunk in &mut chunks {
+        let p0 = u64::from_ne_bytes(chunk[0..8].try_into().unwrap()) ^ k0;
+        let p1 = u64::from_ne_bytes(chunk[8..16].try_into().unwrap()) ^ k1;
+        chunk[0..8].copy_from_slice(&p0.to_ne_bytes());
+        chunk[8..16].copy_from_slice(&p1.to_ne_bytes());
     }
-    let rem_start = buf.len() & !15;
-    for (i, b) in buf[rem_start..].iter_mut().enumerate() {
+
+    for (i, b) in chunks.into_remainder().iter_mut().enumerate() {
         *b ^= key[i];
     }
 }
@@ -319,7 +371,8 @@ impl AmirWriter {
     pub async fn send_plaintext(&mut self, data: &[u8]) -> std::io::Result<()> {
         let mut pos = 0;
         while pos < data.len() {
-            let end = (pos + UPLOAD_CHUNK).min(data.len());
+            let target = random_chunk_size();
+            let end = (pos + target).min(data.len());
             self.write_frame(0x2, &data[pos..end], true).await?;
             pos = end;
         }
@@ -602,20 +655,24 @@ impl AmirDialer {
                 }
             }
         };
-        let subproto = if cfg.subprotocol.trim().is_empty() {
-            "chat.v2"
-        } else {
-            cfg.subprotocol.trim()
+        let subprotos = cfg.subprotocols();
+        let subproto = {
+            let mut rng = rand::thread_rng();
+            subprotos[rng.gen_range(0..subprotos.len())].clone()
         };
 
         let mut clean_err: Option<String> = None;
-        if cfg.use_clean_ip && !cfg.clean_ip.trim().is_empty() {
-            let clean = cfg.clean_ip.trim();
-            if let Ok(ip) = clean.parse::<IpAddr>() {
+        if cfg.use_clean_ip {
+            let clean_ips = cfg.clean_ips();
+            if !clean_ips.is_empty() {
+                let ip = {
+                    let mut rng = rand::thread_rng();
+                    clean_ips[rng.gen_range(0..clean_ips.len())]
+                };
                 let addr = SocketAddr::new(ip, port);
                 match tokio::time::timeout(
                     CLEAN_TIMEOUT,
-                    self.dial_ws_addr(addr, &path_and_query, &host, port, subproto, is_tls),
+                    self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
                 )
                 .await
                 {
@@ -639,7 +696,7 @@ impl AmirDialer {
         for addr in addrs {
             match tokio::time::timeout(
                 CONNECT_TIMEOUT,
-                self.dial_ws_addr(addr, &path_and_query, &host, port, subproto, is_tls),
+                self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
             )
             .await
             {

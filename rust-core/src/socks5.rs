@@ -1,4 +1,4 @@
-use crate::amir::{AmirConfig, AmirDialer, CoreStats, TunnelGuard, MAX_CHUNK, UPLOAD_CHUNK};
+use crate::amir::{random_chunk_size, AmirConfig, AmirDialer, CoreStats, TunnelGuard, MAX_CHUNK};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,14 +87,15 @@ async fn handle_client(
 
     let (mut ws_reader, mut ws_writer) = session.split();
     let (lr, lw) = local.into_split();
-    let mut buf_lr = BufReader::with_capacity(MAX_CHUNK, lr);
-    let mut buf_lw = BufWriter::with_capacity(MAX_CHUNK, lw);
+    let mut buf_lr = BufReader::with_capacity(MAX_CHUNK * 2, lr);
+    let mut buf_lw = BufWriter::with_capacity(MAX_CHUNK * 2, lw);
 
     let stats_up = Arc::clone(&stats);
     let mut up = tokio::spawn(async move {
-        let mut buf = vec![0u8; UPLOAD_CHUNK];
+        let mut buf = vec![0u8; MAX_CHUNK];
         loop {
-            match buf_lr.read(&mut buf).await {
+            let target_len = random_chunk_size();
+            match buf_lr.read(&mut buf[..target_len]).await {
                 Ok(0) => {
                     // Client TCP half-closed (FIN) — do NOT close WS yet so server response arrives!
                     break;

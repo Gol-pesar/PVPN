@@ -247,8 +247,13 @@ fun ConfigsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val cleanSummary = when {
+                                !profile.useCleanIp || profile.cleanIpList.isEmpty() -> "Direct"
+                                profile.cleanIpList.size > 1 -> "${profile.cleanIpList.size} Clean IPs"
+                                else -> profile.cleanIpList.first()
+                            }
                             Text(
-                                text = "Clean IP: ${profile.cleanIp.ifBlank { "Direct" }} • SOCKS5 :${profile.socksPort}",
+                                text = "Clean IP: $cleanSummary • SOCKS5 :${profile.socksPort}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -465,7 +470,8 @@ private fun ProfileEditorDialog(
                             useCleanIp = useCleanIp && cleanIp.isNotBlank(),
                             socksPort = socksPort.toIntOrNull()?.coerceIn(1024, 65535)
                                 ?: VpnProfile.DEFAULT_SOCKS_PORT,
-                            dnsServer = ""
+                            subprotocol = initial?.subprotocol ?: VpnProfile.DEFAULT_SUBPROTO,
+                            dnsServer = initial?.dnsServer ?: VpnProfile.DEFAULT_DNS
                         )
                     )
                 },

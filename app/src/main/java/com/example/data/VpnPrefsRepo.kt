@@ -177,17 +177,30 @@ class VpnPrefsRepo(private val context: Context) {
                     val url = obj.optString("workerUrl").trim()
                     val uuid = obj.optString("uuid").trim()
                     if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
+                    val id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
+                    val rawCleanIp = obj.optString("cleanIp").trim()
+                    val rawSubproto = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO }
+                    val migratedCleanIp = if (id == VpnProfile.DEFAULT_FROM_SPEC.id && rawCleanIp == "172.67.70.244") {
+                        VpnProfile.DEFAULT_CLEAN_IP
+                    } else {
+                        rawCleanIp
+                    }
+                    val migratedSubproto = if (id == VpnProfile.DEFAULT_FROM_SPEC.id && rawSubproto == "chat.v2") {
+                        VpnProfile.DEFAULT_SUBPROTO
+                    } else {
+                        rawSubproto
+                    }
                     add(
                         VpnProfile(
-                            id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            id = id,
                             name = obj.optString("name").ifBlank { "AMIR Config" },
                             uuid = uuid,
                             workerHost = host.ifEmpty { com.example.model.AmirConfigCodec.extractHost(url) },
                             workerUrl = url.ifEmpty { "wss://$host/" },
-                            cleanIp = obj.optString("cleanIp").trim(),
+                            cleanIp = migratedCleanIp,
                             useCleanIp = obj.optBoolean("useCleanIp", true),
                             socksPort = obj.optInt("socksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535),
-                            subprotocol = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO },
+                            subprotocol = migratedSubproto,
                             dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS }
                         )
                     )
