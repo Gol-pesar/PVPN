@@ -42,7 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.example.model.PerAppMode
@@ -132,19 +132,37 @@ fun PerAppProxyDialog(
                     FilterChip(
                         selected = mode == PerAppMode.ALL,
                         onClick = { mode = PerAppMode.ALL },
-                        label = { Text(strings.perAppAll, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = strings.perAppAll,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = mode == PerAppMode.BYPASS_SELECTED,
                         onClick = { mode = PerAppMode.BYPASS_SELECTED },
-                        label = { Text(strings.perAppBypass, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = strings.perAppBypass,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
                         selected = mode == PerAppMode.ONLY_SELECTED,
                         onClick = { mode = PerAppMode.ONLY_SELECTED },
-                        label = { Text(strings.perAppOnly, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = {
+                            Text(
+                                text = strings.perAppOnly,
+                                style = MaterialTheme.typography.labelSmall,
+                                textAlign = TextAlign.Center
+                            )
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -206,15 +224,12 @@ fun PerAppProxyDialog(
                                         Text(
                                             text = app.label,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
                                             text = app.packageName,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Checkbox(

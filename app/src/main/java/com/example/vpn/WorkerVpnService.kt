@@ -17,6 +17,7 @@ import com.example.R
 import com.example.data.StoredSettings
 import com.example.data.VpnPrefsRepo
 import com.example.data.VpnStateStore
+import com.example.model.AmirProtocolType
 import com.example.model.LogLevel
 import com.example.model.PerAppMode
 import com.example.model.TunnelMode
@@ -121,7 +122,8 @@ class WorkerVpnService : VpnService() {
             return
         }
 
-        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} -> ${profile.workerHost}")
+        val protoTag = profile.protocol.displayName
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag) -> ${profile.workerHost}")
 
         val dialer = DirectAmirDialer(socketProtector = { sock -> protect(sock) })
         activeDialer = dialer
@@ -130,12 +132,12 @@ class WorkerVpnService : VpnService() {
         val routeLabel = ping.fold(
             onSuccess = { res ->
                 VpnStateStore.updatePing(res.latencyMs, res.endpoint)
-                VpnStateStore.log(LogLevel.SUCCESS, "AMIR", "ACK OK in ${res.latencyMs}ms via ${res.endpoint}")
+                VpnStateStore.log(LogLevel.SUCCESS, protoTag, "ACK OK in ${res.latencyMs}ms via ${res.endpoint}")
                 res.endpoint
             },
             onFailure = { err ->
-                val reason = err.message ?: "AMIR handshake failed"
-                VpnStateStore.log(LogLevel.ERROR, "AMIR", reason)
+                val reason = err.message ?: "$protoTag handshake failed"
+                VpnStateStore.log(LogLevel.ERROR, protoTag, reason)
                 teardown()
                 VpnStateStore.setState(VpnState.Error(reason))
                 stopForegroundCompat()
@@ -188,18 +190,25 @@ class WorkerVpnService : VpnService() {
         settings: StoredSettings,
         mode: TunnelMode
     ) {
+        val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
+        val protoTag = profile.protocol.displayName
         VpnStateStore.log(
             LogLevel.INFO,
             "RUST",
-            "Starting Native Rust Core (libpalang_rust.so) -> ${profile.workerHost}"
+            "Starting Native Rust Core ($protoTag) -> ${profile.workerHost}"
         )
 
         val cleanIps = profile.cleanIpList
-        val routeLabel = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
+        val baseRoute = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
             val ipSummary = if (cleanIps.size > 1) "${cleanIps.size} Clean IPs" else cleanIps.first()
             "$ipSummary (Rust)"
         } else {
             "${profile.workerHost} (Rust)"
+        }
+        val routeLabel = if (isAmir2 && profile.proxyIp.isNotBlank()) {
+            "$baseRoute • Proxy ${profile.proxyIp.trim()}"
+        } else {
+            baseRoute
         }
 
         val pingMs = try {
@@ -210,7 +219,9 @@ class WorkerVpnService : VpnService() {
                 workerUrl = profile.workerUrl,
                 cleanIp = profile.cleanIp,
                 useCleanIp = profile.useCleanIp,
-                subprotocol = profile.subprotocol
+                subprotocol = profile.subprotocol,
+                isAmir2 = isAmir2,
+                proxyIp = profile.proxyIp.trim()
             )
         } catch (e: Throwable) {
             VpnStateStore.log(LogLevel.ERROR, "RUST", e.message ?: "Rust ping failed")
@@ -218,7 +229,7 @@ class WorkerVpnService : VpnService() {
         }
 
         if (pingMs < 0L) {
-            val reason = "Rust AMIR handshake failed"
+            val reason = "Rust $protoTag handshake failed"
             VpnStateStore.log(LogLevel.ERROR, "RUST", reason)
             teardown()
             VpnStateStore.setState(VpnState.Error(reason))
@@ -228,7 +239,7 @@ class WorkerVpnService : VpnService() {
         }
 
         VpnStateStore.updatePing(pingMs, routeLabel)
-        VpnStateStore.log(LogLevel.SUCCESS, "RUST", "ACK OK in ${pingMs}ms via $routeLabel")
+        VpnStateStore.log(LogLevel.SUCCESS, "RUST", "$protoTag ACK OK in ${pingMs}ms via $routeLabel")
 
         try {
             val tunFdForRust = if (mode == TunnelMode.VPN_AND_SOCKS5) {
@@ -249,7 +260,9 @@ class WorkerVpnService : VpnService() {
                 cleanIp = profile.cleanIp,
                 useCleanIp = profile.useCleanIp,
                 socksPort = profile.socksPort,
-                subprotocol = profile.subprotocol
+                subprotocol = profile.subprotocol,
+                isAmir2 = isAmir2,
+                proxyIp = profile.proxyIp.trim()
             )
             if (startResult != "OK") {
                 throw IllegalStateException("Rust core start failed: $startResult")

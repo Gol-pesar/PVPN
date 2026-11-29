@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Speed
@@ -39,6 +41,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,14 +64,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.model.AmirConfigCodec
+import com.example.model.AmirProtocolType
+import com.example.model.AppLang
 import com.example.model.ConfigLatencyState
 import com.example.model.PerAppMode
 import com.example.model.VpnProfile
+import com.example.ui.components.Amir2ProxyPickerDialog
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.StatusConnectedDark
@@ -80,6 +87,7 @@ import com.example.ui.theme.StatusErrorLight
 @Composable
 fun ConfigsScreen(
     isDark: Boolean,
+    lang: AppLang,
     strings: AppStrings,
     profiles: List<VpnProfile>,
     activeProfileId: String,
@@ -104,8 +112,8 @@ fun ConfigsScreen(
     var editingProfile by remember { mutableStateOf<VpnProfile?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
-    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.90f else 0.94f)
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.65f else 0.55f)
+    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
+    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -127,7 +135,7 @@ fun ConfigsScreen(
                 )
             }
 
-            // Action row: Add Manual, Clipboard Import, QR Scan, Test All Real Delay
+            // Action row: Add Manual, Clipboard Import, QR Scan, Test All Real Delay (zero ellipsis!)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -135,27 +143,35 @@ fun ConfigsScreen(
                 ) {
                     Button(
                         onClick = { showCreateDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 50.dp)
                             .testTag("add_manual_config_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.addManualAction, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = strings.addManualAction,
+                            textAlign = TextAlign.Center
+                        )
                     }
                     FilledTonalButton(
                         onClick = onImportClipboard,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 50.dp)
                             .testTag("import_clipboard_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.importClipboardAction, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = strings.importClipboardAction,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -213,7 +229,8 @@ fun ConfigsScreen(
                             Text(
                                 strings.noConfigTitle,
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 strings.noConfigBody,
@@ -227,6 +244,16 @@ fun ConfigsScreen(
                 items(profiles, key = { it.id }) { profile ->
                     val isSelected = profile.id == activeProfileId
                     val latencyState = configLatencies[profile.id] ?: ConfigLatencyState.Idle
+                    val titleColor = if (isSelected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    }
+                    val subColor = if (isSelected) {
+                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.84f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     Card(
                         onClick = { onSelectProfile(profile.id) },
                         modifier = Modifier
@@ -235,7 +262,7 @@ fun ConfigsScreen(
                         shape = RoundedCornerShape(18.dp),
                         colors = CardDefaults.cardColors(
                             containerColor = if (isSelected) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.96f)
                             } else {
                                 cardBg
                             }
@@ -243,7 +270,7 @@ fun ConfigsScreen(
                         border = BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
                             } else {
                                 cardBorder
                             }
@@ -251,8 +278,9 @@ fun ConfigsScreen(
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            // Full-width title row with protocol pill (zero truncation!)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -267,7 +295,7 @@ fun ConfigsScreen(
                                         Icon(
                                             Icons.Filled.CheckCircle,
                                             contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = MaterialTheme.colorScheme.secondary,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -275,34 +303,85 @@ fun ConfigsScreen(
                                         text = profile.name,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
+                                        color = titleColor
                                     )
-                                    Surface(
-                                        shape = RoundedCornerShape(7.dp),
-                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
-                                    ) {
-                                        Text(
-                                            text = strings.protocolName,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontFamily = MonoFont,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.24f else 0.16f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = profile.protocol.displayName,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onSecondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        },
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = profile.workerHost,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                    color = subColor
+                                )
+                            }
+
+                            val cleanSummary = when {
+                                !profile.useCleanIp || profile.cleanIpList.isEmpty() -> "Direct"
+                                profile.cleanIpList.size > 1 -> "${profile.cleanIpList.size} Clean IPs"
+                                else -> profile.cleanIpList.first()
+                            }
+                            val proxyInfo = if (profile.protocol == AmirProtocolType.AMIR2) {
+                                val pText = profile.proxyIp.ifBlank { "Direct" }
+                                " • Proxy: $pText"
+                            } else {
+                                ""
+                            }
+                            Text(
+                                text = "Clean IP: $cleanSummary$proxyInfo • :${profile.socksPort}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subColor
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                            // Dedicated actions + real delay row so nothing competes with text width
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { onCopyProfileUri(profile) }) {
+                                        Icon(
+                                            Icons.Filled.ContentCopy,
+                                            contentDescription = strings.copyLinkAction,
+                                            tint = titleColor
                                         )
                                     }
-                                }
-                                Row {
-                                    IconButton(onClick = { onCopyProfileUri(profile) }) {
-                                        Icon(Icons.Filled.ContentCopy, contentDescription = strings.copyLinkAction)
-                                    }
                                     IconButton(onClick = { onExportProfileQr(profile) }) {
-                                        Icon(Icons.Filled.QrCode2, contentDescription = strings.shareQrAction)
+                                        Icon(
+                                            Icons.Filled.QrCode2,
+                                            contentDescription = strings.shareQrAction,
+                                            tint = titleColor
+                                        )
                                     }
                                     IconButton(onClick = { editingProfile = profile }) {
-                                        Icon(Icons.Filled.Edit, contentDescription = strings.editAction)
+                                        Icon(
+                                            Icons.Filled.Edit,
+                                            contentDescription = strings.editAction,
+                                            tint = titleColor
+                                        )
                                     }
                                     IconButton(onClick = { onDeleteProfile(profile.id) }) {
                                         Icon(
@@ -312,35 +391,6 @@ fun ConfigsScreen(
                                         )
                                     }
                                 }
-                            }
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = profile.workerHost,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                val cleanSummary = when {
-                                    !profile.useCleanIp || profile.cleanIpList.isEmpty() -> "Direct"
-                                    profile.cleanIpList.size > 1 -> "${profile.cleanIpList.size} Clean IPs"
-                                    else -> profile.cleanIpList.first()
-                                }
-                                Text(
-                                    text = "Clean IP: $cleanSummary • :${profile.socksPort}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(Modifier.width(8.dp))
                                 ConfigRealDelayPill(
                                     isDark = isDark,
                                     state = latencyState,
@@ -381,7 +431,8 @@ fun ConfigsScreen(
                             Text(
                                 text = strings.perAppTitle,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             val modeLabel = when (perAppMode) {
                                 PerAppMode.ALL -> strings.perAppAll
@@ -425,7 +476,8 @@ fun ConfigsScreen(
                             Text(
                                 text = strings.updateCheckAction,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             val detail = when {
                                 isCheckingUpdate -> strings.updateChecking
@@ -449,6 +501,8 @@ fun ConfigsScreen(
 
     if (showCreateDialog) {
         ProfileEditorDialog(
+            isDark = isDark,
+            lang = lang,
             initial = null,
             strings = strings,
             onSave = {
@@ -461,6 +515,8 @@ fun ConfigsScreen(
 
     editingProfile?.let { current ->
         ProfileEditorDialog(
+            isDark = isDark,
+            lang = lang,
             initial = current,
             strings = strings,
             onSave = {
@@ -498,10 +554,10 @@ private fun ConfigRealDelayPill(
         onClick = onClick,
         enabled = state !is ConfigLatencyState.Testing,
         shape = RoundedCornerShape(10.dp),
-        color = tint.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+        color = tint.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.42f)),
         modifier = Modifier
-            .heightIn(min = 36.dp)
+            .heightIn(min = 38.dp)
             .testTag("config_delay_$profileId")
     ) {
         Row(
@@ -569,28 +625,69 @@ private fun ConfigRealDelayPill(
 
 @Composable
 private fun ProfileEditorDialog(
+    isDark: Boolean,
+    lang: AppLang,
     initial: VpnProfile?,
     strings: AppStrings,
     onSave: (VpnProfile) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var protocol by remember { mutableStateOf(initial?.protocol ?: AmirProtocolType.AMIR) }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var uuid by remember { mutableStateOf(initial?.uuid.orEmpty()) }
     var workerUrl by remember { mutableStateOf(initial?.workerUrl.orEmpty()) }
     var cleanIp by remember { mutableStateOf(initial?.cleanIp.orEmpty()) }
-    var useCleanIp by remember { mutableStateOf(initial?.useCleanIp ?: true) }
+    var useCleanIp by remember { mutableStateOf(initial?.useCleanIp ?: (protocol == AmirProtocolType.AMIR)) }
+    var proxyDomain by remember { mutableStateOf(initial?.proxyDomain ?: VpnProfile.DEFAULT_PROXY_DOMAIN) }
+    var proxyIp by remember { mutableStateOf(initial?.proxyIp.orEmpty()) }
     var socksPort by remember { mutableStateOf((initial?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT).toString()) }
+    var showProxyPicker by remember { mutableStateOf(false) }
 
     val canSave = uuid.isNotBlank() && workerUrl.isNotBlank()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) strings.addManualAction else strings.editAction) },
+        title = {
+            Text(
+                text = if (initial == null) strings.addManualAction else strings.editAction,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Text(
+                    text = strings.protocolSelectorTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = protocol == AmirProtocolType.AMIR,
+                        onClick = { protocol = AmirProtocolType.AMIR },
+                        label = { Text(strings.protocolName) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("proto_amir_chip")
+                    )
+                    FilterChip(
+                        selected = protocol == AmirProtocolType.AMIR2,
+                        onClick = { protocol = AmirProtocolType.AMIR2 },
+                        label = { Text(strings.protocolAmir2Name) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("proto_amir2_chip")
+                    )
+                }
+
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -601,7 +698,9 @@ private fun ProfileEditorDialog(
                 OutlinedTextField(
                     value = uuid,
                     onValueChange = { uuid = it },
-                    label = { Text(strings.uuidHint) },
+                    label = {
+                        Text(if (protocol == AmirProtocolType.AMIR2) strings.secretHint else strings.uuidHint)
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -612,6 +711,36 @@ private fun ProfileEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                if (protocol == AmirProtocolType.AMIR2) {
+                    OutlinedTextField(
+                        value = proxyDomain,
+                        onValueChange = { proxyDomain = it },
+                        label = { Text(strings.proxyDomainHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = proxyIp,
+                        onValueChange = { proxyIp = it },
+                        label = { Text(strings.proxyIpHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FilledTonalButton(
+                        onClick = { showProxyPicker = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("editor_pick_amir2_proxy_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.pickProxyIpAction)
+                    }
+                }
+
                 OutlinedTextField(
                     value = cleanIp,
                     onValueChange = { cleanIp = it },
@@ -624,7 +753,12 @@ private fun ProfileEditorDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(strings.useCleanIpLabel, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = strings.useCleanIpLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
                     Switch(checked = useCleanIp, onCheckedChange = { useCleanIp = it })
                 }
                 OutlinedTextField(
@@ -648,7 +782,7 @@ private fun ProfileEditorDialog(
                     onSave(
                         VpnProfile(
                             id = initial?.id ?: java.util.UUID.randomUUID().toString(),
-                            name = name.trim().ifEmpty { host.ifEmpty { "AMIR Config" } },
+                            name = name.trim().ifEmpty { host.ifEmpty { "${protocol.displayName} Config" } },
                             uuid = uuid.trim(),
                             workerHost = host,
                             workerUrl = normUrl,
@@ -657,7 +791,10 @@ private fun ProfileEditorDialog(
                             socksPort = socksPort.toIntOrNull()?.coerceIn(1024, 65535)
                                 ?: VpnProfile.DEFAULT_SOCKS_PORT,
                             subprotocol = initial?.subprotocol ?: VpnProfile.DEFAULT_SUBPROTO,
-                            dnsServer = initial?.dnsServer ?: VpnProfile.DEFAULT_DNS
+                            dnsServer = initial?.dnsServer ?: VpnProfile.DEFAULT_DNS,
+                            protocol = protocol,
+                            proxyIp = if (protocol == AmirProtocolType.AMIR2) proxyIp.trim() else "",
+                            proxyDomain = proxyDomain.trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN }
                         )
                     )
                 },
@@ -670,4 +807,20 @@ private fun ProfileEditorDialog(
             TextButton(onClick = onDismiss) { Text(strings.cancelAction) }
         }
     )
+
+    if (showProxyPicker) {
+        Amir2ProxyPickerDialog(
+            isDark = isDark,
+            lang = lang,
+            strings = strings,
+            initialDomain = proxyDomain,
+            currentProxyIp = proxyIp,
+            onSelectProxy = { pickedIp, usedDomain ->
+                proxyIp = pickedIp
+                proxyDomain = usedDomain
+                showProxyPicker = false
+            },
+            onDismiss = { showProxyPicker = false }
+        )
+    }
 }

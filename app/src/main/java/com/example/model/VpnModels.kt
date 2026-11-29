@@ -2,6 +2,16 @@ package com.example.model
 
 import java.util.UUID
 
+enum class AmirProtocolType(val id: String, val displayName: String) {
+    AMIR("amir", "AMIR"),
+    AMIR2("amir2", "AMIR2");
+
+    companion object {
+        fun fromId(id: String?): AmirProtocolType =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: AMIR
+    }
+}
+
 enum class TunnelMode(val id: String) {
     VPN_AND_SOCKS5("vpn_and_socks5"),
     SOCKS5_ONLY("socks5_only");
@@ -31,6 +41,19 @@ enum class ThemePref(val id: String) {
     }
 }
 
+enum class AppColorTheme(val id: String) {
+    PUMPKIN("pumpkin"),
+    EMERALD("emerald"),
+    COBALT("cobalt"),
+    CRIMSON("crimson"),
+    AMETHYST("amethyst");
+
+    companion object {
+        fun fromId(id: String?): AppColorTheme =
+            entries.firstOrNull { it.id == id } ?: PUMPKIN
+    }
+}
+
 enum class AppLang(val id: String) {
     FA("fa"),
     EN("en");
@@ -50,7 +73,10 @@ data class VpnProfile(
     val useCleanIp: Boolean = true,
     val socksPort: Int = DEFAULT_SOCKS_PORT,
     val subprotocol: String = DEFAULT_SUBPROTO,
-    val dnsServer: String = DEFAULT_DNS
+    val dnsServer: String = DEFAULT_DNS,
+    val protocol: AmirProtocolType = AmirProtocolType.AMIR,
+    val proxyIp: String = "",
+    val proxyDomain: String = DEFAULT_PROXY_DOMAIN
 ) {
     val cleanIpList: List<String>
         get() = cleanIp.split(',', ';', '\n', '\r', ' ')
@@ -65,6 +91,7 @@ data class VpnProfile(
 
     companion object {
         const val DEFAULT_SOCKS_PORT = 40446
+        const val DEFAULT_PROXY_DOMAIN = "Bpb.yousef.isegaro.com"
         val DEFAULT_CLEAN_IPS = listOf(
             "172.67.70.244",
             "104.16.132.229",
@@ -78,6 +105,22 @@ data class VpnProfile(
         const val LEGACY_DEFAULT_ID = "palang-default-amir"
     }
 }
+
+data class Amir2CountryGroup(
+    val countryCode: String,
+    val countryNameEn: String,
+    val countryNameFa: String,
+    val flagEmoji: String,
+    val ips: List<String>
+) {
+    fun displayCountry(lang: AppLang): String =
+        if (lang == AppLang.FA) countryNameFa.ifBlank { countryNameEn } else countryNameEn.ifBlank { countryNameFa }
+}
+
+data class Amir2ProxyProbe(
+    val ip: String,
+    val latencyMs: Double?
+)
 
 sealed interface VpnState {
     data object Disconnected : VpnState

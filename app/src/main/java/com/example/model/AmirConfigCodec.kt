@@ -5,49 +5,93 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
- * Codec for AMIR protocol URIs:
- * amir://<uuid>?<workerUrl>&<cleanIp>#<profileName>
+ * Codec for AMIR and AMIR2 protocol URIs:
+ * - AMIR:  amir://<uuid>?<workerUrl>&<cleanIp>#<profileName>
+ * - AMIR2: amir2://<secret>?<workerUrl>&<cleanIp>&proxy=<proxyIp>&domain=<proxyDomain>#<profileName>
  */
 object AmirConfigCodec {
     const val SCHEME = "amir://"
+    const val SCHEME_V2 = "amir2://"
 
     fun encode(profile: VpnProfile): String {
-        val uuid = profile.uuid.trim()
+        val secret = profile.uuid.trim()
         val workerUrl = normalizeWorkerUrl(profile.workerUrl, profile.workerHost)
         val cleanIp = if (profile.useCleanIp) profile.cleanIp.trim() else ""
         val encodedName = URLEncoder.encode(profile.name.trim().ifEmpty { "PalaNG" }, "UTF-8")
             .replace("+", "%20")
-        return "$SCHEME$uuid?$workerUrl&$cleanIp#$encodedName"
+        return if (profile.protocol == AmirProtocolType.AMIR2) {
+            val extra = buildString {
+                if (profile.proxyIp.trim().isNotEmpty()) {
+                    append("&proxy=").append(URLEncoder.encode(profile.proxyIp.trim(), "UTF-8"))
+                }
+                val dom = profile.proxyDomain.trim()
+                if (dom.isNotEmpty() && dom != VpnProfile.DEFAULT_PROXY_DOMAIN) {
+                    append("&domain=").append(URLEncoder.encode(dom, "UTF-8"))
+                }
+            }
+            "$SCHEME_V2$secret?$workerUrl&$cleanIp$extra#$encodedName"
+        } else {
+            "$SCHEME$secret?$workerUrl&$cleanIp#$encodedName"
+        }
     }
 
     fun decode(rawInput: String): Result<VpnProfile> {
         val line = rawInput.trim()
-        if (!line.startsWith(SCHEME, ignoreCase = true)) {
-            return Result.failure(IllegalArgumentException("Invalid AMIR link (must start with amir://)"))
+        val (protocol, schemeLen) = when {
+            line.startsWith(SCHEME_V2, ignoreCase = true) -> AmirProtocolType.AMIR2 to SCHEME_V2.length
+            line.startsWith(SCHEME, ignoreCase = true) -> AmirProtocolType.AMIR to SCHEME.length
+            else -> return Result.failure(
+                IllegalArgumentException("Invalid link (must start with amir:// or amir2://)")
+            )
         }
-        val body = line.substring(SCHEME.length)
+        val body = line.substring(schemeLen)
         val hashIdx = body.lastIndexOf('#')
         val mainPart = if (hashIdx >= 0) body.substring(0, hashIdx) else body
         val rawName = if (hashIdx >= 0) body.substring(hashIdx + 1) else ""
         val profileName = runCatching {
             URLDecoder.decode(rawName.replace("+", "%2B"), "UTF-8")
-        }.getOrDefault(rawName).trim().ifEmpty { "AMIR Config" }
+        }.getOrDefault(rawName).trim().ifEmpty { "${protocol.displayName} Config" }
 
         val qIdx = mainPart.indexOf('?')
         if (qIdx <= 0) {
-            return Result.failure(IllegalArgumentException("Missing '?' separator after UUID"))
+            return Result.failure(IllegalArgumentException("Missing '?' separator after secret/UUID"))
         }
         val uuid = mainPart.substring(0, qIdx).trim()
         if (uuid.isEmpty()) {
-            return Result.failure(IllegalArgumentException("UUID cannot be empty"))
+            return Result.failure(IllegalArgumentException("UUID/Secret cannot be empty"))
         }
 
         val queryPart = mainPart.substring(qIdx + 1).trim()
-        val ampIdx = queryPart.indexOf('&')
-        val rawWorker = (if (ampIdx >= 0) queryPart.substring(0, ampIdx) else queryPart).trim()
-        val cleanIp = (if (ampIdx >= 0) queryPart.substring(ampIdx + 1) else "").trim()
+        val segments = queryPart.split('&')
+        val rawWorker = segments.firstOrNull().orEmpty().trim()
         if (rawWorker.isEmpty()) {
             return Result.failure(IllegalArgumentException("Worker URL cannot be empty"))
+        }
+
+        var cleanIp = ""
+        var proxyIp = ""
+        var proxyDomain = VpnProfile.DEFAULT_PROXY_DOMAIN
+        var parsedProto = protocol
+
+        for (i in 1 until segments.size) {
+            val seg = segments[i].trim()
+            if (seg.isEmpty()) continue
+            val eqIdx = seg.indexOf('=')
+            if (eqIdx > 0) {
+                val key = seg.substring(0, eqIdx).trim().lowercase()
+                val rawVal = seg.substring(eqIdx + 1).trim()
+                val decodedVal = runCatching {
+                    URLDecoder.decode(rawVal.replace("+", "%2B"), "UTF-8")
+                }.getOrDefault(rawVal).trim()
+                when (key) {
+                    "proxy", "proxyip", "proxy_ip" -> proxyIp = decodedVal
+                    "domain", "proxydomain", "proxy_domain" -> if (decodedVal.isNotEmpty()) proxyDomain = decodedVal
+                    "proto", "protocol" -> parsedProto = AmirProtocolType.fromId(decodedVal)
+                    "cleanip", "clean_ip" -> cleanIp = decodedVal
+                }
+            } else if (i == 1) {
+                cleanIp = seg
+            }
         }
 
         val workerUrl = normalizeWorkerUrl(rawWorker, "")
@@ -63,7 +107,10 @@ object AmirConfigCodec {
                 workerHost = workerHost,
                 workerUrl = workerUrl,
                 cleanIp = cleanIp,
-                useCleanIp = cleanIp.isNotEmpty()
+                useCleanIp = cleanIp.isNotEmpty(),
+                protocol = parsedProto,
+                proxyIp = proxyIp,
+                proxyDomain = proxyDomain
             )
         )
     }
@@ -71,7 +118,10 @@ object AmirConfigCodec {
     fun decodeMany(text: String): List<VpnProfile> {
         return text.lineSequence()
             .map { it.trim() }
-            .filter { it.startsWith(SCHEME, ignoreCase = true) }
+            .filter {
+                it.startsWith(SCHEME, ignoreCase = true) ||
+                    it.startsWith(SCHEME_V2, ignoreCase = true)
+            }
             .mapNotNull { decode(it).getOrNull() }
             .toList()
     }

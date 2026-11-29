@@ -104,6 +104,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
     use_clean_ip: jboolean,
     socks_port: jint,
     subprotocol: JString<'local>,
+    is_amir2: jboolean,
+    proxy_ip: JString<'local>,
 ) -> jstring {
     stop_active_core();
     register_vpn_service(&mut env, &vpn_service);
@@ -116,6 +118,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
         use_clean_ip: use_clean_ip != JNI_FALSE,
         socks_port: socks_port.clamp(1024, 65535) as u16,
         subprotocol: jstr_to_string(&mut env, subprotocol),
+        is_amir2: is_amir2 != JNI_FALSE,
+        proxy_ip: jstr_to_string(&mut env, proxy_ip),
     });
 
     let rt = runtime();
@@ -198,6 +202,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
     clean_ip: JString<'local>,
     use_clean_ip: jboolean,
     subprotocol: JString<'local>,
+    is_amir2: jboolean,
+    proxy_ip: JString<'local>,
 ) -> jlong {
     register_vpn_service(&mut env, &vpn_service);
     let cfg = AmirConfig {
@@ -208,6 +214,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
         use_clean_ip: use_clean_ip != JNI_FALSE,
         socks_port: 40446,
         subprotocol: jstr_to_string(&mut env, subprotocol),
+        is_amir2: is_amir2 != JNI_FALSE,
+        proxy_ip: jstr_to_string(&mut env, proxy_ip),
     };
     let rt = runtime();
     let d = dialer();

@@ -7,6 +7,7 @@ import com.example.data.StoredSettings
 import com.example.data.VpnPrefsRepo
 import com.example.data.VpnStateStore
 import com.example.model.AmirConfigCodec
+import com.example.model.AppColorTheme
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
 import com.example.model.ConfigLatencyState
@@ -150,6 +151,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setActiveProfileProxyIp(proxyIp: String, proxyDomain: String? = null) {
+        val active = settings.value.activeProfile ?: return
+        viewModelScope.launch {
+            repo.setProfileProxyIp(active.id, proxyIp, proxyDomain)
+        }
+    }
+
     fun importFromText(text: String): Int {
         val parsed = AmirConfigCodec.decodeMany(text)
         if (parsed.isEmpty()) return 0
@@ -172,6 +180,14 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             ThemePref.LIGHT -> ThemePref.SYSTEM
         }
         viewModelScope.launch { repo.setTheme(next) }
+    }
+
+    fun setThemePref(pref: ThemePref) {
+        viewModelScope.launch { repo.setTheme(pref) }
+    }
+
+    fun setColorTheme(colorTheme: AppColorTheme) {
+        viewModelScope.launch { repo.setColorTheme(colorTheme) }
     }
 
     fun toggleLang() {

@@ -37,7 +37,7 @@ object TunnelDiagnostics {
 
     fun routeCacheKey(profile: VpnProfile?): String {
         if (profile == null) return "none"
-        return "${profile.id}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
+        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
     }
 
     fun resolveLocationWithCache(
@@ -423,7 +423,7 @@ object TunnelDiagnostics {
         return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 
-    private fun persianCountryName(code: String, fallbackEn: String): String {
+    internal fun persianCountryName(code: String, fallbackEn: String): String {
         return PERSIAN_COUNTRIES[code]
             ?: Locale("", code).getDisplayCountry(Locale("fa")).takeIf { it.isNotBlank() && it != code }
             ?: fallbackEn

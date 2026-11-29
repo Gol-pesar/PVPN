@@ -38,7 +38,7 @@ val PalangTypography = Typography(
         fontFamily = DisplayFont,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
-        lineHeight = 30.sp
+        lineHeight = 32.sp
     ),
     titleLarge = TextStyle(
         fontFamily = BodyFont,
@@ -50,48 +50,48 @@ val PalangTypography = Typography(
         fontFamily = BodyFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 16.sp,
-        lineHeight = 22.sp
+        lineHeight = 24.sp
     ),
     titleSmall = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
-        lineHeight = 20.sp
+        lineHeight = 21.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 22.sp
+        lineHeight = 24.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.Normal,
         fontSize = 13.5.sp,
-        lineHeight = 20.sp
+        lineHeight = 21.sp
     ),
     bodySmall = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp
+        fontSize = 12.5.sp,
+        lineHeight = 19.sp
     ),
     labelLarge = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
+        fontSize = 13.5.sp,
         lineHeight = 20.sp
     ),
     labelMedium = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 18.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = MonoFont,
+        fontFamily = BodyFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 15.sp
+        fontSize = 11.5.sp,
+        lineHeight = 17.sp
     )
 )

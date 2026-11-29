@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AmirProtocolType
+import com.example.model.AppColorTheme
 import com.example.model.AppLang
 import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
@@ -27,6 +29,7 @@ data class StoredSettings(
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
     val themePref: ThemePref = ThemePref.SYSTEM,
+    val colorTheme: AppColorTheme = AppColorTheme.PUMPKIN,
     val lang: AppLang = AppLang.FA
 ) {
     val activeProfile: VpnProfile?
@@ -42,6 +45,7 @@ class VpnPrefsRepo(private val context: Context) {
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
+        val COLOR_THEME = stringPreferencesKey("color_theme")
         val LANG = stringPreferencesKey("lang")
         val GEO_CACHE_JSON = stringPreferencesKey("geo_cache_json")
     }
@@ -74,6 +78,23 @@ class VpnPrefsRepo(private val context: Context) {
                         p.cleanIp
                     }
                     p.copy(useCleanIp = useCleanIp, cleanIp = ensuredCleanIp)
+                } else {
+                    p
+                }
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(list)
+        }
+    }
+
+    suspend fun setProfileProxyIp(profileId: String, proxyIp: String, proxyDomain: String? = null) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val list = current.profiles.map { p ->
+                if (p.id == profileId) {
+                    p.copy(
+                        proxyIp = proxyIp.trim(),
+                        proxyDomain = proxyDomain?.trim()?.ifBlank { p.proxyDomain } ?: p.proxyDomain
+                    )
                 } else {
                     p
                 }
@@ -128,6 +149,12 @@ class VpnPrefsRepo(private val context: Context) {
     suspend fun setTheme(theme: ThemePref) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.THEME_PREF] = theme.id
+        }
+    }
+
+    suspend fun setColorTheme(colorTheme: AppColorTheme) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.COLOR_THEME] = colorTheme.id
         }
     }
 
@@ -245,6 +272,7 @@ class VpnPrefsRepo(private val context: Context) {
             perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
             perAppPackages = pkgSet,
             themePref = ThemePref.fromId(prefs[Keys.THEME_PREF]),
+            colorTheme = AppColorTheme.fromId(prefs[Keys.COLOR_THEME]),
             lang = AppLang.fromId(prefs[Keys.LANG])
         )
     }
@@ -264,6 +292,9 @@ class VpnPrefsRepo(private val context: Context) {
                     put("socksPort", p.socksPort)
                     put("subprotocol", p.subprotocol)
                     put("dnsServer", p.dnsServer)
+                    put("protocol", p.protocol.id)
+                    put("proxyIp", p.proxyIp)
+                    put("proxyDomain", p.proxyDomain)
                 }
             )
         }
@@ -282,10 +313,11 @@ class VpnPrefsRepo(private val context: Context) {
                     val url = obj.optString("workerUrl").trim()
                     val uuid = obj.optString("uuid").trim()
                     if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
+                    val protocol = AmirProtocolType.fromId(obj.optString("protocol"))
                     add(
                         VpnProfile(
                             id = id,
-                            name = obj.optString("name").ifBlank { "AMIR Config" },
+                            name = obj.optString("name").ifBlank { "${protocol.displayName} Config" },
                             uuid = uuid,
                             workerHost = host.ifEmpty { com.example.model.AmirConfigCodec.extractHost(url) },
                             workerUrl = url.ifEmpty { "wss://$host/" },
@@ -293,7 +325,10 @@ class VpnPrefsRepo(private val context: Context) {
                             useCleanIp = obj.optBoolean("useCleanIp", true),
                             socksPort = obj.optInt("socksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535),
                             subprotocol = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO },
-                            dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS }
+                            dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS },
+                            protocol = protocol,
+                            proxyIp = obj.optString("proxyIp").trim(),
+                            proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN }
                         )
                     )
                 }

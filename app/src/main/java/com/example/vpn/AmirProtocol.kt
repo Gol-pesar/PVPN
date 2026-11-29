@@ -102,6 +102,83 @@ object AmirProtocol {
         return InitFrame(payload = out, key = key)
     }
 
+    /**
+     * Exact 1:1 Kotlin port of AMIR2 build_init from main.rs:
+     * body = [1u8 (TCP)] [port: u16 BE] [atyp + addr] [proxy_len: u16 BE] [proxy_ip_bytes] [initialPayload]
+     * out  = [nonce: 16B] [XOR(body, key)] (no trailing 8-byte HMAC tag)
+     */
+    fun buildInitV2Frame(
+        secret: String,
+        host: String,
+        port: Int,
+        proxyIp: String = "",
+        initialPayload: ByteArray = ByteArray(0),
+        nonce: ByteArray = generateNonce()
+    ): InitFrame {
+        require(port in 1..65535) { "Invalid port: $port" }
+        val key = deriveKey(secret, nonce)
+
+        val proxyBytes = proxyIp.trim().toByteArray(Charsets.UTF_8)
+        val proxyLen = proxyBytes.size.coerceAtMost(65_535)
+
+        val v4 = parseIpv4Literal(host)
+        val v6 = if (v4 == null) parseIpv6Literal(host) else null
+
+        val addrHeaderLen = when {
+            v4 != null -> 1 + 4
+            v6 != null -> 1 + 16
+            else -> {
+                val hb = host.toByteArray(Charsets.UTF_8)
+                1 + 1 + hb.size.coerceAtMost(255)
+            }
+        }
+
+        val bodyLen = 1 + 2 + addrHeaderLen + 2 + proxyLen + initialPayload.size
+        val body = ByteArray(bodyLen)
+        var p = 0
+        body[p++] = 1
+        body[p++] = ((port ushr 8) and 0xFF).toByte()
+        body[p++] = (port and 0xFF).toByte()
+
+        when {
+            v4 != null -> {
+                body[p++] = 1
+                System.arraycopy(v4, 0, body, p, 4)
+                p += 4
+            }
+            v6 != null -> {
+                body[p++] = 3
+                System.arraycopy(v6, 0, body, p, 16)
+                p += 16
+            }
+            else -> {
+                val hb = host.toByteArray(Charsets.UTF_8)
+                val hLen = hb.size.coerceAtMost(255)
+                body[p++] = 2
+                body[p++] = hLen.toByte()
+                System.arraycopy(hb, 0, body, p, hLen)
+                p += hLen
+            }
+        }
+
+        body[p++] = ((proxyLen ushr 8) and 0xFF).toByte()
+        body[p++] = (proxyLen and 0xFF).toByte()
+        if (proxyLen > 0) {
+            System.arraycopy(proxyBytes, 0, body, p, proxyLen)
+            p += proxyLen
+        }
+        if (initialPayload.isNotEmpty()) {
+            System.arraycopy(initialPayload, 0, body, p, initialPayload.size)
+        }
+
+        xorInPlace(body, 0, body.size, key)
+
+        val out = ByteArray(NONCE_SIZE + body.size)
+        System.arraycopy(nonce, 0, out, 0, NONCE_SIZE)
+        System.arraycopy(body, 0, out, NONCE_SIZE, body.size)
+        return InitFrame(payload = out, key = key)
+    }
+
     fun verifyAck(ack: ByteArray, key: ByteArray): Boolean {
         if (ack.size < ACK_TAG_SIZE) return false
         val expected = hmacSha256(key, "OK".toByteArray(Charsets.UTF_8)).copyOfRange(0, ACK_TAG_SIZE)

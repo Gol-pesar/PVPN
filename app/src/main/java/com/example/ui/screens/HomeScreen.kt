@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Router
@@ -61,10 +62,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AmirProtocolType
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
 import com.example.model.GeoLocationInfo
@@ -104,6 +106,7 @@ fun HomeScreen(
     onToggleConnect: () -> Unit,
     onSelectMode: (TunnelMode) -> Unit,
     onToggleUseCleanIp: (Boolean) -> Unit,
+    onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
     onTestGeoLocation: () -> Unit,
     onRequestBatteryExempt: () -> Unit,
@@ -143,8 +146,8 @@ fun HomeScreen(
         0L
     }
 
-    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.90f else 0.94f)
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.65f else 0.55f)
+    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
+    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -179,6 +182,7 @@ fun HomeScreen(
             ConnectionControlBar(
                 isDark = isDark,
                 vpnState = vpnState,
+                activeProtocol = activeProfile?.protocol,
                 elapsedSec = elapsedSec,
                 accentColor = accentColor,
                 connectedAccent = connectedAccent,
@@ -237,6 +241,7 @@ fun HomeScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = activeProfile?.useCleanIp == true,
                             enabled = activeProfile != null,
@@ -252,7 +257,7 @@ fun HomeScreen(
                 }
             }
 
-            // Tunnel Mode Selector
+            // Tunnel Mode Selector (complete text, zero ellipsis)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -262,10 +267,16 @@ fun HomeScreen(
                     enabled = !isConnected && !isConnecting,
                     onClick = { onSelectMode(TunnelMode.VPN_AND_SOCKS5) },
                     leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    label = { Text(strings.modeFullVpn, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = strings.modeFullVpn,
+                            style = MaterialTheme.typography.labelMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    },
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("mode_vpn_button")
                 )
                 FilterChip(
@@ -273,10 +284,16 @@ fun HomeScreen(
                     enabled = !isConnected && !isConnecting,
                     onClick = { onSelectMode(TunnelMode.SOCKS5_ONLY) },
                     leadingIcon = { Icon(Icons.Filled.Router, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    label = { Text(strings.modeSocksOnly, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Text(
+                            text = strings.modeSocksOnly,
+                            style = MaterialTheme.typography.labelMedium,
+                            textAlign = TextAlign.Center
+                        )
+                    },
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 52.dp)
                         .testTag("mode_socks_button")
                 )
             }
@@ -332,7 +349,7 @@ fun HomeScreen(
                             contentDescription = strings.realDelayLabel,
                             tint = MaterialTheme.colorScheme.secondary
                         )
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = strings.realDelayLabel,
                                 style = MaterialTheme.typography.labelMedium,
@@ -343,13 +360,13 @@ fun HomeScreen(
                                 Text(
                                     text = "$pingVal • ${stats.activeTunnels} ${strings.activeTunnelsLabel}",
                                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFont),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
                     }
+
+                    Spacer(Modifier.width(8.dp))
 
                     FilledTonalButton(
                         onClick = onTestPing,
@@ -373,7 +390,7 @@ fun HomeScreen(
                 }
             }
 
-            // Active Config Card
+            // Active Config Card (shows full profile name, protocol AMIR/AMIR2, worker host, route & AMIR2 Proxy IP)
             Card(
                 onClick = onOpenConfigs,
                 modifier = Modifier
@@ -387,7 +404,7 @@ fun HomeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -409,31 +426,35 @@ fun HomeScreen(
                                 text = activeProfile?.name ?: strings.noConfigTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                color = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 border = BorderStroke(
                                     1.dp,
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
                                 )
                             ) {
                                 Text(
-                                    text = strings.protocolName,
+                                    text = activeProfile?.protocol?.displayName ?: strings.protocolName,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontFamily = MonoFont,
                                         fontWeight = FontWeight.Bold
                                     ),
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
-                        }
-                        TextButton(onClick = onOpenConfigs) {
-                            Text(strings.openConfigsAction)
+                            TextButton(onClick = onOpenConfigs) {
+                                Text(strings.openConfigsAction)
+                            }
                         }
                     }
 
@@ -442,9 +463,7 @@ fun HomeScreen(
                             Text(
                                 text = activeProfile.workerHost,
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             val ips = activeProfile.cleanIpList
                             val protos = activeProfile.subprotocolList
@@ -459,10 +478,59 @@ fun HomeScreen(
                             Text(
                                 text = "$routeText • SOCKS5 :${activeProfile.socksPort}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.secondary
                             )
+                        }
+
+                        if (activeProfile.protocol == AmirProtocolType.AMIR2) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.amir2ActiveProxyLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = activeProfile.proxyIp.ifBlank { strings.amir2NoProxyDirect },
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = if (activeProfile.proxyIp.isNotBlank()) MonoFont else MaterialTheme.typography.bodySmall.fontFamily,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    FilledTonalButton(
+                                        onClick = onPickAmir2Proxy,
+                                        modifier = Modifier
+                                            .heightIn(min = 44.dp)
+                                            .testTag("home_amir2_proxy_button"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Language,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(strings.pickProxyIpAction, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
                         }
                     } else {
                         Text(
@@ -502,6 +570,7 @@ fun HomeScreen(
 private fun ConnectionControlBar(
     isDark: Boolean,
     vpnState: VpnState,
+    activeProtocol: AmirProtocolType?,
     elapsedSec: Long,
     accentColor: Color,
     connectedAccent: Color,
@@ -512,20 +581,17 @@ private fun ConnectionControlBar(
     val isConnected = vpnState is VpnState.Connected
     val isConnecting = vpnState is VpnState.Connecting
 
-    val barContainer = when {
-        isConnected -> MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.94f else 0.98f)
-        else -> MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.92f else 0.96f)
-    }
+    val barContainer = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.96f else 0.98f)
     val borderColor = when {
-        isConnected || isConnecting || vpnState is VpnState.Error -> accentColor.copy(alpha = 0.65f)
-        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.70f)
+        isConnected || isConnecting || vpnState is VpnState.Error -> accentColor.copy(alpha = 0.72f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
     }
 
     Card(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 82.dp)
+            .heightIn(min = 84.dp)
             .testTag("vpn_connect_button"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = barContainer),
@@ -544,7 +610,7 @@ private fun ConnectionControlBar(
                     modifier = Modifier
                         .size(46.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(accentColor.copy(alpha = 0.14f)),
+                        .background(accentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isConnecting) {
@@ -563,10 +629,10 @@ private fun ConnectionControlBar(
                     }
                 }
 
-                // Status & Live Timer / Hint
+                // Status & Live Timer / Hint (complete text, zero truncation)
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -587,23 +653,21 @@ private fun ConnectionControlBar(
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
                     if (isConnected) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            val protoSuffix = activeProtocol?.displayName?.let { " • $it" }.orEmpty()
                             Text(
-                                text = formatDuration(elapsedSec),
+                                text = "${formatDuration(elapsedSec)}$protoSuffix",
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontFamily = MonoFont,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 1.sp
+                                    letterSpacing = 0.8.sp
                                 ),
-                                color = connectedAccent,
-                                maxLines = 1
+                                color = connectedAccent
                             )
                         }
                     } else {
@@ -615,17 +679,15 @@ private fun ConnectionControlBar(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (vpnState is VpnState.Error) errorAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = if (vpnState is VpnState.Error) errorAccent else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
                 // Action Pill
                 val pillBg = when {
-                    isConnected -> errorAccent.copy(alpha = if (isDark) 0.22f else 0.12f)
-                    isConnecting -> accentColor.copy(alpha = 0.16f)
+                    isConnected -> errorAccent.copy(alpha = if (isDark) 0.24f else 0.14f)
+                    isConnecting -> accentColor.copy(alpha = 0.18f)
                     else -> MaterialTheme.colorScheme.primary
                 }
                 val pillFg = when {
@@ -668,7 +730,7 @@ private fun ConnectionControlBar(
                         .fillMaxWidth()
                         .height(3.dp),
                     color = accentColor,
-                    trackColor = accentColor.copy(alpha = 0.18f)
+                    trackColor = accentColor.copy(alpha = 0.20f)
                 )
             } else if (isConnected) {
                 Box(
@@ -733,7 +795,7 @@ private fun GeoLocationCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
                     text = strings.geoLocationTitle,
@@ -745,9 +807,7 @@ private fun GeoLocationCard(
                         Text(
                             text = strings.geoTesting,
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     geoLocation != null -> {
@@ -755,9 +815,7 @@ private fun GeoLocationCard(
                             text = "${geoLocation.flagEmoji} ${geoLocation.displayCountry(lang)}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         val meta = buildString {
                             if (geoLocation.city.isNotBlank()) append(geoLocation.city)
@@ -771,9 +829,7 @@ private fun GeoLocationCard(
                                 Text(
                                     text = meta,
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -782,18 +838,14 @@ private fun GeoLocationCard(
                         Text(
                             text = strings.geoFailed,
                             style = MaterialTheme.typography.bodySmall,
-                            color = errorAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = errorAccent
                         )
                     }
                     else -> {
                         Text(
                             text = strings.geoTapToTest,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -870,14 +922,12 @@ private fun MetricCard(
                         fontFamily = MonoFont,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = totalText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

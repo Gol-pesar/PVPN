@@ -4,6 +4,7 @@ import android.os.Build
 import android.util.Base64
 import com.example.data.VpnStateStore
 import com.example.model.AmirConfigCodec
+import com.example.model.AmirProtocolType
 import com.example.model.PingResult
 import com.example.model.VpnProfile
 import java.io.BufferedInputStream
@@ -360,7 +361,7 @@ class DirectAmirDialer(
     }
 
     private fun profilePoolKey(profile: VpnProfile): String =
-        "${profile.id}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}"
+        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}"
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
         if (usePool && poolRunning.get() && poolProfileKey == profilePoolKey(profile)) {
@@ -387,7 +388,7 @@ class DirectAmirDialer(
         return try {
             handshakeAmir(
                 rawWs = rawWs,
-                uuid = profile.uuid.trim(),
+                profile = profile,
                 targetHost = targetHost,
                 targetPort = targetPort,
                 countAsActiveTunnel = countAsActiveTunnel
@@ -399,7 +400,7 @@ class DirectAmirDialer(
                 try {
                     handshakeAmir(
                         rawWs = fresh,
-                        uuid = profile.uuid.trim(),
+                        profile = profile,
                         targetHost = targetHost,
                         targetPort = targetPort,
                         countAsActiveTunnel = countAsActiveTunnel
@@ -638,26 +639,42 @@ class DirectAmirDialer(
 
     private fun handshakeAmir(
         rawWs: PreWarmedWs,
-        uuid: String,
+        profile: VpnProfile,
         targetHost: String,
         targetPort: Int,
         countAsActiveTunnel: Boolean
     ): DirectAmirSession {
-        val initFrame = AmirProtocol.buildInitFrame(uuid, targetHost, targetPort)
+        val secret = profile.uuid.trim()
+        val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
+        val initFrame = if (isAmir2) {
+            AmirProtocol.buildInitV2Frame(
+                secret = secret,
+                host = targetHost,
+                port = targetPort,
+                proxyIp = profile.proxyIp.trim()
+            )
+        } else {
+            AmirProtocol.buildInitFrame(secret, targetHost, targetPort)
+        }
+        val effectiveRoute = if (isAmir2 && profile.proxyIp.isNotBlank()) {
+            "${rawWs.routeLabel} • Proxy ${profile.proxyIp.trim()}"
+        } else {
+            rawWs.routeLabel
+        }
         val session = DirectAmirSession(
             socket = rawWs.socket,
             input = rawWs.input,
             rawOutput = rawWs.rawOutput,
             key = initFrame.key,
             viaCleanIp = rawWs.viaCleanIp,
-            routeLabel = rawWs.routeLabel
+            routeLabel = effectiveRoute
         )
         rawWs.socket.soTimeout = ACK_TIMEOUT_MS
         session.sendRawBinary(initFrame.payload)
         val ack = session.readRawBinary()
-            ?: throw IOException("Worker closed before AMIR ACK")
+            ?: throw IOException("Worker closed before ${profile.protocol.displayName} ACK")
         if (!AmirProtocol.verifyAck(ack, initFrame.key)) {
-            throw IOException("Invalid AMIR HMAC ACK")
+            throw IOException("Invalid ${profile.protocol.displayName} HMAC ACK")
         }
 
         rawWs.socket.soTimeout = 0

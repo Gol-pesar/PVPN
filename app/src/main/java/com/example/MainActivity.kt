@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
@@ -86,9 +87,11 @@ import com.example.model.TunnelMode
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.ui.VpnViewModel
+import com.example.ui.components.Amir2ProxyPickerDialog
 import com.example.ui.components.PerAppProxyDialog
 import com.example.ui.components.QrExportDialog
 import com.example.ui.components.QrScannerDialog
+import com.example.ui.components.ThemePickerDialog
 import com.example.ui.components.UpdateDialog
 import com.example.ui.components.buildBatteryExemptionIntent
 import com.example.ui.components.isBatteryOptimizationIgnored
@@ -159,6 +162,8 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     var exportQrProfile by remember { mutableStateOf<VpnProfile?>(null) }
     var showPerAppDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var showThemePicker by remember { mutableStateOf(false) }
+    var showHomeAmir2Picker by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -227,7 +232,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
         selectedTab = 0
     }
 
-    PalangTheme(themePref = settings.themePref) {
+    PalangTheme(themePref = settings.themePref, colorTheme = settings.colorTheme) {
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
             LeopardBackdrop(isDark = isDark) {
                 Scaffold(
@@ -239,13 +244,13 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.ic_palang_logo_fg),
@@ -288,7 +293,18 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 ) {
                                     Text(
                                         text = if (settings.lang == AppLang.FA) "EN" else "فا",
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { showThemePicker = true },
+                                    modifier = Modifier.testTag("open_color_theme_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Palette,
+                                        contentDescription = strings.colorThemeButtonDesc,
+                                        tint = MaterialTheme.colorScheme.secondary
                                     )
                                 }
                                 val (themeIcon, themeDesc) = when (settings.themePref) {
@@ -311,7 +327,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                     },
                     bottomBar = {
                         NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
                         ) {
                             NavigationBarItem(
                                 selected = selectedTab == 0,
@@ -369,6 +385,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                         }
                                     }
                                 },
+                                onPickAmir2Proxy = { showHomeAmir2Picker = true },
                                 onTestPing = { vm.testActiveProfileLatency() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
                                 onRequestBatteryExempt = {
@@ -393,6 +410,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
 
                             1 -> ConfigsScreen(
                                 isDark = isDark,
+                                lang = settings.lang,
                                 strings = strings,
                                 profiles = settings.profiles,
                                 activeProfileId = settings.activeProfile?.id.orEmpty(),
@@ -438,62 +456,96 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                     }
                 }
             }
-        }
 
-        exportQrProfile?.let { profile ->
-            QrExportDialog(
-                profile = profile,
-                strings = strings,
-                onCopyLink = { uri ->
-                    copyToClipboard(context, uri)
-                    exportQrProfile = null
-                    uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
-                },
-                onDismiss = { exportQrProfile = null }
-            )
-        }
+            if (showThemePicker) {
+                ThemePickerDialog(
+                    isDark = isDark,
+                    currentThemePref = settings.themePref,
+                    currentColorTheme = settings.colorTheme,
+                    strings = strings,
+                    onSelectThemePref = { vm.setThemePref(it) },
+                    onSelectColorTheme = { vm.setColorTheme(it) },
+                    onDismiss = { showThemePicker = false }
+                )
+            }
 
-        if (showQrScanner) {
-            QrScannerDialog(
-                strings = strings,
-                onDecoded = { text ->
-                    showQrScanner = false
-                    val count = vm.importFromText(text)
-                    uiScope.launch {
-                        snackbar.showSnackbar(
-                            if (count > 0) "${strings.importedToast} ($count)" else strings.invalidConfigToast
-                        )
-                    }
-                },
-                onDismiss = { showQrScanner = false }
-            )
-        }
+            if (showHomeAmir2Picker && settings.activeProfile != null) {
+                val active = settings.activeProfile!!
+                Amir2ProxyPickerDialog(
+                    isDark = isDark,
+                    lang = settings.lang,
+                    strings = strings,
+                    initialDomain = active.proxyDomain,
+                    currentProxyIp = active.proxyIp,
+                    onSelectProxy = { proxyIp, domain ->
+                        showHomeAmir2Picker = false
+                        vm.setActiveProfileProxyIp(proxyIp, domain)
+                        if (vpnState is VpnState.Connected) {
+                            uiScope.launch {
+                                delay(200L)
+                                startServiceNow()
+                            }
+                        }
+                    },
+                    onDismiss = { showHomeAmir2Picker = false }
+                )
+            }
 
-        if (showPerAppDialog) {
-            PerAppProxyDialog(
-                initialMode = settings.perAppMode,
-                initialSelected = settings.perAppPackages,
-                strings = strings,
-                onSave = { mode, pkgs ->
-                    vm.setPerAppProxy(mode, pkgs)
-                    showPerAppDialog = false
-                },
-                onDismiss = { showPerAppDialog = false }
-            )
-        }
+            exportQrProfile?.let { profile ->
+                QrExportDialog(
+                    profile = profile,
+                    strings = strings,
+                    onCopyLink = { uri ->
+                        copyToClipboard(context, uri)
+                        exportQrProfile = null
+                        uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
+                    },
+                    onDismiss = { exportQrProfile = null }
+                )
+            }
 
-        if (showUpdateDialog && availableUpdate != null) {
-            UpdateDialog(
-                update = availableUpdate!!,
-                strings = strings,
-                onDownload = { url ->
-                    showUpdateDialog = false
-                    runCatching {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                    }
-                },
-                onDismiss = { showUpdateDialog = false }
-            )
+            if (showQrScanner) {
+                QrScannerDialog(
+                    strings = strings,
+                    onDecoded = { text ->
+                        showQrScanner = false
+                        val count = vm.importFromText(text)
+                        uiScope.launch {
+                            snackbar.showSnackbar(
+                                if (count > 0) "${strings.importedToast} ($count)" else strings.invalidConfigToast
+                            )
+                        }
+                    },
+                    onDismiss = { showQrScanner = false }
+                )
+            }
+
+            if (showPerAppDialog) {
+                PerAppProxyDialog(
+                    initialMode = settings.perAppMode,
+                    initialSelected = settings.perAppPackages,
+                    strings = strings,
+                    onSave = { mode, pkgs ->
+                        vm.setPerAppProxy(mode, pkgs)
+                        showPerAppDialog = false
+                    },
+                    onDismiss = { showPerAppDialog = false }
+                )
+            }
+
+            if (showUpdateDialog && availableUpdate != null) {
+                UpdateDialog(
+                    update = availableUpdate!!,
+                    strings = strings,
+                    onDownload = { url ->
+                        showUpdateDialog = false
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    },
+                    onDismiss = { showUpdateDialog = false }
+                )
+            }
         }
     }
 }

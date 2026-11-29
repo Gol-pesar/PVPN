@@ -425,4 +425,124 @@ class AmirEngineTest {
         assertEquals(null, PacketCodec.extractTlsSni(mtproto))
         assertEquals(null, PacketCodec.extractHttpHost(mtproto))
     }
+
+    @Test
+    fun `amir2 buildInitV2Frame matches rust wire format with proxy IP and without trailing HMAC tag`() {
+        val secret = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
+        val nonce = ByteArray(16) { (it * 19 + 3).toByte() }
+        val proxyIp = "104.16.1.1"
+        val initialPayload = "GET / HTTP/1.1".toByteArray(Charsets.US_ASCII)
+
+        val frame = AmirProtocol.buildInitV2Frame(
+            secret = secret,
+            host = "1.1.1.1",
+            port = 443,
+            proxyIp = proxyIp,
+            initialPayload = initialPayload,
+            nonce = nonce
+        )
+
+        val expectedKey = AmirProtocol.deriveKey(secret, nonce)
+        assertArrayEquals(expectedKey, frame.key)
+
+        val proxyBytes = proxyIp.toByteArray(Charsets.UTF_8)
+        val expectedBody = byteArrayOf(
+            1, 0x01, 0xBB.toByte(), // cmd TCP + port 443
+            1, 1, 1, 1, 1,          // atyp IPv4 + 1.1.1.1
+            ((proxyBytes.size ushr 8) and 0xFF).toByte(),
+            (proxyBytes.size and 0xFF).toByte()
+        ) + proxyBytes + initialPayload
+        val expectedEnc = AmirProtocol.xorCopy(expectedBody, 0, expectedBody.size, expectedKey)
+
+        // AMIR2 has NO trailing 8-byte HMAC tag: total length == 16 + body.size
+        assertEquals(16 + expectedBody.size, frame.payload.size)
+        assertArrayEquals(nonce, frame.payload.copyOfRange(0, 16))
+        assertArrayEquals(expectedEnc, frame.payload.copyOfRange(16, frame.payload.size))
+
+        // Empty proxy IP (Direct Worker mode) encodes proxy_len = 0
+        val directFrame = AmirProtocol.buildInitV2Frame(
+            secret = secret,
+            host = "example.com",
+            port = 80,
+            proxyIp = "",
+            initialPayload = ByteArray(0),
+            nonce = nonce
+        )
+        val directDec = AmirProtocol.xorCopy(directFrame.payload, 16, directFrame.payload.size - 16, directFrame.key)
+        assertEquals(1, directDec[0].toInt()) // TCP
+        assertEquals(80, ((directDec[1].toInt() and 0xFF) shl 8) or (directDec[2].toInt() and 0xFF))
+        assertEquals(2, directDec[3].toInt()) // Domain
+        val hostLen = directDec[4].toInt() and 0xFF
+        assertEquals("example.com", String(directDec, 5, hostLen, Charsets.UTF_8))
+        val proxyLenOffset = 5 + hostLen
+        assertEquals(0, ((directDec[proxyLenOffset].toInt() and 0xFF) shl 8) or (directDec[proxyLenOffset + 1].toInt() and 0xFF))
+        assertEquals(proxyLenOffset + 2, directDec.size)
+    }
+
+    @Test
+    fun `amirConfigCodec encodes and decodes amir2 uri preserving protocol proxyIp and proxyDomain`() {
+        val original = VpnProfile(
+            name = "پروفایل AMIR2",
+            uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd",
+            workerHost = "worker.example.workers.dev",
+            workerUrl = "wss://worker.example.workers.dev/",
+            cleanIp = "172.67.70.244",
+            useCleanIp = true,
+            protocol = com.example.model.AmirProtocolType.AMIR2,
+            proxyIp = "104.21.55.12",
+            proxyDomain = "custom.proxy.example"
+        )
+
+        val uri = AmirConfigCodec.encode(original)
+        assertTrue(uri.startsWith("amir2://63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd?"))
+        assertTrue(uri.contains("proxy=104.21.55.12"))
+        assertTrue(uri.contains("domain=custom.proxy.example"))
+
+        val decoded = AmirConfigCodec.decode(uri).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR2, decoded.protocol)
+        assertEquals(original.name, decoded.name)
+        assertEquals(original.uuid, decoded.uuid)
+        assertEquals(original.workerHost, decoded.workerHost)
+        assertEquals(original.cleanIp, decoded.cleanIp)
+        assertEquals("104.21.55.12", decoded.proxyIp)
+        assertEquals("custom.proxy.example", decoded.proxyDomain)
+        assertTrue(decoded.useCleanIp)
+
+        // Default proxyDomain is omitted from URI for compactness and restored on decode
+        val withDefaultDomain = original.copy(proxyDomain = VpnProfile.DEFAULT_PROXY_DOMAIN)
+        val defaultUri = AmirConfigCodec.encode(withDefaultDomain)
+        assertFalse(defaultUri.contains("domain="))
+        val decodedDefault = AmirConfigCodec.decode(defaultUri).getOrThrow()
+        assertEquals(VpnProfile.DEFAULT_PROXY_DOMAIN, decodedDefault.proxyDomain)
+    }
+
+    @Test
+    fun `amir2ProxyScanner parses DoH IPv4 answers and ignores CNAME entries`() {
+        val dohJson = """
+            {
+              "Status": 0,
+              "Answer": [
+                {"name": "Bpb.yousef.isegaro.com", "type": 5, "data": "alias.example.net."},
+                {"name": "Bpb.yousef.isegaro.com", "type": 1, "data": "104.16.132.229"},
+                {"name": "Bpb.yousef.isegaro.com", "type": 1, "data": "172.67.70.244"},
+                {"name": "Bpb.yousef.isegaro.com", "type": 1, "data": "104.16.132.229"},
+                {"name": "Bpb.yousef.isegaro.com", "type": 28, "data": "2606:4700::1111"}
+              ]
+            }
+        """.trimIndent()
+
+        val ips = com.example.vpn.Amir2ProxyScanner.parseDohIpv4Answers(dohJson)
+        assertEquals(listOf("104.16.132.229", "172.67.70.244"), ips)
+    }
+
+    @Test
+    fun `appColorTheme resolves all 5 palettes and defaults to pumpkin`() {
+        assertEquals(com.example.model.AppColorTheme.PUMPKIN, com.example.model.AppColorTheme.fromId(null))
+        assertEquals(com.example.model.AppColorTheme.PUMPKIN, com.example.model.AppColorTheme.fromId("unknown"))
+        assertEquals(5, com.example.model.AppColorTheme.entries.size)
+        for (theme in com.example.model.AppColorTheme.entries) {
+            assertEquals(theme, com.example.model.AppColorTheme.fromId(theme.id))
+        }
+        assertEquals(com.example.model.AppColorTheme.PUMPKIN, com.example.data.StoredSettings().colorTheme)
+    }
 }

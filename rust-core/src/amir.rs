@@ -41,6 +41,8 @@ pub struct AmirConfig {
     pub use_clean_ip: bool,
     pub socks_port: u16,
     pub subprotocol: String,
+    pub is_amir2: bool,
+    pub proxy_ip: String,
 }
 
 impl AmirConfig {
@@ -270,6 +272,55 @@ pub fn build_init(uuid: &str, host: &str, port: u16) -> (Vec<u8>, [u8; 16]) {
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&enc);
     out.extend_from_slice(&tag[..8]);
+    (out, key)
+}
+
+/// Exact AMIR2 init frame builder (from AMIR2 core):
+/// body = [1u8 (TCP)] [port: u16 BE] [atyp + addr] [proxy_len: u16 BE] [proxy_ip] [payload]
+/// out  = [nonce: 16B] [XOR(body, key)] (no trailing 8-byte HMAC tag)
+pub fn build_init_v2(
+    secret: &str,
+    host: &str,
+    port: u16,
+    proxy_ip: &str,
+    payload: &[u8],
+) -> (Vec<u8>, [u8; 16]) {
+    let mut nonce = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let key = derive_key(secret, &nonce);
+
+    let proxy_trimmed = proxy_ip.trim();
+    let pb = proxy_trimmed.as_bytes();
+    let proxy_len = u16::try_from(pb.len()).unwrap_or(0);
+    let pb_slice = &pb[..proxy_len as usize];
+
+    let mut body = Vec::with_capacity(64 + pb_slice.len() + payload.len());
+    body.push(1u8); // TCP
+    body.extend_from_slice(&port.to_be_bytes());
+
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        body.push(1);
+        body.extend_from_slice(&v4.octets());
+    } else if let Ok(v6) = host.parse::<Ipv6Addr>() {
+        body.push(3);
+        body.extend_from_slice(&v6.octets());
+    } else {
+        let hb = host.as_bytes();
+        let hlen = hb.len().min(255) as u8;
+        body.push(2);
+        body.push(hlen);
+        body.extend_from_slice(&hb[..hlen as usize]);
+    }
+
+    body.extend_from_slice(&proxy_len.to_be_bytes());
+    body.extend_from_slice(pb_slice);
+    body.extend_from_slice(payload);
+
+    xor_in_place(&mut body, &key);
+
+    let mut out = Vec::with_capacity(16 + body.len());
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&body);
     (out, key)
 }
 
@@ -770,12 +821,17 @@ impl AmirDialer {
 
     async fn handshake_amir(
         raw_ws: RawWsStream,
-        uuid: &str,
+        cfg: &AmirConfig,
         target_host: &str,
         target_port: u16,
     ) -> Result<AmirSession, String> {
         let (reader_half, writer_arc) = raw_ws;
-        let (init, key) = build_init(uuid, target_host, target_port);
+        let secret = cfg.uuid.trim();
+        let (init, key) = if cfg.is_amir2 {
+            build_init_v2(secret, target_host, target_port, &cfg.proxy_ip, &[])
+        } else {
+            build_init(secret, target_host, target_port)
+        };
 
         let mut writer = AmirWriter {
             writer: Arc::clone(&writer_arc),
@@ -814,21 +870,20 @@ impl AmirDialer {
         target_host: &str,
         target_port: u16,
     ) -> Result<AmirSession, String> {
-        let uuid = cfg.uuid.trim();
         if let Some(p) = pool {
             let (raw_ws, from_pool) = p.acquire().await?;
-            match Self::handshake_amir(raw_ws, uuid, target_host, target_port).await {
+            match Self::handshake_amir(raw_ws, cfg, target_host, target_port).await {
                 Ok(sess) => return Ok(sess),
                 Err(err) if from_pool => {
                     // Pooled WS may have gone stale at Cloudflare edge — transparently redial once
                     let fresh = self.ws_connect(cfg).await.map_err(|_| err)?;
-                    return Self::handshake_amir(fresh, uuid, target_host, target_port).await;
+                    return Self::handshake_amir(fresh, cfg, target_host, target_port).await;
                 }
                 Err(err) => return Err(err),
             }
         }
         let raw_ws = self.ws_connect(cfg).await?;
-        Self::handshake_amir(raw_ws, uuid, target_host, target_port).await
+        Self::handshake_amir(raw_ws, cfg, target_host, target_port).await
     }
 
     pub async fn open_tunnel(

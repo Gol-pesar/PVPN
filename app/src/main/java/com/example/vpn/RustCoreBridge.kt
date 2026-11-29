@@ -22,7 +22,9 @@ object RustCoreBridge {
         cleanIp: String,
         useCleanIp: Boolean,
         socksPort: Int,
-        subprotocol: String
+        subprotocol: String,
+        isAmir2: Boolean,
+        proxyIp: String
     ): String
 
     @JvmStatic
@@ -36,7 +38,9 @@ object RustCoreBridge {
         workerUrl: String,
         cleanIp: String,
         useCleanIp: Boolean,
-        subprotocol: String
+        subprotocol: String,
+        isAmir2: Boolean,
+        proxyIp: String
     ): Long
 
     @JvmStatic
