@@ -6,6 +6,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLang
+import com.example.model.GeoCacheState
+import com.example.model.GeoLocationInfo
 import com.example.model.PerAppMode
 import com.example.model.ThemePref
 import com.example.model.TunnelMode
@@ -41,6 +43,7 @@ class VpnPrefsRepo(private val context: Context) {
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
         val LANG = stringPreferencesKey("lang")
+        val GEO_CACHE_JSON = stringPreferencesKey("geo_cache_json")
     }
 
     val settingsFlow: Flow<StoredSettings> = context.vpnPrefsDataStore.data.map { decode(it) }
@@ -132,6 +135,82 @@ class VpnPrefsRepo(private val context: Context) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.LANG] = lang.id
         }
+    }
+
+    suspend fun loadGeoCache(): GeoCacheState {
+        val prefs = context.vpnPrefsDataStore.data.first()
+        return decodeGeoCache(prefs[Keys.GEO_CACHE_JSON])
+    }
+
+    suspend fun saveGeoCache(state: GeoCacheState) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.GEO_CACHE_JSON] = encodeGeoCache(state)
+        }
+    }
+
+    private fun encodeGeoCache(state: GeoCacheState): String {
+        val root = JSONObject()
+        root.put("lastExitIp", state.lastExitIp)
+        val byIpObj = JSONObject()
+        for ((ip, info) in state.byIp.entries.take(64)) {
+            byIpObj.put(ip, encodeGeoInfo(info))
+        }
+        val byRouteObj = JSONObject()
+        for ((route, info) in state.byRoute.entries.take(64)) {
+            byRouteObj.put(route, encodeGeoInfo(info))
+        }
+        root.put("byIp", byIpObj)
+        root.put("byRoute", byRouteObj)
+        return root.toString()
+    }
+
+    private fun encodeGeoInfo(info: GeoLocationInfo): JSONObject = JSONObject().apply {
+        put("countryCode", info.countryCode)
+        put("countryNameEn", info.countryNameEn)
+        put("countryNameFa", info.countryNameFa)
+        put("flagEmoji", info.flagEmoji)
+        put("city", info.city)
+        put("ip", info.ip)
+    }
+
+    private fun decodeGeoCache(raw: String?): GeoCacheState {
+        if (raw.isNullOrBlank()) return GeoCacheState()
+        return runCatching {
+            val root = JSONObject(raw)
+            val lastExitIp = root.optString("lastExitIp").trim()
+            val byIp = LinkedHashMap<String, GeoLocationInfo>()
+            root.optJSONObject("byIp")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val entry = obj.optJSONObject(k)?.let { decodeGeoInfo(it) }
+                    if (entry != null) byIp[k] = entry
+                }
+            }
+            val byRoute = LinkedHashMap<String, GeoLocationInfo>()
+            root.optJSONObject("byRoute")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val entry = obj.optJSONObject(k)?.let { decodeGeoInfo(it) }
+                    if (entry != null) byRoute[k] = entry
+                }
+            }
+            GeoCacheState(byIp = byIp, byRoute = byRoute, lastExitIp = lastExitIp)
+        }.getOrDefault(GeoCacheState())
+    }
+
+    private fun decodeGeoInfo(obj: JSONObject): GeoLocationInfo? {
+        val code = obj.optString("countryCode").trim()
+        if (code.length != 2) return null
+        return GeoLocationInfo(
+            countryCode = code,
+            countryNameEn = obj.optString("countryNameEn").trim(),
+            countryNameFa = obj.optString("countryNameFa").trim(),
+            flagEmoji = obj.optString("flagEmoji").ifBlank { "🌐" },
+            city = obj.optString("city").trim(),
+            ip = obj.optString("ip").trim()
+        )
     }
 
     private fun decode(prefs: Preferences): StoredSettings {

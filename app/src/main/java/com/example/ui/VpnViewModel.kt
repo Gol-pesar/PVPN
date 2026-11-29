@@ -10,6 +10,7 @@ import com.example.model.AmirConfigCodec
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
 import com.example.model.ConfigLatencyState
+import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
 import com.example.model.LogEntry
 import com.example.model.LogLevel
@@ -81,9 +82,21 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateDismissed = MutableStateFlow(false)
     val updateDismissed: StateFlow<Boolean> = _updateDismissed.asStateFlow()
 
+    @Volatile
+    private var geoCache: GeoCacheState = GeoCacheState()
     private var lastAutoGeoConnectedSince: Long? = null
 
     init {
+        viewModelScope.launch {
+            geoCache = repo.loadGeoCache()
+            val active = repo.getCurrentSettings().activeProfile
+            val routeKey = TunnelDiagnostics.routeCacheKey(active)
+            geoCache.byRoute[routeKey]?.let { cached ->
+                if (_geoLocation.value == null) {
+                    _geoLocation.value = cached
+                }
+            }
+        }
         checkForUpdates(silent = true)
         observeConnectionForAutoGeo()
     }
@@ -96,6 +109,11 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         val connectedSince = VpnStateStore.stats.value.connectedSinceMs ?: System.currentTimeMillis()
                         if (lastAutoGeoConnectedSince != connectedSince) {
                             lastAutoGeoConnectedSince = connectedSince
+                            // Immediately show cached country for this route if available
+                            val routeKey = TunnelDiagnostics.routeCacheKey(settings.value.activeProfile)
+                            geoCache.byRoute[routeKey]?.let { cached ->
+                                _geoLocation.value = cached
+                            }
                             delay(450L)
                             if (VpnStateStore.state.value is VpnState.Connected) {
                                 testConnectionLocation()
@@ -104,7 +122,6 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     is VpnState.Disconnected -> {
                         lastAutoGeoConnectedSince = null
-                        _geoLocation.value = null
                         _geoError.value = null
                     }
                     else -> Unit
@@ -275,21 +292,36 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         _isTestingGeo.value = true
         _geoError.value = null
         viewModelScope.launch {
+            if (geoCache.byIp.isEmpty() && geoCache.byRoute.isEmpty()) {
+                geoCache = repo.loadGeoCache()
+            }
+            val currentCache = geoCache
+            var updatedCache: GeoCacheState? = null
             val result = withContext(Dispatchers.IO) {
-                TunnelDiagnostics.fetchConnectionLocation(
+                TunnelDiagnostics.resolveLocationWithCache(
                     activeProfile = activeProfile,
-                    connectedSocksPort = connectedSocksPort
+                    connectedSocksPort = connectedSocksPort,
+                    cache = currentCache,
+                    onCacheUpdated = { next ->
+                        geoCache = next
+                        updatedCache = next
+                    }
                 )
             }
+            updatedCache?.let { toSave ->
+                repo.saveGeoCache(toSave)
+            }
             result.fold(
-                onSuccess = { info ->
+                onSuccess = { outcome ->
+                    val info = outcome.info
                     _geoLocation.value = info
                     _geoError.value = null
                     val cityPart = if (info.city.isNotBlank()) ", ${info.city}" else ""
+                    val prefix = if (outcome.fromCache) "Cache hit (IP unchanged): " else ""
                     VpnStateStore.log(
                         LogLevel.SUCCESS,
                         "GEO",
-                        "${info.flagEmoji} ${info.countryNameEn}$cityPart (${info.ip})"
+                        "$prefix${info.flagEmoji} ${info.countryNameEn}$cityPart (${info.ip})"
                     )
                 },
                 onFailure = { err ->

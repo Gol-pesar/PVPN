@@ -1,4 +1,4 @@
-use crate::amir::{random_chunk_size, AmirConfig, AmirDialer, CoreStats, TunnelGuard};
+use crate::amir::{AmirConfig, AmirDialer, CoreStats, TunnelGuard, WsPool, CHUNK_SIZE};
 use crate::packet::{
     self, build_icmp_port_unreachable, build_tcp_packet, build_udp_packet, ip_to_string,
     is_private_or_poisoned_ip, parse_ipv4, parse_tcp, parse_udp, seq_diff, TcpPacket, UdpPacket,
@@ -108,6 +108,7 @@ struct TcpSession {
 pub struct TunEngine {
     cfg: Arc<AmirConfig>,
     dialer: Arc<AmirDialer>,
+    pool: Arc<WsPool>,
     stats: Arc<CoreStats>,
     rt: Handle,
     running: AtomicBool,
@@ -122,6 +123,7 @@ impl TunEngine {
         tun_fd: RawFd,
         cfg: Arc<AmirConfig>,
         dialer: Arc<AmirDialer>,
+        pool: Arc<WsPool>,
         stats: Arc<CoreStats>,
         rt: Handle,
         mut shutdown_rx: watch::Receiver<bool>,
@@ -134,6 +136,7 @@ impl TunEngine {
         let engine = Arc::new(Self {
             cfg,
             dialer,
+            pool,
             stats,
             rt: rt.clone(),
             running: AtomicBool::new(true),
@@ -665,7 +668,7 @@ impl TunEngine {
 
         let amir_sess = match self
             .dialer
-            .open_tunnel(&self.cfg, &target_host, remote_port)
+            .open_tunnel_with_pool(Some(&self.pool), &self.cfg, &target_host, remote_port)
             .await
         {
             Ok(s) => s,
@@ -685,14 +688,13 @@ impl TunEngine {
         let _guard = TunnelGuard::new(Arc::clone(&self.stats));
         let (mut ws_reader, mut ws_writer) = amir_sess.split();
 
-        // Upstream task: coalesce up to 32 KB -> direct AMIR WS write -> true TCP window backpressure
+        // Upstream task: coalesce up to 64 KB -> direct AMIR WS write -> true TCP window backpressure
         let eng_up = Arc::clone(&self);
         let sess_up = Arc::clone(&session);
         let mut up = tokio::spawn(async move {
             if let Some(first) = initial_payload {
                 let mut batch = first;
-                let target_chunk = random_chunk_size();
-                while batch.len() < target_chunk {
+                while batch.len() < CHUNK_SIZE {
                     match up_rx.try_recv() {
                         Ok(more) => batch.extend_from_slice(&more),
                         Err(_) => break,
@@ -711,8 +713,7 @@ impl TunEngine {
                 if !eng_up.running.load(Ordering::Relaxed) {
                     break;
                 }
-                let target_chunk = random_chunk_size();
-                while batch.len() < target_chunk {
+                while batch.len() < CHUNK_SIZE {
                     match up_rx.try_recv() {
                         Ok(more) => batch.extend_from_slice(&more),
                         Err(_) => break,

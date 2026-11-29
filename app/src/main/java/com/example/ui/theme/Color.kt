@@ -2,32 +2,32 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light palette: executive monochrome cool-alabaster + deep graphite ink
+// Light palette: executive cool-alabaster + deep graphite primary + pumpkin yellow secondary
 val LightBg = Color(0xFFF3F4F6)
 val LightSurface = Color(0xFFFFFFFF)
 val LightSurfaceCard = Color(0xFFF8F9FB)
 val LightSurfaceHigh = Color(0xFFECEFF3)
 val LightPrimary = Color(0xFF161A22)
 val LightOnPrimary = Color(0xFFFFFFFF)
-val LightSecondary = Color(0xFF3E4756)
+val LightSecondary = Color(0xFFD98200) // Pumpkin yellow-amber (high contrast on light)
 val LightOnSecondary = Color(0xFFFFFFFF)
-val LightSecondaryContainer = Color(0xFFE5E9F0)
-val LightOnSecondaryContainer = Color(0xFF161A22)
+val LightSecondaryContainer = Color(0xFFFFF0CC)
+val LightOnSecondaryContainer = Color(0xFF3A2000)
 val LightTextPrimary = Color(0xFF11141A)
 val LightTextSecondary = Color(0xFF555E6E)
 val LightOutline = Color(0xFFD5DBE3)
 
-// Dark palette: obsidian graphite + crisp silver-slate accents (zero glare)
+// Dark palette: obsidian graphite + silver-slate primary + luminous pumpkin yellow secondary
 val DarkBg = Color(0xFF0C0E12)
 val DarkSurface = Color(0xFF13161C)
 val DarkSurfaceCard = Color(0xFF181C24)
 val DarkSurfaceHigh = Color(0xFF212631)
 val DarkPrimary = Color(0xFFE2E8F0)
 val DarkOnPrimary = Color(0xFF0E1117)
-val DarkSecondary = Color(0xFF94A3B8)
-val DarkOnSecondary = Color(0xFF0E1117)
-val DarkSecondaryContainer = Color(0xFF232936)
-val DarkOnSecondaryContainer = Color(0xFFE2E8F0)
+val DarkSecondary = Color(0xFFFFB300) // Luminous pumpkin yellow
+val DarkOnSecondary = Color(0xFF1E1300)
+val DarkSecondaryContainer = Color(0xFF382600)
+val DarkOnSecondaryContainer = Color(0xFFFFE082)
 val DarkTextPrimary = Color(0xFFF1F5F9)
 val DarkTextSecondary = Color(0xFF94A3B8)
 val DarkOutline = Color(0xFF2A313E)

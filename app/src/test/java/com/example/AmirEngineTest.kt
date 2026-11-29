@@ -187,12 +187,14 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `tunnel engine defaults match MTU 1500, 32-64KB randomized chunks, 128KB stream buffer, and multi-IP and subproto pools`() {
+    fun `tunnel engine defaults match MTU 1500, 64KB chunk size, WS pool size 4, 128KB stream buffer, and multi-IP and subproto pools`() {
         assertEquals("1.1.1.1", VpnProfile.DEFAULT_DNS)
         assertEquals(1500, com.example.vpn.TunBridge.TUN_MTU)
+        assertEquals(65_536, AmirProtocol.CHUNK_SIZE)
+        assertEquals(4, AmirProtocol.WS_POOL_SIZE)
         assertEquals(32_768, AmirProtocol.MIN_CHUNK)
         assertEquals(65_536, AmirProtocol.MAX_CHUNK)
-        assertEquals(32_768, AmirProtocol.UPLOAD_CHUNK)
+        assertEquals(65_536, AmirProtocol.UPLOAD_CHUNK)
         assertEquals(131_072, AmirProtocol.STREAM_BUFFER)
 
         val sampleProfile = VpnProfile(
@@ -262,6 +264,64 @@ class AmirEngineTest {
         assertEquals("هلند", nl.displayCountry(com.example.model.AppLang.FA))
         assertEquals("Amsterdam", nl.city)
         assertEquals("185.10.20.30", nl.ip)
+    }
+
+    @Test
+    fun `tunnelDiagnostics caches geo result and skips re-query when exit IP is unchanged`() {
+        var cache = com.example.model.GeoCacheState()
+        var fullGeoCalls = 0
+        val deInfo = com.example.model.GeoLocationInfo(
+            countryCode = "DE",
+            countryNameEn = "Germany",
+            countryNameFa = "آلمان",
+            flagEmoji = "🇩🇪",
+            city = "Frankfurt",
+            ip = "104.28.10.1"
+        )
+        val nlInfo = com.example.model.GeoLocationInfo(
+            countryCode = "NL",
+            countryNameEn = "Netherlands",
+            countryNameFa = "هلند",
+            flagEmoji = "🇳🇱",
+            city = "Amsterdam",
+            ip = "185.10.20.30"
+        )
+
+        // 1st lookup: IP not in cache -> queries GeoIP once and stores in cache
+        val first = com.example.vpn.TunnelDiagnostics.resolveWithProviders(
+            routeKey = "p1|w|true|172.67.70.244",
+            cache = cache,
+            fetchExitIp = { Result.success("104.28.10.1") },
+            fetchFullGeo = { fullGeoCalls++; Result.success(deInfo) },
+            onCacheUpdated = { cache = it }
+        ).getOrThrow()
+        assertFalse(first.fromCache)
+        assertEquals("DE", first.info.countryCode)
+        assertEquals(1, fullGeoCalls)
+
+        // 2nd lookup: same IP -> serves from cache and does NOT call GeoIP again
+        val second = com.example.vpn.TunnelDiagnostics.resolveWithProviders(
+            routeKey = "p1|w|true|172.67.70.244",
+            cache = cache,
+            fetchExitIp = { Result.success("104.28.10.1") },
+            fetchFullGeo = { fullGeoCalls++; Result.success(nlInfo) },
+            onCacheUpdated = { cache = it }
+        ).getOrThrow()
+        assertTrue(second.fromCache)
+        assertEquals("DE", second.info.countryCode)
+        assertEquals(1, fullGeoCalls)
+
+        // 3rd lookup: IP changed -> queries GeoIP once and caches new IP
+        val third = com.example.vpn.TunnelDiagnostics.resolveWithProviders(
+            routeKey = "p1|w|true|172.67.70.244",
+            cache = cache,
+            fetchExitIp = { Result.success("185.10.20.30") },
+            fetchFullGeo = { fullGeoCalls++; Result.success(nlInfo) },
+            onCacheUpdated = { cache = it }
+        ).getOrThrow()
+        assertFalse(third.fromCache)
+        assertEquals("NL", third.info.countryCode)
+        assertEquals(2, fullGeoCalls)
     }
 
     @Test

@@ -16,7 +16,10 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import java.security.MessageDigest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
@@ -27,7 +30,7 @@ import javax.net.ssl.SSLSocketFactory
  * High-speed direct RFC 6455 WebSocket session over native Android BoringSSL SSLSocket.
  * - Zero OkHttp overhead, zero BufferedOutputStream double-copy, lazy-grown frame buffer
  * - Fused single-pass AMIR XOR + WebSocket masking written in one syscall directly to SSLSocket
- * - True synchronous kernel TCP backpressure matching Rust main.rs
+ * - Fixed 64 KB CHUNK_SIZE matching latest AMIR core
  */
 class DirectAmirSession(
     private val socket: Socket,
@@ -40,7 +43,6 @@ class DirectAmirSession(
     private val closed = AtomicBoolean(false)
     private val countedAsTunnel = AtomicBoolean(false)
     private val writeLock = Any()
-    // Start small (16 KB) to avoid 256 KB heap churn on control connections; grows up to MAX_CHUNK+14 on demand
     private var txFrameBuf = ByteArray(16_384)
 
     internal fun markActiveTunnel() {
@@ -58,17 +60,13 @@ class DirectAmirSession(
         runCatching { socket.soTimeout = timeoutMs }
     }
 
-    /**
-     * Encrypts plaintext with AMIR key + RFC 6455 mask in a single pass and writes directly
-     * into BoringSSL/kernel socket with zero intermediate BufferedOutputStream copy.
-     */
     fun sendPlaintext(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): Boolean {
         if (closed.get() || length <= 0) return false
         var pos = offset
         val end = offset + length
         while (pos < end) {
             if (closed.get()) return false
-            val chunkLen = minOf(AmirProtocol.randomChunkSize(), end - pos)
+            val chunkLen = minOf(AmirProtocol.CHUNK_SIZE, end - pos)
             try {
                 writeFrameLocked(
                     opcode = 0x2,
@@ -117,7 +115,7 @@ class DirectAmirSession(
             }
             val totalLen = headerLen + length
             if (txFrameBuf.size < totalLen) {
-                val targetSize = maxOf(totalLen, minOf(txFrameBuf.size * 2, 14 + AmirProtocol.MAX_CHUNK))
+                val targetSize = maxOf(totalLen, minOf(txFrameBuf.size * 2, 14 + AmirProtocol.CHUNK_SIZE))
                 txFrameBuf = ByteArray(targetSize)
             }
             val buf = txFrameBuf
@@ -164,7 +162,6 @@ class DirectAmirSession(
                     m3 = m3
                 )
             }
-            // Single direct write into SSLSocket (no redundant BufferedOutputStream memcpy)
             rawOutput.write(buf, 0, totalLen)
         }
     }
@@ -217,13 +214,12 @@ class DirectAmirSession(
             }
 
             when (opcode) {
-                0x8 -> return null // Close
-                0x9 -> { // Ping -> reply Pong
+                0x8 -> return null
+                0x9 -> {
                     runCatching { writeFrameLocked(0xA, payload, 0, payloadLen, null) }
                 }
-                0xA -> { // Pong
-                }
-                0x2, 0x0 -> { // Binary or Continuation
+                0xA -> {}
+                0x2, 0x0 -> {
                     if (fin && fragmented == null) {
                         if (decryptWithKey != null && payloadLen > 0) {
                             AmirProtocol.xorInPlace(payload, 0, payloadLen, decryptWithKey)
@@ -275,19 +271,26 @@ class DirectAmirSession(
     }
 }
 
+private data class PreWarmedWs(
+    val socket: Socket,
+    val input: BufferedInputStream,
+    val rawOutput: OutputStream,
+    val viaCleanIp: Boolean,
+    val routeLabel: String
+)
+
 /**
- * Direct BoringSSL dialer matching Rust main.rs:
- * - Tries CLEAN_IP first (with SNI & Host = WORKER_HOST), falls back to WORKER_URL on failure
- * - Shared SSLContext enables automatic BoringSSL TLS 1.3 session resumption (1-RTT reconnects)
- * - Zero duplicate allocations, direct SSLSocket writes, full Linux TCP autotuning
+ * Direct BoringSSL AMIR dialer with pre-warmed WebSocket connection pool (`WS_POOL_SIZE = 4`):
+ * - Maintains pre-connected TLS + WebSocket upgraded sockets for instant 0ms stream startup
+ * - 6s connect timeout, 6s ACK timeout, 400ms pool wait + transparent stale-socket redial
  */
 class DirectAmirDialer(
     private val socketProtector: ((Socket) -> Boolean)? = null
 ) {
     companion object {
-        private const val CLEAN_CONNECT_TIMEOUT_MS = 5_000
-        private const val DIRECT_CONNECT_TIMEOUT_MS = 15_000
-        private const val ACK_TIMEOUT_MS = 10_000
+        private const val CONNECT_TIMEOUT_MS = 6_000
+        private const val ACK_TIMEOUT_MS = 6_000
+        private const val POOL_WAIT_MS = 400L
         private const val INPUT_BUFFER_BYTES = AmirProtocol.STREAM_BUFFER
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
     }
@@ -296,80 +299,121 @@ class DirectAmirDialer(
         init(null, null, null)
     }.socketFactory
 
+    private val poolQueue = LinkedBlockingQueue<PreWarmedWs>(AmirProtocol.WS_POOL_SIZE)
+    private val poolRunning = AtomicBoolean(false)
+    private val poolThreads = CopyOnWriteArrayList<Thread>()
+    @Volatile
+    private var poolProfileKey: String? = null
+
+    fun startPool(profile: VpnProfile, poolSize: Int = AmirProtocol.WS_POOL_SIZE) {
+        stopPool()
+        val key = profilePoolKey(profile)
+        poolProfileKey = key
+        poolRunning.set(true)
+        val count = poolSize.coerceAtLeast(1)
+        for (idx in 1..count) {
+            val t = Thread({
+                while (poolRunning.get()) {
+                    try {
+                        val ws = connectRawWs(profile)
+                        if (!poolRunning.get()) {
+                            runCatching { ws.socket.close() }
+                            break
+                        }
+                        var enqueued = false
+                        while (poolRunning.get() && !enqueued) {
+                            enqueued = poolQueue.offer(ws, 400L, TimeUnit.MILLISECONDS)
+                        }
+                        if (!enqueued) {
+                            runCatching { ws.socket.close() }
+                        }
+                    } catch (_: InterruptedException) {
+                        break
+                    } catch (_: Exception) {
+                        if (!poolRunning.get()) break
+                        try {
+                            Thread.sleep(200L)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                    }
+                }
+            }, "palang-ws-pool-$idx").apply {
+                isDaemon = true
+                start()
+            }
+            poolThreads.add(t)
+        }
+    }
+
+    fun stopPool() {
+        poolRunning.set(false)
+        poolProfileKey = null
+        for (t in poolThreads) {
+            t.interrupt()
+        }
+        poolThreads.clear()
+        while (true) {
+            val ws = poolQueue.poll() ?: break
+            runCatching { ws.socket.close() }
+        }
+    }
+
+    private fun profilePoolKey(profile: VpnProfile): String =
+        "${profile.id}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}"
+
+    private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
+        if (usePool && poolRunning.get() && poolProfileKey == profilePoolKey(profile)) {
+            poolQueue.poll()?.let { ws ->
+                if (!ws.socket.isClosed) return ws to true
+            }
+            runCatching { poolQueue.poll(POOL_WAIT_MS, TimeUnit.MILLISECONDS) }
+                .getOrNull()
+                ?.let { ws ->
+                    if (!ws.socket.isClosed) return ws to true
+                }
+        }
+        return connectRawWs(profile) to false
+    }
+
     fun openTunnel(
         profile: VpnProfile,
         targetHost: String,
         targetPort: Int,
-        countAsActiveTunnel: Boolean = true
+        countAsActiveTunnel: Boolean = true,
+        usePool: Boolean = true
     ): DirectAmirSession {
-        val normalizedUrl = AmirConfigCodec.normalizeWorkerUrl(profile.workerUrl, profile.workerHost)
-        val uri = URI(normalizedUrl)
-        val isTls = uri.scheme.equals("wss", true) || uri.scheme.equals("https", true)
-        val urlHost = uri.host?.takeIf { it.isNotBlank() } ?: profile.workerHost.trim()
-        val sniHost = profile.workerHost.trim().ifEmpty { urlHost }
-        val port = if (uri.port > 0) uri.port else if (isTls) 443 else 80
-        val pathAndQuery = buildString {
-            append(uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
-            if (!uri.rawQuery.isNullOrEmpty()) {
-                append('?').append(uri.rawQuery)
-            }
-        }
-        val rng = ThreadLocalRandom.current()
-        val subprotos = profile.subprotocolList
-        val subproto = subprotos[rng.nextInt(subprotos.size)]
-        val cleanIps = profile.cleanIpList
-
-        var cleanError: Exception? = null
-        if (profile.useCleanIp && cleanIps.isNotEmpty()) {
-            val cleanIp = cleanIps[rng.nextInt(cleanIps.size)]
-            try {
-                return dialAndHandshake(
-                    dialHost = cleanIp,
-                    sniHost = sniHost,
-                    port = port,
-                    pathAndQuery = pathAndQuery,
-                    isTls = isTls,
-                    subprotocol = subproto,
-                    uuid = profile.uuid.trim(),
-                    targetHost = targetHost,
-                    targetPort = targetPort,
-                    connectTimeoutMs = CLEAN_CONNECT_TIMEOUT_MS,
-                    viaCleanIp = true,
-                    routeLabel = "Clean IP ($cleanIp)",
-                    countAsActiveTunnel = countAsActiveTunnel
-                )
-            } catch (e: Exception) {
-                cleanError = e
-            }
-        }
-
+        val (rawWs, fromPool) = acquireRawWs(profile, usePool)
         return try {
-            dialAndHandshake(
-                dialHost = urlHost,
-                sniHost = sniHost,
-                port = port,
-                pathAndQuery = pathAndQuery,
-                isTls = isTls,
-                subprotocol = subproto,
+            handshakeAmir(
+                rawWs = rawWs,
                 uuid = profile.uuid.trim(),
                 targetHost = targetHost,
                 targetPort = targetPort,
-                connectTimeoutMs = DIRECT_CONNECT_TIMEOUT_MS,
-                viaCleanIp = false,
-                routeLabel = "Direct ($sniHost)",
                 countAsActiveTunnel = countAsActiveTunnel
             )
-        } catch (directError: Exception) {
-            if (cleanError != null) {
-                throw IOException("CleanIP failed (${cleanError.message}); Direct failed (${directError.message})", directError)
+        } catch (e: Exception) {
+            runCatching { rawWs.socket.close() }
+            if (fromPool) {
+                val fresh = connectRawWs(profile)
+                try {
+                    handshakeAmir(
+                        rawWs = fresh,
+                        uuid = profile.uuid.trim(),
+                        targetHost = targetHost,
+                        targetPort = targetPort,
+                        countAsActiveTunnel = countAsActiveTunnel
+                    )
+                } catch (retryErr: Exception) {
+                    runCatching { fresh.socket.close() }
+                    throw retryErr
+                }
+            } else {
+                throw e
             }
-            throw directError
         }
     }
 
-    /**
-     * Measures true end-to-end AMIR tunnel latency using 8.8.8.8:443 handshake.
-     */
     fun measureLatency(profile: VpnProfile): Result<PingResult> {
         return runCatching {
             val start = System.currentTimeMillis()
@@ -377,7 +421,8 @@ class DirectAmirDialer(
                 profile = profile,
                 targetHost = "8.8.8.8",
                 targetPort = 443,
-                countAsActiveTunnel = false
+                countAsActiveTunnel = false,
+                usePool = false
             )
             val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
             val viaClean = session.viaCleanIp
@@ -389,8 +434,7 @@ class DirectAmirDialer(
 
     /**
      * Real Delay test (HTTP 204 over the encrypted AMIR tunnel):
-     * Opens a tunnel to connectivitycheck.gstatic.com:80, sends a real HTTP/1.1 /generate_204
-     * request inside the AMIR session, and validates the HTTP response to confirm live egress.
+     * Opens a fresh tunnel to connectivitycheck.gstatic.com:80 and validates HTTP response.
      */
     fun measureRealDelay(profile: VpnProfile, timeoutMs: Int = 8_000): Result<PingResult> {
         return runCatching {
@@ -399,7 +443,8 @@ class DirectAmirDialer(
                 profile = profile,
                 targetHost = "connectivitycheck.gstatic.com",
                 targetPort = 80,
-                countAsActiveTunnel = false
+                countAsActiveTunnel = false,
+                usePool = false
             )
             try {
                 session.setReadTimeout(timeoutMs)
@@ -430,25 +475,81 @@ class DirectAmirDialer(
         }
     }
 
-    private fun dialAndHandshake(
+    private fun connectRawWs(profile: VpnProfile): PreWarmedWs {
+        val normalizedUrl = AmirConfigCodec.normalizeWorkerUrl(profile.workerUrl, profile.workerHost)
+        val uri = URI(normalizedUrl)
+        val isTls = uri.scheme.equals("wss", true) || uri.scheme.equals("https", true)
+        val urlHost = uri.host?.takeIf { it.isNotBlank() } ?: profile.workerHost.trim()
+        val sniHost = profile.workerHost.trim().ifEmpty { urlHost }
+        val port = if (uri.port > 0) uri.port else if (isTls) 443 else 80
+        val pathAndQuery = buildString {
+            append(uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
+            if (!uri.rawQuery.isNullOrEmpty()) {
+                append('?').append(uri.rawQuery)
+            }
+        }
+        val rng = ThreadLocalRandom.current()
+        val subprotos = profile.subprotocolList
+        val subproto = subprotos[rng.nextInt(subprotos.size)]
+        val cleanIps = profile.cleanIpList
+
+        var cleanError: Exception? = null
+        if (profile.useCleanIp && cleanIps.isNotEmpty()) {
+            val cleanIp = cleanIps[rng.nextInt(cleanIps.size)]
+            try {
+                return dialWsEndpoint(
+                    dialHost = cleanIp,
+                    sniHost = sniHost,
+                    port = port,
+                    pathAndQuery = pathAndQuery,
+                    isTls = isTls,
+                    subprotocol = subproto,
+                    connectTimeoutMs = CONNECT_TIMEOUT_MS,
+                    viaCleanIp = true,
+                    routeLabel = "Clean IP ($cleanIp)"
+                )
+            } catch (e: Exception) {
+                cleanError = e
+            }
+        }
+
+        return try {
+            dialWsEndpoint(
+                dialHost = urlHost,
+                sniHost = sniHost,
+                port = port,
+                pathAndQuery = pathAndQuery,
+                isTls = isTls,
+                subprotocol = subproto,
+                connectTimeoutMs = CONNECT_TIMEOUT_MS,
+                viaCleanIp = false,
+                routeLabel = "Direct ($sniHost)"
+            )
+        } catch (directError: Exception) {
+            if (cleanError != null) {
+                throw IOException(
+                    "CleanIP failed (${cleanError.message}); Direct failed (${directError.message})",
+                    directError
+                )
+            }
+            throw directError
+        }
+    }
+
+    private fun dialWsEndpoint(
         dialHost: String,
         sniHost: String,
         port: Int,
         pathAndQuery: String,
         isTls: Boolean,
         subprotocol: String,
-        uuid: String,
-        targetHost: String,
-        targetPort: Int,
         connectTimeoutMs: Int,
         viaCleanIp: Boolean,
-        routeLabel: String,
-        countAsActiveTunnel: Boolean
-    ): DirectAmirSession {
+        routeLabel: String
+    ): PreWarmedWs {
         val rawSocket = Socket()
         var activeSocket: Socket = rawSocket
         try {
-            // Protect socket BEFORE connect() so it never loops back into Android TUN
             socketProtector?.invoke(rawSocket)
             rawSocket.tcpNoDelay = true
             rawSocket.keepAlive = true
@@ -483,7 +584,6 @@ class DirectAmirDialer(
             val input = BufferedInputStream(activeSocket.getInputStream(), INPUT_BUFFER_BYTES)
             val rawOutput = activeSocket.getOutputStream()
 
-            // Minimal RFC 6455 HTTP/1.1 Upgrade matching tokio-tungstenite in main.rs
             val wsKeyBytes = ByteArray(16).also { ThreadLocalRandom.current().nextBytes(it) }
             val wsKey = Base64.encodeToString(wsKeyBytes, Base64.NO_WRAP)
             val hostHeader = if ((isTls && port == 443) || (!isTls && port == 80)) sniHost else "$sniHost:$port"
@@ -522,34 +622,49 @@ class DirectAmirDialer(
                 throw IOException("Invalid Sec-WebSocket-Accept header")
             }
 
-            // Single DirectAmirSession allocation reused for handshake + streaming
-            val initFrame = AmirProtocol.buildInitFrame(uuid, targetHost, targetPort)
-            val session = DirectAmirSession(
+            return PreWarmedWs(
                 socket = activeSocket,
                 input = input,
                 rawOutput = rawOutput,
-                key = initFrame.key,
                 viaCleanIp = viaCleanIp,
                 routeLabel = routeLabel
             )
-            activeSocket.soTimeout = ACK_TIMEOUT_MS
-            session.sendRawBinary(initFrame.payload)
-            val ack = session.readRawBinary()
-                ?: throw IOException("Worker closed before AMIR ACK")
-            if (!AmirProtocol.verifyAck(ack, initFrame.key)) {
-                throw IOException("Invalid AMIR HMAC ACK")
-            }
-
-            activeSocket.soTimeout = 0
-            if (countAsActiveTunnel) {
-                session.markActiveTunnel()
-            }
-            return session
         } catch (e: Exception) {
             runCatching { activeSocket.close() }
             runCatching { rawSocket.close() }
             throw e
         }
+    }
+
+    private fun handshakeAmir(
+        rawWs: PreWarmedWs,
+        uuid: String,
+        targetHost: String,
+        targetPort: Int,
+        countAsActiveTunnel: Boolean
+    ): DirectAmirSession {
+        val initFrame = AmirProtocol.buildInitFrame(uuid, targetHost, targetPort)
+        val session = DirectAmirSession(
+            socket = rawWs.socket,
+            input = rawWs.input,
+            rawOutput = rawWs.rawOutput,
+            key = initFrame.key,
+            viaCleanIp = rawWs.viaCleanIp,
+            routeLabel = rawWs.routeLabel
+        )
+        rawWs.socket.soTimeout = ACK_TIMEOUT_MS
+        session.sendRawBinary(initFrame.payload)
+        val ack = session.readRawBinary()
+            ?: throw IOException("Worker closed before AMIR ACK")
+        if (!AmirProtocol.verifyAck(ack, initFrame.key)) {
+            throw IOException("Invalid AMIR HMAC ACK")
+        }
+
+        rawWs.socket.soTimeout = 0
+        if (countAsActiveTunnel) {
+            session.markActiveTunnel()
+        }
+        return session
     }
 
     private fun readHttpLine(input: BufferedInputStream): String? {

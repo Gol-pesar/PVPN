@@ -1,6 +1,8 @@
 package com.example.vpn
 
+import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
+import com.example.model.GeoLookupOutcome
 import com.example.model.VpnProfile
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -10,21 +12,131 @@ import java.net.Socket
 import java.util.Locale
 
 /**
- * End-to-end tunnel geo-location diagnostics:
- * - When connected: routes HTTP GeoIP query over local SOCKS5 (127.0.0.1:<port>) using remote
- *   SOCKS5 domain resolution (ATYP=0x03) so ISP DNS poisoning is bypassed and the real Rust/Kotlin
- *   tunnel exit country & IP are returned.
- * - When disconnected: routes directly over an ephemeral AMIR tunnel for the active profile.
+ * End-to-end tunnel geo-location diagnostics with IP-aware caching:
+ * - Checks the lightweight exit IP first (~15 bytes via api.ipify.org / icanhazip.com).
+ * - If the exit IP has not changed (exists in the GeoIP cache), returns the cached country
+ *   immediately without making a redundant GeoIP country lookup.
+ * - Routes through local SOCKS5 (127.0.0.1:<port>) using remote domain resolution (ATYP=0x03)
+ *   when connected, or directly via AMIR tunnel when disconnected.
  */
 object TunnelDiagnostics {
     private const val TIMEOUT_MS = 9_000
+    private const val IP_CHECK_TIMEOUT_MS = 5_000
 
-    private data class GeoEndpoint(val host: String, val path: String)
+    private data class Endpoint(val host: String, val path: String)
 
-    private val endpoints = listOf(
-        GeoEndpoint("ip-api.com", "/json/?fields=status,country,countryCode,city,query"),
-        GeoEndpoint("ipwho.is", "/?fields=success,ip,country,country_code,city")
+    private val ipEndpoints = listOf(
+        Endpoint("api.ipify.org", "/?format=text"),
+        Endpoint("icanhazip.com", "/")
     )
+
+    private val geoEndpoints = listOf(
+        Endpoint("ip-api.com", "/json/?fields=status,country,countryCode,city,query"),
+        Endpoint("ipwho.is", "/?fields=success,ip,country,country_code,city")
+    )
+
+    fun routeCacheKey(profile: VpnProfile?): String {
+        if (profile == null) return "none"
+        return "${profile.id}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
+    }
+
+    fun resolveLocationWithCache(
+        activeProfile: VpnProfile?,
+        connectedSocksPort: Int?,
+        cache: GeoCacheState,
+        onCacheUpdated: (GeoCacheState) -> Unit
+    ): Result<GeoLookupOutcome> {
+        val routeKey = routeCacheKey(activeProfile)
+        return resolveWithProviders(
+            routeKey = routeKey,
+            cache = cache,
+            fetchExitIp = { fetchExitIp(activeProfile, connectedSocksPort) },
+            fetchFullGeo = { fetchConnectionLocation(activeProfile, connectedSocksPort) },
+            onCacheUpdated = onCacheUpdated
+        )
+    }
+
+    internal fun resolveWithProviders(
+        routeKey: String,
+        cache: GeoCacheState,
+        fetchExitIp: () -> Result<String>,
+        fetchFullGeo: () -> Result<GeoLocationInfo>,
+        onCacheUpdated: (GeoCacheState) -> Unit
+    ): Result<GeoLookupOutcome> {
+        val ipRes = fetchExitIp()
+        val currentIp = ipRes.getOrNull()?.trim().orEmpty()
+
+        // Fast path: if exit IP matches any cached IP entry, skip country GeoIP re-test!
+        if (currentIp.isNotEmpty()) {
+            val cachedByIp = cache.byIp[currentIp]
+            if (cachedByIp != null) {
+                val updated = cache.copy(
+                    byRoute = cache.byRoute + (routeKey to cachedByIp),
+                    lastExitIp = currentIp
+                )
+                if (updated != cache) {
+                    onCacheUpdated(updated)
+                }
+                return Result.success(GeoLookupOutcome(info = cachedByIp, fromCache = true))
+            }
+        }
+
+        // Exit IP changed or not in cache -> perform full GeoIP country lookup once and cache it
+        val fullRes = fetchFullGeo()
+        return fullRes.fold(
+            onSuccess = { info ->
+                val resolvedIp = info.ip.ifBlank { currentIp }
+                val normalized = if (resolvedIp != info.ip) info.copy(ip = resolvedIp) else info
+                val newByIp = if (resolvedIp.isNotBlank()) {
+                    cache.byIp + (resolvedIp to normalized)
+                } else {
+                    cache.byIp
+                }
+                val updated = cache.copy(
+                    byIp = newByIp,
+                    byRoute = cache.byRoute + (routeKey to normalized),
+                    lastExitIp = resolvedIp.ifBlank { cache.lastExitIp }
+                )
+                onCacheUpdated(updated)
+                Result.success(GeoLookupOutcome(info = normalized, fromCache = false))
+            },
+            onFailure = { err ->
+                // If network probe failed temporarily but we have a cached result for this route, keep it
+                val routeCached = cache.byRoute[routeKey]
+                if (routeCached != null && currentIp.isEmpty()) {
+                    Result.success(GeoLookupOutcome(info = routeCached, fromCache = true))
+                } else {
+                    Result.failure(err)
+                }
+            }
+        )
+    }
+
+    fun fetchExitIp(
+        activeProfile: VpnProfile?,
+        connectedSocksPort: Int?
+    ): Result<String> {
+        return runCatching {
+            var lastError: Exception? = null
+            for (ep in ipEndpoints) {
+                try {
+                    val raw = httpGet(
+                        activeProfile = activeProfile,
+                        connectedSocksPort = connectedSocksPort,
+                        targetHost = ep.host,
+                        path = ep.path,
+                        timeoutMs = IP_CHECK_TIMEOUT_MS,
+                        expectJson = false
+                    )
+                    val ip = extractPlainTextIp(raw)
+                    if (ip != null) return@runCatching ip
+                } catch (e: Exception) {
+                    lastError = e
+                }
+            }
+            throw lastError ?: IOException("Unable to check exit IP")
+        }
+    }
 
     fun fetchConnectionLocation(
         activeProfile: VpnProfile?,
@@ -32,15 +144,16 @@ object TunnelDiagnostics {
     ): Result<GeoLocationInfo> {
         return runCatching {
             var lastError: Exception? = null
-            for (ep in endpoints) {
+            for (ep in geoEndpoints) {
                 try {
-                    val body = if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
-                        httpGetViaLocalSocks5(connectedSocksPort, ep.host, 80, ep.path)
-                    } else if (activeProfile != null) {
-                        httpGetViaDirectAmir(activeProfile, ep.host, 80, ep.path)
-                    } else {
-                        throw IOException("No active VPN connection or config")
-                    }
+                    val body = httpGet(
+                        activeProfile = activeProfile,
+                        connectedSocksPort = connectedSocksPort,
+                        targetHost = ep.host,
+                        path = ep.path,
+                        timeoutMs = TIMEOUT_MS,
+                        expectJson = true
+                    )
                     val parsed = parseGeoJson(body)
                     if (parsed != null) return@runCatching parsed
                 } catch (e: Exception) {
@@ -51,34 +164,51 @@ object TunnelDiagnostics {
         }
     }
 
+    private fun httpGet(
+        activeProfile: VpnProfile?,
+        connectedSocksPort: Int?,
+        targetHost: String,
+        path: String,
+        timeoutMs: Int,
+        expectJson: Boolean
+    ): String {
+        return if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
+            httpGetViaLocalSocks5(connectedSocksPort, targetHost, 80, path, timeoutMs, expectJson)
+        } else if (activeProfile != null) {
+            httpGetViaDirectAmir(activeProfile, targetHost, 80, path, timeoutMs, expectJson)
+        } else {
+            throw IOException("No active VPN connection or config")
+        }
+    }
+
     private fun httpGetViaLocalSocks5(
         socksPort: Int,
         targetHost: String,
         targetPort: Int,
-        path: String
+        path: String,
+        timeoutMs: Int,
+        expectJson: Boolean
     ): String {
         val socket = Socket()
         return socket.use { s ->
             s.tcpNoDelay = true
-            s.connect(InetSocketAddress("127.0.0.1", socksPort), TIMEOUT_MS)
-            s.soTimeout = TIMEOUT_MS
+            s.connect(InetSocketAddress("127.0.0.1", socksPort), timeoutMs)
+            s.soTimeout = timeoutMs
             val out = s.getOutputStream()
             val input = DataInputStream(s.getInputStream())
 
-            // SOCKS5 greeting: ver=5, nMethods=1, NO AUTH(0)
             out.write(byteArrayOf(5, 1, 0))
             out.flush()
             val ver = input.readUnsignedByte()
             val method = input.readUnsignedByte()
             if (ver != 5 || method != 0) throw IOException("SOCKS5 auth handshake failed")
 
-            // SOCKS5 CONNECT with domain name (ATYP = 3) so proxy resolves DNS remotely
             val hostBytes = targetHost.toByteArray(Charsets.US_ASCII)
             val req = ByteArray(4 + 1 + hostBytes.size + 2)
             req[0] = 5
-            req[1] = 1 // CONNECT
+            req[1] = 1
             req[2] = 0
-            req[3] = 3 // DOMAIN
+            req[3] = 3
             req[4] = hostBytes.size.toByte()
             System.arraycopy(hostBytes, 0, req, 5, hostBytes.size)
             req[5 + hostBytes.size] = ((targetPort ushr 8) and 0xFF).toByte()
@@ -88,7 +218,7 @@ object TunnelDiagnostics {
 
             val repVer = input.readUnsignedByte()
             val repCode = input.readUnsignedByte()
-            input.readUnsignedByte() // RSV
+            input.readUnsignedByte()
             val atyp = input.readUnsignedByte()
             if (repVer != 5 || repCode != 0) throw IOException("SOCKS5 connect rejected ($repCode)")
             when (atyp) {
@@ -99,13 +229,14 @@ object TunnelDiagnostics {
                 }
                 4 -> input.readFully(ByteArray(16))
             }
-            input.readUnsignedShort() // BND.PORT
+            input.readUnsignedShort()
 
+            val acceptHdr = if (expectJson) "application/json" else "text/plain"
             val httpReq = (
                 "GET $path HTTP/1.1\r\n" +
                     "Host: $targetHost\r\n" +
                     "User-Agent: PalaNG/2.0\r\n" +
-                    "Accept: application/json\r\n" +
+                    "Accept: $acceptHdr\r\n" +
                     "Connection: close\r\n\r\n"
                 ).toByteArray(Charsets.US_ASCII)
             out.write(httpReq)
@@ -122,7 +253,8 @@ object TunnelDiagnostics {
                 if (n <= 0) break
                 baos.write(buf, 0, n)
             }
-            extractHttpBody(baos.toString(Charsets.UTF_8.name()))
+            val raw = baos.toString(Charsets.UTF_8.name())
+            if (expectJson) extractHttpBody(raw) else extractRawHttpBody(raw)
         }
     }
 
@@ -130,22 +262,26 @@ object TunnelDiagnostics {
         profile: VpnProfile,
         targetHost: String,
         targetPort: Int,
-        path: String
+        path: String,
+        timeoutMs: Int,
+        expectJson: Boolean
     ): String {
         val dialer = DirectAmirDialer()
         val session = dialer.openTunnel(
             profile = profile,
             targetHost = targetHost,
             targetPort = targetPort,
-            countAsActiveTunnel = false
+            countAsActiveTunnel = false,
+            usePool = false
         )
         return try {
-            session.setReadTimeout(TIMEOUT_MS)
+            session.setReadTimeout(timeoutMs)
+            val acceptHdr = if (expectJson) "application/json" else "text/plain"
             val httpReq = (
                 "GET $path HTTP/1.1\r\n" +
                     "Host: $targetHost\r\n" +
                     "User-Agent: PalaNG/2.0\r\n" +
-                    "Accept: application/json\r\n" +
+                    "Accept: $acceptHdr\r\n" +
                     "Connection: close\r\n\r\n"
                 ).toByteArray(Charsets.US_ASCII)
             if (!session.sendPlaintext(httpReq, 0, httpReq.size)) {
@@ -161,20 +297,45 @@ object TunnelDiagnostics {
                 if (chunk.isEmpty()) continue
                 baos.write(chunk)
                 val soFar = baos.toString(Charsets.UTF_8.name())
-                val body = extractHttpBody(soFar)
-                if (body.trim().startsWith("{") && body.trim().endsWith("}")) {
-                    return body
+                if (expectJson) {
+                    val body = extractHttpBody(soFar)
+                    if (body.trim().startsWith("{") && body.trim().endsWith("}")) {
+                        return body
+                    }
+                } else {
+                    val body = extractRawHttpBody(soFar)
+                    if (extractPlainTextIp(body) != null) {
+                        return body
+                    }
                 }
             }
-            extractHttpBody(baos.toString(Charsets.UTF_8.name()))
+            val raw = baos.toString(Charsets.UTF_8.name())
+            if (expectJson) extractHttpBody(raw) else extractRawHttpBody(raw)
         } finally {
             session.close()
         }
     }
 
-    internal fun extractHttpBody(rawHttp: String): String {
+    internal fun extractRawHttpBody(rawHttp: String): String {
         val sep = rawHttp.indexOf("\r\n\r\n")
-        val rawBody = if (sep >= 0) rawHttp.substring(sep + 4) else rawHttp
+        return if (sep >= 0) rawHttp.substring(sep + 4).trim() else rawHttp.trim()
+    }
+
+    internal fun extractPlainTextIp(rawBody: String): String? {
+        val lines = rawBody.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        for (line in lines) {
+            if (AmirProtocol.parseIpv4Literal(line) != null) return line
+            if (line.contains(':') && line.length <= 45 &&
+                line.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' || it == ':' || it == '.' }
+            ) {
+                return line
+            }
+        }
+        return null
+    }
+
+    internal fun extractHttpBody(rawHttp: String): String {
+        val rawBody = extractRawHttpBody(rawHttp)
         val startBrace = rawBody.indexOf('{')
         val endBrace = rawBody.lastIndexOf('}')
         return if (startBrace >= 0 && endBrace > startBrace) {

@@ -1,4 +1,4 @@
-use crate::amir::{random_chunk_size, AmirConfig, AmirDialer, CoreStats, TunnelGuard, MAX_CHUNK};
+use crate::amir::{AmirConfig, AmirDialer, CoreStats, TunnelGuard, WsPool, CHUNK_SIZE};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,7 +6,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
-const SOCKS_TIMEOUT: Duration = Duration::from_secs(5);
+const SOCKS_TIMEOUT: Duration = Duration::from_secs(3);
 
 async fn read_exact_t(s: &mut TcpStream, n: usize) -> std::io::Result<Vec<u8>> {
     let mut b = vec![0u8; n];
@@ -61,6 +61,7 @@ async fn handle_client(
     mut local: TcpStream,
     cfg: Arc<AmirConfig>,
     dialer: Arc<AmirDialer>,
+    pool: Arc<WsPool>,
     stats: Arc<CoreStats>,
 ) {
     let _ = local.set_nodelay(true);
@@ -72,7 +73,10 @@ async fn handle_client(
         }
     };
 
-    let session = match dialer.open_tunnel(&cfg, &host, port).await {
+    let session = match dialer
+        .open_tunnel_with_pool(Some(&pool), &cfg, &host, port)
+        .await
+    {
         Ok(v) => v,
         Err(_) => {
             let _ = local.shutdown().await;
@@ -87,17 +91,16 @@ async fn handle_client(
 
     let (mut ws_reader, mut ws_writer) = session.split();
     let (lr, lw) = local.into_split();
-    let mut buf_lr = BufReader::with_capacity(MAX_CHUNK * 2, lr);
-    let mut buf_lw = BufWriter::with_capacity(MAX_CHUNK * 2, lw);
+    let mut buf_lr = BufReader::with_capacity(CHUNK_SIZE * 2, lr);
+    let mut buf_lw = BufWriter::with_capacity(CHUNK_SIZE * 2, lw);
 
     let stats_up = Arc::clone(&stats);
     let mut up = tokio::spawn(async move {
-        let mut buf = vec![0u8; MAX_CHUNK];
+        let mut buf = vec![0u8; CHUNK_SIZE];
         loop {
-            let target_len = random_chunk_size();
-            match buf_lr.read(&mut buf[..target_len]).await {
+            match buf_lr.read(&mut buf).await {
                 Ok(0) => {
-                    // Client TCP half-closed (FIN) — do NOT close WS yet so server response arrives!
+                    // Client TCP half-closed (FIN) — keep WS open so server response arrives
                     break;
                 }
                 Ok(n) => {
@@ -147,6 +150,7 @@ async fn handle_client(
 pub async fn run_socks5_server(
     cfg: Arc<AmirConfig>,
     dialer: Arc<AmirDialer>,
+    pool: Arc<WsPool>,
     stats: Arc<CoreStats>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
@@ -168,9 +172,10 @@ pub async fn run_socks5_server(
                         Ok((stream, _)) => {
                             let cfg_c = Arc::clone(&cfg);
                             let dialer_c = Arc::clone(&dialer);
+                            let pool_c = Arc::clone(&pool);
                             let stats_c = Arc::clone(&stats);
                             tokio::spawn(async move {
-                                handle_client(stream, cfg_c, dialer_c, stats_c).await;
+                                handle_client(stream, cfg_c, dialer_c, pool_c, stats_c).await;
                             });
                         }
                         Err(_) => {

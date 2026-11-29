@@ -3,7 +3,7 @@ mod packet;
 mod socks5;
 mod tun;
 
-use crate::amir::{AmirConfig, AmirDialer, CoreStats};
+use crate::amir::{AmirConfig, AmirDialer, CoreStats, WsPool, WS_POOL_SIZE};
 use crate::tun::TunEngine;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jlongArray, jstring, JNI_FALSE};
@@ -124,15 +124,24 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
     st.reset();
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let pool = WsPool::start(
+        Arc::clone(&cfg),
+        Arc::clone(&d),
+        WS_POOL_SIZE,
+        rt.handle(),
+        shutdown_rx.clone(),
+    );
 
     let socks_res = rt.block_on(socks5::run_socks5_server(
         Arc::clone(&cfg),
         Arc::clone(&d),
+        Arc::clone(&pool),
         Arc::clone(&st),
         shutdown_rx.clone(),
     ));
 
     if let Err(err) = socks_res {
+        let _ = shutdown_tx.send(true);
         if tun_fd >= 0 {
             unsafe {
                 libc::close(tun_fd);
@@ -149,6 +158,7 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
             tun_fd,
             Arc::clone(&cfg),
             Arc::clone(&d),
+            Arc::clone(&pool),
             Arc::clone(&st),
             rt.handle().clone(),
             shutdown_rx,

@@ -16,10 +16,12 @@ import javax.crypto.spec.SecretKeySpec
  * - Data frames: randomized 32-64 KB chunks with per-frame XOR
  */
 object AmirProtocol {
+    const val CHUNK_SIZE = 65_536 // 64 KB
+    const val WS_POOL_SIZE = 4
     const val MIN_CHUNK = 32_768 // 32 KB min WS frame
-    const val MAX_CHUNK = 65_536 // 64 KB max WS frame
-    const val UPLOAD_CHUNK = MIN_CHUNK
-    const val STREAM_BUFFER = MAX_CHUNK * 2 // 128 KB stream buffer
+    const val MAX_CHUNK = CHUNK_SIZE // 64 KB max WS frame
+    const val UPLOAD_CHUNK = CHUNK_SIZE
+    const val STREAM_BUFFER = CHUNK_SIZE * 2 // 128 KB stream buffer
     const val SUBPROTOCOL = "chat.v2"
     val SUBPROTOCOLS = listOf("chat.v2", "chat", "superchat", "echo")
     const val NONCE_SIZE = 16

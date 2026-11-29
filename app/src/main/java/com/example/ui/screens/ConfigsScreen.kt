@@ -276,8 +276,23 @@ fun ConfigsScreen(
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = strings.protocolName,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = MonoFont,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                                 Row {
                                     IconButton(onClick = { onCopyProfileUri(profile) }) {

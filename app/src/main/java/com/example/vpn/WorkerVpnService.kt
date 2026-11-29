@@ -55,6 +55,7 @@ class WorkerVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var prefsRepo: VpnPrefsRepo
 
+    private var activeDialer: DirectAmirDialer? = null
     private var socksServer: Socks5ProxyServer? = null
     private var tunBridge: TunBridge? = null
     private var tunPfd: ParcelFileDescriptor? = null
@@ -78,7 +79,7 @@ class WorkerVpnService : VpnService() {
                 val mode = TunnelMode.fromId(intent?.getStringExtra(EXTRA_MODE))
                 promoteForeground(
                     title = getString(R.string.vpn_notification_title_connecting),
-                    detail = "PalaNG • Rust AMIR"
+                    detail = "PalaNG • AMIR"
                 )
                 startJob?.cancel()
                 startJob = serviceScope.launch { startVpn(mode) }
@@ -123,6 +124,7 @@ class WorkerVpnService : VpnService() {
         VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} -> ${profile.workerHost}")
 
         val dialer = DirectAmirDialer(socketProtector = { sock -> protect(sock) })
+        activeDialer = dialer
 
         val ping = dialer.measureLatency(profile)
         val routeLabel = ping.fold(
@@ -143,6 +145,7 @@ class WorkerVpnService : VpnService() {
         )
 
         try {
+            dialer.startPool(profile, AmirProtocol.WS_POOL_SIZE)
             val socks = Socks5ProxyServer(profile, dialer, serviceScope)
             socks.start()
             socksServer = socks
@@ -365,6 +368,8 @@ class WorkerVpnService : VpnService() {
         tunBridge = null
         socksServer?.stop()
         socksServer = null
+        activeDialer?.stopPool()
+        activeDialer = null
         runCatching { tunPfd?.close() }
         tunPfd = null
     }

@@ -126,6 +126,17 @@ data class GeoLocationInfo(
         if (lang == AppLang.FA) countryNameFa.ifBlank { countryNameEn } else countryNameEn.ifBlank { countryNameFa }
 }
 
+data class GeoCacheState(
+    val byIp: Map<String, GeoLocationInfo> = emptyMap(),
+    val byRoute: Map<String, GeoLocationInfo> = emptyMap(),
+    val lastExitIp: String = ""
+)
+
+data class GeoLookupOutcome(
+    val info: GeoLocationInfo,
+    val fromCache: Boolean
+)
+
 data class VpnStats(
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,

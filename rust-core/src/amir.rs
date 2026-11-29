@@ -11,12 +11,13 @@ use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf, ReadHalf, WriteHalf};
 use tokio::net::{TcpSocket, TcpStream};
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, watch, Mutex};
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 use url::Url;
 
 pub type HmacSha256 = Hmac<Sha256>;
+pub type RawWsStream = (BufReader<ReadHalf<TransportStream>>, Arc<Mutex<WriteHalf<TransportStream>>>);
 
 pub const DEFAULT_CLEAN_IPS: &[&str] = &[
     "172.67.70.244",
@@ -25,17 +26,11 @@ pub const DEFAULT_CLEAN_IPS: &[&str] = &[
     "188.114.96.1",
 ];
 pub const DEFAULT_SUBPROTOS: &[&str] = &["chat.v2", "chat", "superchat", "echo"];
-pub const MIN_CHUNK: usize = 32_768; // 32 KB min WS frame
-pub const MAX_CHUNK: usize = 65_536; // 64 KB max WS frame
-pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-pub const CLEAN_TIMEOUT: Duration = Duration::from_secs(5);
-pub const ACK_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[inline]
-pub fn random_chunk_size() -> usize {
-    let mut rng = rand::thread_rng();
-    rng.gen_range(MIN_CHUNK..=MAX_CHUNK)
-}
+pub const CHUNK_SIZE: usize = 65_536; // 64 KB
+pub const WS_POOL_SIZE: usize = 4;
+pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+pub const ACK_TIMEOUT: Duration = Duration::from_secs(6);
+pub const POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Debug)]
 pub struct AmirConfig {
@@ -195,17 +190,16 @@ pub fn derive_key(uuid: &str, nonce: &[u8; 16]) -> [u8; 16] {
     k
 }
 
+/// 128-bit SIMD-friendly in-place XOR matching latest AMIR core
 #[inline(always)]
 pub fn xor_in_place(data: &mut [u8], key: &[u8; 16]) {
-    let k0 = u64::from_ne_bytes(key[0..8].try_into().unwrap());
-    let k1 = u64::from_ne_bytes(key[8..16].try_into().unwrap());
-
+    let k = u128::from_ne_bytes(*key);
     let mut chunks = data.chunks_exact_mut(16);
+
     for chunk in &mut chunks {
-        let p0 = u64::from_ne_bytes(chunk[0..8].try_into().unwrap()) ^ k0;
-        let p1 = u64::from_ne_bytes(chunk[8..16].try_into().unwrap()) ^ k1;
-        chunk[0..8].copy_from_slice(&p0.to_ne_bytes());
-        chunk[8..16].copy_from_slice(&p1.to_ne_bytes());
+        let arr: [u8; 16] = (&*chunk).try_into().unwrap();
+        let block = u128::from_ne_bytes(arr) ^ k;
+        chunk.copy_from_slice(&block.to_ne_bytes());
     }
 
     for (i, b) in chunks.into_remainder().iter_mut().enumerate() {
@@ -213,7 +207,7 @@ pub fn xor_in_place(data: &mut [u8], key: &[u8; 16]) {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn fused_xor_and_mask_copy(src: &[u8], dst: &mut [u8], amir_key: Option<&[u8; 16]>, mask: [u8; 4]) {
     match amir_key {
         Some(k) => {
@@ -221,15 +215,13 @@ fn fused_xor_and_mask_copy(src: &[u8], dst: &mut [u8], amir_key: Option<&[u8; 16
             for i in 0..16 {
                 combined[i] = k[i] ^ mask[i & 3];
             }
+            let c128 = u128::from_ne_bytes(combined);
             let n = src.len();
             let fast_end = n & !15;
             let mut i = 0;
             while i < fast_end {
-                let s = &src[i..i + 16];
-                let d = &mut dst[i..i + 16];
-                for j in 0..16 {
-                    d[j] = s[j] ^ combined[j];
-                }
+                let block = u128::from_ne_bytes(src[i..i + 16].try_into().unwrap()) ^ c128;
+                dst[i..i + 16].copy_from_slice(&block.to_ne_bytes());
                 i += 16;
             }
             for j in fast_end..n {
@@ -315,8 +307,7 @@ fn base64_encode_16(input: &[u8; 16]) -> String {
     out
 }
 
-/// Full-duplex RFC 6455 WebSocket writer with fused AMIR XOR + WS mask and 32 KB chunking.
-/// Releases the underlying stream between chunks so reader and writer never starve each other.
+/// Full-duplex RFC 6455 WebSocket writer with 128-bit fused AMIR XOR + WS mask and 64 KB chunks.
 pub struct AmirWriter {
     writer: Arc<Mutex<WriteHalf<TransportStream>>>,
     key: [u8; 16],
@@ -371,8 +362,7 @@ impl AmirWriter {
     pub async fn send_plaintext(&mut self, data: &[u8]) -> std::io::Result<()> {
         let mut pos = 0;
         while pos < data.len() {
-            let target = random_chunk_size();
-            let end = (pos + target).min(data.len());
+            let end = (pos + CHUNK_SIZE).min(data.len());
             self.write_frame(0x2, &data[pos..end], true).await?;
             pos = end;
         }
@@ -384,7 +374,7 @@ impl AmirWriter {
     }
 }
 
-/// Full-duplex RFC 6455 WebSocket reader with in-place AMIR XOR decryption.
+/// Full-duplex RFC 6455 WebSocket reader with 128-bit in-place AMIR XOR decryption.
 pub struct AmirReader {
     reader: BufReader<ReadHalf<TransportStream>>,
     writer_for_pong: Arc<Mutex<WriteHalf<TransportStream>>>,
@@ -443,7 +433,6 @@ impl AmirReader {
             match opcode {
                 0x8 => return Ok(None),
                 0x9 => {
-                    // Reply Pong
                     let mut pong = Vec::with_capacity(6 + payload_len.min(125));
                     let plen = payload_len.min(125);
                     let mut pm = [0u8; 4];
@@ -495,6 +484,82 @@ pub struct AmirSession {
 impl AmirSession {
     pub fn split(self) -> (AmirReader, AmirWriter) {
         (self.reader, self.writer)
+    }
+}
+
+/// Pre-warmed WebSocket connection pool (`WS_POOL_SIZE = 4`) matching the updated AMIR engine.
+/// Keeps TLS + WebSocket upgraded connections ready for 0ms stream startup.
+pub struct WsPool {
+    rx: Arc<Mutex<mpsc::Receiver<RawWsStream>>>,
+    dialer: Arc<AmirDialer>,
+    cfg: Arc<AmirConfig>,
+}
+
+impl WsPool {
+    pub fn start(
+        cfg: Arc<AmirConfig>,
+        dialer: Arc<AmirDialer>,
+        pool_size: usize,
+        rt: &tokio::runtime::Handle,
+        shutdown_rx: watch::Receiver<bool>,
+    ) -> Arc<Self> {
+        let size = pool_size.max(1);
+        let (tx, rx) = mpsc::channel::<RawWsStream>(size);
+
+        for _ in 0..size {
+            let tx_worker = tx.clone();
+            let cfg_c = Arc::clone(&cfg);
+            let dialer_c = Arc::clone(&dialer);
+            let mut shut = shutdown_rx.clone();
+            rt.spawn(async move {
+                loop {
+                    if *shut.borrow() {
+                        break;
+                    }
+                    let conn_res = tokio::select! {
+                        _ = shut.changed() => break,
+                        res = dialer_c.ws_connect(&cfg_c) => res,
+                    };
+                    match conn_res {
+                        Ok(ws) => {
+                            let sent = tokio::select! {
+                                _ = shut.changed() => false,
+                                res = tx_worker.send(ws) => res.is_ok(),
+                            };
+                            if !sent {
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            tokio::select! {
+                                _ = shut.changed() => break,
+                                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        Arc::new(Self {
+            rx: Arc::new(Mutex::new(rx)),
+            dialer,
+            cfg,
+        })
+    }
+
+    pub async fn acquire(&self) -> Result<(RawWsStream, bool), String> {
+        {
+            let mut guard = self.rx.lock().await;
+            if let Ok(ws) = guard.try_recv() {
+                return Ok((ws, true));
+            }
+            if let Ok(Some(ws)) = tokio::time::timeout(POOL_WAIT_TIMEOUT, guard.recv()).await {
+                return Ok((ws, true));
+            }
+        }
+        let fresh = self.dialer.ws_connect(&self.cfg).await?;
+        Ok((fresh, false))
     }
 }
 
@@ -553,8 +618,7 @@ impl AmirDialer {
         port: u16,
         subprotocol: &str,
         is_tls: bool,
-    ) -> Result<(BufReader<ReadHalf<TransportStream>>, Arc<Mutex<WriteHalf<TransportStream>>>), String>
-    {
+    ) -> Result<RawWsStream, String> {
         let tcp = Self::connect_protected_tcp(addr)
             .await
             .map_err(|e| format!("TCP connect failed: {e}"))?;
@@ -573,7 +637,7 @@ impl AmirDialer {
         };
 
         let (rh, wh) = tokio::io::split(stream);
-        let mut reader = BufReader::with_capacity(MAX_CHUNK, rh);
+        let mut reader = BufReader::with_capacity(CHUNK_SIZE, rh);
         let writer = Arc::new(Mutex::new(wh));
 
         let mut ws_key_raw = [0u8; 16];
@@ -623,11 +687,7 @@ impl AmirDialer {
         Ok((reader, writer))
     }
 
-    async fn ws_connect(
-        &self,
-        cfg: &AmirConfig,
-    ) -> Result<(BufReader<ReadHalf<TransportStream>>, Arc<Mutex<WriteHalf<TransportStream>>>), String>
-    {
+    pub async fn ws_connect(&self, cfg: &AmirConfig) -> Result<RawWsStream, String> {
         let normalized_url = if cfg.worker_url.starts_with("ws://")
             || cfg.worker_url.starts_with("wss://")
         {
@@ -671,7 +731,7 @@ impl AmirDialer {
                 };
                 let addr = SocketAddr::new(ip, port);
                 match tokio::time::timeout(
-                    CLEAN_TIMEOUT,
+                    CONNECT_TIMEOUT,
                     self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
                 )
                 .await
@@ -708,14 +768,14 @@ impl AmirDialer {
         Err(last_err)
     }
 
-    pub async fn open_tunnel(
-        &self,
-        cfg: &AmirConfig,
+    async fn handshake_amir(
+        raw_ws: RawWsStream,
+        uuid: &str,
         target_host: &str,
         target_port: u16,
     ) -> Result<AmirSession, String> {
-        let (reader_half, writer_arc) = self.ws_connect(cfg).await?;
-        let (init, key) = build_init(cfg.uuid.trim(), target_host, target_port);
+        let (reader_half, writer_arc) = raw_ws;
+        let (init, key) = build_init(uuid, target_host, target_port);
 
         let mut writer = AmirWriter {
             writer: Arc::clone(&writer_arc),
@@ -745,6 +805,39 @@ impl AmirDialer {
         }
 
         Ok(AmirSession { reader, writer })
+    }
+
+    pub async fn open_tunnel_with_pool(
+        &self,
+        pool: Option<&WsPool>,
+        cfg: &AmirConfig,
+        target_host: &str,
+        target_port: u16,
+    ) -> Result<AmirSession, String> {
+        let uuid = cfg.uuid.trim();
+        if let Some(p) = pool {
+            let (raw_ws, from_pool) = p.acquire().await?;
+            match Self::handshake_amir(raw_ws, uuid, target_host, target_port).await {
+                Ok(sess) => return Ok(sess),
+                Err(err) if from_pool => {
+                    // Pooled WS may have gone stale at Cloudflare edge — transparently redial once
+                    let fresh = self.ws_connect(cfg).await.map_err(|_| err)?;
+                    return Self::handshake_amir(fresh, uuid, target_host, target_port).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        let raw_ws = self.ws_connect(cfg).await?;
+        Self::handshake_amir(raw_ws, uuid, target_host, target_port).await
+    }
+
+    pub async fn open_tunnel(
+        &self,
+        cfg: &AmirConfig,
+        target_host: &str,
+        target_port: u16,
+    ) -> Result<AmirSession, String> {
+        self.open_tunnel_with_pool(None, cfg, target_host, target_port).await
     }
 
     pub async fn measure_latency(&self, cfg: &AmirConfig) -> Result<i64, String> {
