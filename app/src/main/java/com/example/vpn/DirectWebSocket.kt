@@ -300,18 +300,32 @@ class DirectAmirDialer(
         init(null, null, null)
     }.socketFactory
 
-    private val poolQueue = LinkedBlockingQueue<PreWarmedWs>(AmirProtocol.WS_POOL_SIZE)
+    private val poolQueue = LinkedBlockingQueue<PreWarmedWs>(
+        maxOf(AmirProtocol.WS_POOL_SIZE, AmirProtocol.AMIR2_WS_POOL_SIZE)
+    )
     private val poolRunning = AtomicBoolean(false)
     private val poolThreads = CopyOnWriteArrayList<Thread>()
     @Volatile
     private var poolProfileKey: String? = null
 
-    fun startPool(profile: VpnProfile, poolSize: Int = AmirProtocol.WS_POOL_SIZE) {
+    fun startPool(
+        profile: VpnProfile,
+        poolSize: Int = if (profile.protocol == AmirProtocolType.AMIR2) {
+            AmirProtocol.AMIR2_WS_POOL_SIZE
+        } else {
+            AmirProtocol.WS_POOL_SIZE
+        }
+    ) {
         stopPool()
         val key = profilePoolKey(profile)
         poolProfileKey = key
         poolRunning.set(true)
         val count = poolSize.coerceAtLeast(1)
+        val retryBackoffMs = if (profile.protocol == AmirProtocolType.AMIR2) {
+            AmirProtocol.AMIR2_POOL_RETRY_MS
+        } else {
+            200L
+        }
         for (idx in 1..count) {
             val t = Thread({
                 while (poolRunning.get()) {
@@ -333,7 +347,7 @@ class DirectAmirDialer(
                     } catch (_: Exception) {
                         if (!poolRunning.get()) break
                         try {
-                            Thread.sleep(200L)
+                            Thread.sleep(retryBackoffMs)
                         } catch (_: InterruptedException) {
                             break
                         }
@@ -364,11 +378,16 @@ class DirectAmirDialer(
         "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}"
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
+        val waitMs = if (profile.protocol == AmirProtocolType.AMIR2) {
+            AmirProtocol.AMIR2_POOL_WAIT_MS
+        } else {
+            POOL_WAIT_MS
+        }
         if (usePool && poolRunning.get() && poolProfileKey == profilePoolKey(profile)) {
             poolQueue.poll()?.let { ws ->
                 if (!ws.socket.isClosed) return ws to true
             }
-            runCatching { poolQueue.poll(POOL_WAIT_MS, TimeUnit.MILLISECONDS) }
+            runCatching { poolQueue.poll(waitMs, TimeUnit.MILLISECONDS) }
                 .getOrNull()
                 ?.let { ws ->
                     if (!ws.socket.isClosed) return ws to true
@@ -490,8 +509,14 @@ class DirectAmirDialer(
             }
         }
         val rng = ThreadLocalRandom.current()
+        val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
         val subprotos = profile.subprotocolList
-        val subproto = subprotos[rng.nextInt(subprotos.size)]
+        val subproto = if (isAmir2) {
+            if (subprotos.size == 1) subprotos.first() else AmirProtocol.AMIR2_SUBPROTOCOL
+        } else {
+            subprotos[rng.nextInt(subprotos.size)]
+        }
+        val connectTimeoutMs = if (isAmir2) AmirProtocol.AMIR2_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
         val cleanIps = profile.cleanIpList
 
         var cleanError: Exception? = null
@@ -505,7 +530,7 @@ class DirectAmirDialer(
                     pathAndQuery = pathAndQuery,
                     isTls = isTls,
                     subprotocol = subproto,
-                    connectTimeoutMs = CONNECT_TIMEOUT_MS,
+                    connectTimeoutMs = connectTimeoutMs,
                     viaCleanIp = true,
                     routeLabel = "Clean IP ($cleanIp)"
                 )
@@ -522,7 +547,7 @@ class DirectAmirDialer(
                 pathAndQuery = pathAndQuery,
                 isTls = isTls,
                 subprotocol = subproto,
-                connectTimeoutMs = CONNECT_TIMEOUT_MS,
+                connectTimeoutMs = connectTimeoutMs,
                 viaCleanIp = false,
                 routeLabel = "Direct ($sniHost)"
             )
@@ -669,7 +694,7 @@ class DirectAmirDialer(
             viaCleanIp = rawWs.viaCleanIp,
             routeLabel = effectiveRoute
         )
-        rawWs.socket.soTimeout = ACK_TIMEOUT_MS
+        rawWs.socket.soTimeout = if (isAmir2) AmirProtocol.AMIR2_ACK_TIMEOUT_MS else ACK_TIMEOUT_MS
         session.sendRawBinary(initFrame.payload)
         val ack = session.readRawBinary()
             ?: throw IOException("Worker closed before ${profile.protocol.displayName} ACK")

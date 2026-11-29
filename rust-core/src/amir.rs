@@ -28,9 +28,16 @@ pub const DEFAULT_CLEAN_IPS: &[&str] = &[
 pub const DEFAULT_SUBPROTOS: &[&str] = &["chat.v2", "chat", "superchat", "echo"];
 pub const CHUNK_SIZE: usize = 65_536; // 64 KB
 pub const WS_POOL_SIZE: usize = 4;
+pub const AMIR2_WS_POOL_SIZE: usize = 5;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+pub const AMIR2_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const ACK_TIMEOUT: Duration = Duration::from_secs(6);
+pub const AMIR2_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 pub const POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(400);
+pub const AMIR2_POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
+pub const POOL_RETRY_BACKOFF: Duration = Duration::from_millis(200);
+pub const AMIR2_POOL_RETRY_BACKOFF: Duration = Duration::from_millis(150);
+pub const AMIR2_SUBPROTO: &str = "chat.v2";
 
 #[derive(Clone, Debug)]
 pub struct AmirConfig {
@@ -76,6 +83,60 @@ impl AmirConfig {
             DEFAULT_SUBPROTOS.iter().map(|s| (*s).to_string()).collect()
         } else {
             list
+        }
+    }
+
+    pub fn pool_size(&self) -> usize {
+        if self.is_amir2 {
+            AMIR2_WS_POOL_SIZE
+        } else {
+            WS_POOL_SIZE
+        }
+    }
+
+    pub fn connect_timeout(&self) -> Duration {
+        if self.is_amir2 {
+            AMIR2_CONNECT_TIMEOUT
+        } else {
+            CONNECT_TIMEOUT
+        }
+    }
+
+    pub fn ack_timeout(&self) -> Duration {
+        if self.is_amir2 {
+            AMIR2_ACK_TIMEOUT
+        } else {
+            ACK_TIMEOUT
+        }
+    }
+
+    pub fn pool_wait_timeout(&self) -> Duration {
+        if self.is_amir2 {
+            AMIR2_POOL_WAIT_TIMEOUT
+        } else {
+            POOL_WAIT_TIMEOUT
+        }
+    }
+
+    pub fn pool_retry_backoff(&self) -> Duration {
+        if self.is_amir2 {
+            AMIR2_POOL_RETRY_BACKOFF
+        } else {
+            POOL_RETRY_BACKOFF
+        }
+    }
+
+    pub fn pick_subprotocol(&self) -> String {
+        let list = self.subprotocols();
+        if self.is_amir2 {
+            if list.len() == 1 {
+                list[0].clone()
+            } else {
+                AMIR2_SUBPROTO.to_string()
+            }
+        } else {
+            let mut rng = rand::thread_rng();
+            list[rng.gen_range(0..list.len())].clone()
         }
     }
 }
@@ -582,9 +643,10 @@ impl WsPool {
                             }
                         }
                         Err(_) => {
+                            let backoff = cfg_c.pool_retry_backoff();
                             tokio::select! {
                                 _ = shut.changed() => break,
-                                _ = tokio::time::sleep(Duration::from_millis(200)) => {}
+                                _ = tokio::time::sleep(backoff) => {}
                             }
                         }
                     }
@@ -605,7 +667,7 @@ impl WsPool {
             if let Ok(ws) = guard.try_recv() {
                 return Ok((ws, true));
             }
-            if let Ok(Some(ws)) = tokio::time::timeout(POOL_WAIT_TIMEOUT, guard.recv()).await {
+            if let Ok(Some(ws)) = tokio::time::timeout(self.cfg.pool_wait_timeout(), guard.recv()).await {
                 return Ok((ws, true));
             }
         }
@@ -766,11 +828,8 @@ impl AmirDialer {
                 }
             }
         };
-        let subprotos = cfg.subprotocols();
-        let subproto = {
-            let mut rng = rand::thread_rng();
-            subprotos[rng.gen_range(0..subprotos.len())].clone()
-        };
+        let subproto = cfg.pick_subprotocol();
+        let connect_timeout = cfg.connect_timeout();
 
         let mut clean_err: Option<String> = None;
         if cfg.use_clean_ip {
@@ -782,7 +841,7 @@ impl AmirDialer {
                 };
                 let addr = SocketAddr::new(ip, port);
                 match tokio::time::timeout(
-                    CONNECT_TIMEOUT,
+                    connect_timeout,
                     self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
                 )
                 .await
@@ -795,7 +854,7 @@ impl AmirDialer {
         }
 
         let addrs: Vec<SocketAddr> = tokio::time::timeout(
-            CONNECT_TIMEOUT,
+            connect_timeout,
             tokio::net::lookup_host((host.as_str(), port)),
         )
         .await
@@ -806,7 +865,7 @@ impl AmirDialer {
         let mut last_err = clean_err.unwrap_or_else(|| "No addresses resolved for worker".to_string());
         for addr in addrs {
             match tokio::time::timeout(
-                CONNECT_TIMEOUT,
+                connect_timeout,
                 self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
             )
             .await
@@ -849,7 +908,7 @@ impl AmirDialer {
             .await
             .map_err(|e| format!("AMIR init send failed: {e}"))?;
 
-        let ack = match tokio::time::timeout(ACK_TIMEOUT, reader.read_message(false)).await {
+        let ack = match tokio::time::timeout(cfg.ack_timeout(), reader.read_message(false)).await {
             Ok(Ok(Some(b))) => b,
             Ok(Ok(None)) => return Err("Worker closed before ACK".to_string()),
             Ok(Err(e)) => return Err(format!("ACK read error: {e}")),

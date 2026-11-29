@@ -3,7 +3,7 @@ mod packet;
 mod socks5;
 mod tun;
 
-use crate::amir::{AmirConfig, AmirDialer, CoreStats, WsPool, WS_POOL_SIZE};
+use crate::amir::{AmirConfig, AmirDialer, CoreStats, WsPool};
 use crate::tun::TunEngine;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jint, jlong, jlongArray, jstring, JNI_FALSE};
@@ -131,7 +131,7 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
     let pool = WsPool::start(
         Arc::clone(&cfg),
         Arc::clone(&d),
-        WS_POOL_SIZE,
+        cfg.pool_size(),
         rt.handle(),
         shutdown_rx.clone(),
     );

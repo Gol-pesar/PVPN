@@ -147,7 +147,7 @@ class WorkerVpnService : VpnService() {
         )
 
         try {
-            dialer.startPool(profile, AmirProtocol.WS_POOL_SIZE)
+            dialer.startPool(profile)
             val socks = Socks5ProxyServer(profile, dialer, serviceScope)
             socks.start()
             socksServer = socks

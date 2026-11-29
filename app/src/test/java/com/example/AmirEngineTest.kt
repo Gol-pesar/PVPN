@@ -517,7 +517,16 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `amir2ProxyScanner parses DoH IPv4 answers and ignores CNAME entries`() {
+    fun `amir2ProxyScanner parses DoH IPv4 and IPv6 answers and matches updated AMIR2 tuning`() {
+        assertEquals(5, AmirProtocol.AMIR2_WS_POOL_SIZE)
+        assertEquals(5_000, AmirProtocol.AMIR2_CONNECT_TIMEOUT_MS)
+        assertEquals(5_000, AmirProtocol.AMIR2_ACK_TIMEOUT_MS)
+        assertEquals(250L, AmirProtocol.AMIR2_POOL_WAIT_MS)
+        assertEquals(150L, AmirProtocol.AMIR2_POOL_RETRY_MS)
+        assertEquals(1_200, AmirProtocol.AMIR2_TCP_PROBE_TIMEOUT_MS)
+        assertEquals(1_200, com.example.vpn.Amir2ProxyScanner.TCP_PROBE_TIMEOUT_MS)
+        assertEquals("chat.v2", AmirProtocol.AMIR2_SUBPROTOCOL)
+
         val dohJson = """
             {
               "Status": 0,
@@ -531,8 +540,8 @@ class AmirEngineTest {
             }
         """.trimIndent()
 
-        val ips = com.example.vpn.Amir2ProxyScanner.parseDohIpv4Answers(dohJson)
-        assertEquals(listOf("104.16.132.229", "172.67.70.244"), ips)
+        val ips = com.example.vpn.Amir2ProxyScanner.parseDohIpAnswers(dohJson)
+        assertEquals(listOf("104.16.132.229", "172.67.70.244", "2606:4700::1111"), ips)
     }
 
     @Test

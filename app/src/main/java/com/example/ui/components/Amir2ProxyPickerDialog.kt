@@ -351,7 +351,10 @@ fun Amir2ProxyPickerDialog(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Text(text = grp.flagEmoji, fontSize = 22.sp)
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
                                             Text(
                                                 text = "${grp.displayCountry(lang)} (${grp.countryCode})",
                                                 style = MaterialTheme.typography.bodyMedium,
@@ -363,6 +366,13 @@ fun Amir2ProxyPickerDialog(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.secondary
                                             )
+                                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                Text(
+                                                    text = grp.ips.joinToString(", "),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         }
                                         Icon(
                                             imageVector = Icons.Filled.Public,
