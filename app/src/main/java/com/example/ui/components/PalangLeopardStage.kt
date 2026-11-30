@@ -44,11 +44,28 @@ import com.example.model.VpnState
 import com.example.ui.i18n.AppStrings
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.pow
 import kotlin.math.sin
 
 const val LEOPARD_RUNNING_FRAMES = 30
+
+/**
+ * Biomechanical 30-step timing curve mapping a full feline rotary gallop stride
+ * onto the 10 head-registered Muybridge line-art poses (0..9):
+ * lingers slightly on peak airborne stretch (1) and gathered coil (7) and snaps cleanly
+ * through ground paw strikes & push-off with zero alpha-ghosting or rocking wobble.
+ */
+private val GALLOP_30_TO_POSE_LUT = intArrayOf(
+    0, 0, 0,       // Hind push-off / launch
+    1, 1, 1, 1,    // Full airborne horizontal extension
+    2, 2, 2,       // Descending front-paw reach
+    3, 3, 3,       // Front paw touchdown
+    4, 4,          // Front-leg vertical support
+    5, 5, 5,       // Front-leg vault
+    6, 6, 6,       // Front push-off & leg crossover
+    7, 7, 7, 7,    // Mid-air gathered coil
+    8, 8,          // Hind legs uncoiling downward
+    9, 9, 9        // Hind paws planting & loading
+)
 
 enum class LeopardMood {
     SLEEPING,
@@ -72,15 +89,15 @@ fun resolveLeopardMood(
 }
 
 /**
- * Converts real delay (ms) into continuous gallop cycles per second.
- * Lower ping -> faster sprint (up to 3.40 Hz at <=50ms); higher ping -> slower trot (0.85 Hz at >=1500ms).
+ * Converts real delay (ms) into natural feline gallop strides per second.
+ * Real sprinting leopards cycle ~2.65 strides/sec at peak speed (<=50ms) down to ~0.95 strides/sec at >=1500ms.
  */
 fun leopardCyclesPerSecondForPing(pingMs: Long?): Float {
-    if (pingMs == null || pingMs <= 0L) return 1.65f
+    if (pingMs == null || pingMs <= 0L) return 1.85f
     val clamped = pingMs.coerceIn(50L, 1500L).toFloat()
     val t = (clamped - 50f) / (1500f - 50f)
     val eased = (1f - t) * (1f - t)
-    return (0.85f + eased * 2.55f).coerceIn(0.85f, 3.40f)
+    return (0.95f + eased * 1.70f).coerceIn(0.95f, 2.65f)
 }
 
 @Composable
@@ -120,7 +137,7 @@ fun PalangLeopardStage(
 
                     phaseRad = (phaseRad + dt * smoothRate * twoPi) % twoPi
                     if (latestMood == LeopardMood.RUNNING) {
-                        scrollUnits = (scrollUnits + dt * smoothRate * 96f) % 1000f
+                        scrollUnits = (scrollUnits + dt * smoothRate * 104f) % 1000f
                     }
                 }
                 lastFrameNs = nowNs
@@ -144,7 +161,7 @@ fun PalangLeopardStage(
         LeopardMood.RUNNING -> strings.leopardRunning
     }
 
-    // Pre-cache all 14 transparent line-art painters (sleep, sit + 12 sequential gallop keyframes)
+    // Pre-cache all 12 transparent line-art painters (sleep, sit + 10 head-registered Muybridge gallop poses)
     val sleepPainter = painterResource(id = R.drawable.img_leopard_sleep)
     val sitPainter = painterResource(id = R.drawable.img_leopard_sit)
     val runPainters = listOf(
@@ -157,24 +174,15 @@ fun PalangLeopardStage(
         painterResource(id = R.drawable.img_leopard_run_7),
         painterResource(id = R.drawable.img_leopard_run_8),
         painterResource(id = R.drawable.img_leopard_run_9),
-        painterResource(id = R.drawable.img_leopard_run_10),
-        painterResource(id = R.drawable.img_leopard_run_11),
-        painterResource(id = R.drawable.img_leopard_run_12)
+        painterResource(id = R.drawable.img_leopard_run_10)
     )
 
     val twoPi = (2.0 * PI).toFloat()
     val phase01 = (phaseRad / twoPi).coerceIn(0f, 0.9999f)
-    val intensity = ((smoothRate - 0.85f) / (3.40f - 0.85f)).coerceIn(0f, 1f)
+    val intensity = ((smoothRate - 0.95f) / (2.65f - 0.95f)).coerceIn(0f, 1f)
 
-    // 30-frame-per-cycle smooth gallop progression across the 12 anatomical Muybridge keyframes
-    val frame30 = (phase01 * LEOPARD_RUNNING_FRAMES).toInt().coerceIn(0, LEOPARD_RUNNING_FRAMES - 1)
-    val keyframePos = (frame30.toFloat() / LEOPARD_RUNNING_FRAMES.toFloat()) * runPainters.size.toFloat()
-    val keyIdxA = keyframePos.toInt() % runPainters.size
-    val keyIdxB = (keyIdxA + 1) % runPainters.size
-    val rawFrac = (keyframePos - keyframePos.toInt()).coerceIn(0f, 1f)
-    val smoothBlend = rawFrac * rawFrac * (3f - 2f * rawFrac)
-    val alphaA = (1f - smoothBlend).pow(0.65f).coerceIn(0f, 1f)
-    val alphaB = smoothBlend.pow(0.65f).coerceIn(0f, 1f)
+    val step30 = (phase01 * LEOPARD_RUNNING_FRAMES).toInt().coerceIn(0, LEOPARD_RUNNING_FRAMES - 1)
+    val poseIndex = GALLOP_30_TO_POSE_LUT[step30]
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
@@ -186,18 +194,18 @@ fun PalangLeopardStage(
                 .testTag("palang_leopard_stage"),
             contentAlignment = Alignment.BottomCenter
         ) {
-            // Horizon line, speed streaks, and floating Zzz particles
+            // Ground horizon line, parallax terrain dashes, wind streaks, and sleeping Zzz
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val u = minOf(size.width / 240f, size.height / 94f)
-                val groundY = size.height - 8f * u
+                val groundY = size.height - 10f * u
                 val fineStroke = (1.6f * u).coerceIn(1.8f, 3.8f)
 
                 drawLine(
                     brush = Brush.horizontalGradient(
                         0f to Color.Transparent,
-                        0.14f to lineColor.copy(alpha = 0.25f),
-                        0.5f to lineColor.copy(alpha = 0.62f),
-                        0.86f to lineColor.copy(alpha = 0.25f),
+                        0.12f to lineColor.copy(alpha = 0.24f),
+                        0.5f to lineColor.copy(alpha = 0.60f),
+                        0.88f to lineColor.copy(alpha = 0.24f),
                         1f to Color.Transparent
                     ),
                     start = Offset(0f, groundY),
@@ -207,16 +215,16 @@ fun PalangLeopardStage(
                 )
 
                 if (mood == LeopardMood.RUNNING) {
-                    val spacing = 34f * u
+                    val spacing = 32f * u
                     val offsetPx = (scrollUnits * u) % spacing
                     var x = size.width + spacing - offsetPx
                     while (x > -spacing) {
-                        val dashLen = (9f + intensity * 14f) * u
-                        val fade = (1f - abs(x - size.width * 0.5f) / (size.width * 0.55f)).coerceIn(0f, 1f)
+                        val dashLen = (8f + intensity * 14f) * u
+                        val fade = (1f - abs(x - size.width * 0.5f) / (size.width * 0.54f)).coerceIn(0f, 1f)
                         drawLine(
-                            color = lineColor.copy(alpha = fade * (0.26f + intensity * 0.34f)),
-                            start = Offset(x, groundY + 3.6f * u),
-                            end = Offset(x - dashLen, groundY + 3.6f * u),
+                            color = lineColor.copy(alpha = fade * (0.24f + intensity * 0.34f)),
+                            start = Offset(x, groundY + 3.8f * u),
+                            end = Offset(x - dashLen, groundY + 3.8f * u),
                             strokeWidth = fineStroke * 0.85f,
                             cap = StrokeCap.Round
                         )
@@ -227,16 +235,16 @@ fun PalangLeopardStage(
                     for (i in 0 until 4) {
                         val speedMul = 1.25f + i * 0.22f
                         val sx = size.width + 40f * u - ((scrollUnits * u * speedMul + i * 79f * u) % streakSpan)
-                        val sy = groundY - (20f + i * 14f) * u
-                        val len = (15f + intensity * 28f + (i % 2) * 8f) * u
-                        val alpha = (0.12f + intensity * 0.30f) *
+                        val sy = groundY - (18f + i * 14f) * u
+                        val len = (14f + intensity * 26f + (i % 2) * 8f) * u
+                        val alpha = (0.10f + intensity * 0.26f) *
                             (1f - abs(sx - size.width * 0.5f) / (size.width * 0.58f)).coerceIn(0f, 1f)
                         if (alpha > 0.02f) {
                             drawLine(
                                 color = lineColor.copy(alpha = alpha),
                                 start = Offset(sx, sy),
                                 end = Offset(sx - len, sy),
-                                strokeWidth = fineStroke * 0.72f,
+                                strokeWidth = fineStroke * 0.70f,
                                 cap = StrokeCap.Round
                             )
                         }
@@ -272,7 +280,7 @@ fun PalangLeopardStage(
                 }
             }
 
-            // Authentic Persian Leopard Line-Art Sprite (dynamically tinted to app theme)
+            // Authentic Head-Registered Persian Leopard Line-Art Sprite (crisp 100% single-frame draw)
             val breath = sin(phaseRad) * 0.5f + 0.5f
             when (mood) {
                 LeopardMood.SLEEPING -> {
@@ -282,8 +290,8 @@ fun PalangLeopardStage(
                         contentScale = ContentScale.Fit,
                         colorFilter = ColorFilter.tint(lineColor),
                         modifier = Modifier
-                            .padding(bottom = 7.dp)
-                            .height(76.dp)
+                            .padding(bottom = 9.dp)
+                            .height(74.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0.5f, 1f)
                                 scaleY = 1f + breath * 0.036f
@@ -299,8 +307,8 @@ fun PalangLeopardStage(
                         contentScale = ContentScale.Fit,
                         colorFilter = ColorFilter.tint(lineColor),
                         modifier = Modifier
-                            .padding(bottom = 7.dp)
-                            .height(86.dp)
+                            .padding(bottom = 9.dp)
+                            .height(84.dp)
                             .graphicsLayer {
                                 transformOrigin = TransformOrigin(0.5f, 1f)
                                 scaleY = 1f + breath * 0.018f
@@ -309,45 +317,16 @@ fun PalangLeopardStage(
                 }
 
                 LeopardMood.RUNNING -> {
-                    val stepRad = (frame30.toFloat() / LEOPARD_RUNNING_FRAMES.toFloat()) * twoPi
-                    val leapWave = sin(stepRad - 1.15f)
-                    val pitchWave = cos(stepRad - 0.85f)
-                    val surgeWave = sin(stepRad * 2f)
-                    val runModifier = Modifier
-                        .padding(bottom = 7.dp)
-                        .height(86.dp)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.5f, 1f)
-                            translationY = (-leapWave * (2.0f + intensity * 2.8f)).dp.toPx()
-                            translationX = (surgeWave * (1.2f + intensity * 1.8f)).dp.toPx()
-                            rotationZ = pitchWave * (1.1f + intensity * 1.1f)
-                        }
-
-                    Box(
-                        modifier = runModifier,
-                        contentAlignment = Alignment.BottomCenter
-                    ) {
-                        if (alphaA > 0.02f) {
-                            Image(
-                                painter = runPainters[keyIdxA],
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                alpha = alphaA,
-                                colorFilter = ColorFilter.tint(lineColor),
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        if (alphaB > 0.02f && keyIdxB != keyIdxA) {
-                            Image(
-                                painter = runPainters[keyIdxB],
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                alpha = alphaB,
-                                colorFilter = ColorFilter.tint(lineColor),
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
+                    // Crisp single-frame head-locked rotary gallop — zero double-leg ghosting, zero artificial wobble
+                    Image(
+                        painter = runPainters[poseIndex],
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        colorFilter = ColorFilter.tint(lineColor),
+                        modifier = Modifier
+                            .padding(bottom = 2.dp)
+                            .height(88.dp)
+                    )
                 }
             }
         }

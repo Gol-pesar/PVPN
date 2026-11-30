@@ -292,17 +292,15 @@ class TunBridge(
             if (!running.get()) return
             var ws: DirectAmirSession? = null
             try {
-                val piggybackDns = profile.protocol == com.example.model.AmirProtocolType.AMIR2
                 ws = dialer.openTunnel(
                     profile = profile,
                     targetHost = dnsHost,
                     targetPort = 53,
                     countAsActiveTunnel = false,
-                    usePool = true,
-                    initialPayload = if (piggybackDns) tcpFrame else ByteArray(0)
+                    usePool = true
                 )
                 ws.setReadTimeout(DNS_TCP_TIMEOUT_MS)
-                if (!piggybackDns && !ws.sendPlaintext(tcpFrame, 0, tcpFrame.size)) continue
+                if (!ws.sendPlaintext(tcpFrame, 0, tcpFrame.size)) continue
 
                 val acc = ByteArrayOutputStream(512)
                 var expectedLen = -1
@@ -581,7 +579,7 @@ class TunBridge(
             var targetHost = PacketCodec.ipToString(remoteIp)
             var initialPayload: ByteArray? = null
             if (shouldSniff) {
-                val waitMs = if (poisoned) 120L else 12L
+                val waitMs = if (poisoned) 120L else 20L
                 val first = session.upstreamQueue.poll(waitMs, TimeUnit.MILLISECONDS)
                 if (first != null) {
                     if (first.isEmpty() && session.upstreamClosed.get()) {
@@ -594,24 +592,7 @@ class TunBridge(
                 }
             }
 
-            val earlyPayload = initialPayload
-            val piggybackInitial = profile.protocol == com.example.model.AmirProtocolType.AMIR2 &&
-                earlyPayload != null &&
-                earlyPayload.isNotEmpty() &&
-                earlyPayload.size <= AmirProtocol.CHUNK_SIZE
-            val ws = dialer.openTunnel(
-                profile = profile,
-                targetHost = targetHost,
-                targetPort = remotePort,
-                initialPayload = if (piggybackInitial) earlyPayload!! else ByteArray(0)
-            )
-            if (piggybackInitial && earlyPayload != null) {
-                VpnStateStore.addTx(earlyPayload.size.toLong())
-                session.upstreamQueuedBytes.addAndGet(-earlyPayload.size)
-                session.lastActivityMs = System.currentTimeMillis()
-                maybeSendWindowUpdate(session)
-                initialPayload = null
-            }
+            val ws = dialer.openTunnel(profile, targetHost, remotePort)
             synchronized(session.lock) {
                 if (session.state == TcpState.CLOSED || !running.get()) {
                     runCatching { ws.close() }

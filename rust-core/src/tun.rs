@@ -343,18 +343,16 @@ impl TunEngine {
             if !self.running.load(Ordering::Relaxed) {
                 return;
             }
-            let Ok((mut amir_sess, piggybacked)) = self
+            let Ok(mut amir_sess) = self
                 .dialer
-                .open_tunnel_with_pool_and_payload(Some(&self.pool), &self.cfg, dns_host, 53, &tcp_frame)
+                .open_tunnel_with_pool(Some(&self.pool), &self.cfg, dns_host, 53)
                 .await
             else {
                 continue;
             };
 
             let read_res = tokio::time::timeout(DNS_TCP_TIMEOUT, async {
-                if !piggybacked {
-                    amir_sess.writer.send_plaintext(&tcp_frame).await.ok()?;
-                }
+                amir_sess.writer.send_plaintext(&tcp_frame).await.ok()?;
                 let mut acc = Vec::with_capacity(512);
                 let mut expected_len: Option<usize> = None;
                 while acc.len() < 8192 {
@@ -781,7 +779,7 @@ impl TunEngine {
             let sniff_wait = if poisoned_ip {
                 Duration::from_millis(120)
             } else {
-                Duration::from_millis(12)
+                Duration::from_millis(20)
             };
             match tokio::time::timeout(sniff_wait, up_rx.recv()).await {
                 Ok(Some(first)) => {
@@ -800,16 +798,9 @@ impl TunEngine {
             }
         }
 
-        let early_slice: &[u8] = initial_payload.as_deref().unwrap_or(&[]);
-        let (amir_sess, piggybacked) = match self
+        let amir_sess = match self
             .dialer
-            .open_tunnel_with_pool_and_payload(
-                Some(&self.pool),
-                &self.cfg,
-                &target_host,
-                remote_port,
-                early_slice,
-            )
+            .open_tunnel_with_pool(Some(&self.pool), &self.cfg, &target_host, remote_port)
             .await
         {
             Ok(s) => s,
@@ -818,14 +809,6 @@ impl TunEngine {
                 return;
             }
         };
-
-        if piggybacked {
-            if let Some(sent) = initial_payload.take() {
-                let sent_len = sent.len();
-                self.stats.add_tx(sent_len as u64);
-                self.account_upstream_drained(&session, sent_len);
-            }
-        }
 
         {
             let inn = session.inner.lock().unwrap();

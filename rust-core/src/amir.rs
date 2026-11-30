@@ -949,19 +949,18 @@ impl AmirDialer {
         Err(last_err)
     }
 
-    async fn handshake_amir_with_payload(
+    async fn handshake_amir(
         raw_ws: RawWsStream,
         cfg: &AmirConfig,
         target_host: &str,
         target_port: u16,
-        initial_payload: &[u8],
-    ) -> Result<(AmirSession, bool), String> {
+    ) -> Result<AmirSession, String> {
         let (reader_half, writer_arc) = raw_ws;
         let secret = cfg.uuid.trim();
-        let piggyback = cfg.is_amir2 && !initial_payload.is_empty() && initial_payload.len() <= CHUNK_SIZE;
         let (init, key) = if cfg.is_amir2 {
-            let early = if piggyback { initial_payload } else { &[] };
-            build_init_v2(secret, target_host, target_port, &cfg.proxy_ip, early)
+            // Always send empty payload in AMIR2 init (exact main.rs wire behavior) so TLS ClientHello
+            // is never dropped/corrupted on Worker proxy-IP fallback (prevents ERR_SSL_PROTOCOL_ERROR).
+            build_init_v2(secret, target_host, target_port, &cfg.proxy_ip, &[])
         } else {
             build_init(secret, target_host, target_port)
         };
@@ -993,31 +992,7 @@ impl AmirDialer {
             return Err("Invalid AMIR HMAC ACK".to_string());
         }
 
-        Ok((AmirSession { reader, writer }, piggyback))
-    }
-
-    pub async fn open_tunnel_with_pool_and_payload(
-        &self,
-        pool: Option<&WsPool>,
-        cfg: &AmirConfig,
-        target_host: &str,
-        target_port: u16,
-        initial_payload: &[u8],
-    ) -> Result<(AmirSession, bool), String> {
-        if let Some(p) = pool {
-            let (raw_ws, from_pool) = p.acquire().await?;
-            match Self::handshake_amir_with_payload(raw_ws, cfg, target_host, target_port, initial_payload).await {
-                Ok(sess) => return Ok(sess),
-                Err(err) if from_pool => {
-                    // Pooled WS may have gone stale at Cloudflare edge — transparently redial once
-                    let fresh = self.ws_connect(cfg).await.map_err(|_| err)?;
-                    return Self::handshake_amir_with_payload(fresh, cfg, target_host, target_port, initial_payload).await;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        let raw_ws = self.ws_connect(cfg).await?;
-        Self::handshake_amir_with_payload(raw_ws, cfg, target_host, target_port, initial_payload).await
+        Ok(AmirSession { reader, writer })
     }
 
     pub async fn open_tunnel_with_pool(
@@ -1027,10 +1002,20 @@ impl AmirDialer {
         target_host: &str,
         target_port: u16,
     ) -> Result<AmirSession, String> {
-        let (sess, _) = self
-            .open_tunnel_with_pool_and_payload(pool, cfg, target_host, target_port, &[])
-            .await?;
-        Ok(sess)
+        if let Some(p) = pool {
+            let (raw_ws, from_pool) = p.acquire().await?;
+            match Self::handshake_amir(raw_ws, cfg, target_host, target_port).await {
+                Ok(sess) => return Ok(sess),
+                Err(err) if from_pool => {
+                    // Pooled WS may have gone stale at Cloudflare edge — transparently redial once
+                    let fresh = self.ws_connect(cfg).await.map_err(|_| err)?;
+                    return Self::handshake_amir(fresh, cfg, target_host, target_port).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        let raw_ws = self.ws_connect(cfg).await?;
+        Self::handshake_amir(raw_ws, cfg, target_host, target_port).await
     }
 
     pub async fn open_tunnel(
