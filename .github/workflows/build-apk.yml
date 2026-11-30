@@ -141,7 +141,7 @@ jobs:
 
           CERT_SHA256="$("$KEYTOOL_BIN" -list -v -keystore "$RELEASE_KEYSTORE" -storepass "$STORE_PASS" -alias upload 2>/dev/null | grep -m1 'SHA256:' | sed 's/.*SHA256:[[:space:]]*//' || echo "unknown")"
 
-          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$(( $(date -u +%s) / 60 ))
           VERSION_NAME="2.0.${GITHUB_RUN_NUMBER}"
 
           {
@@ -157,7 +157,7 @@ jobs:
 
       - name: Build signed Release APK
         shell: bash
-        run: gradle :app:assembleRelease --stacktrace --no-daemon
+        run: gradle :app:assembleRelease --stacktrace --no-daemon --no-configuration-cache
 
       - name: Sign (v1+v2+v3) and verify Release APK
         shell: bash
