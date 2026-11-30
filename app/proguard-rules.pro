@@ -1,21 +1,35 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep JNI entry points and native VPN callbacks intact under R8
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keep class com.example.vpn.RustCoreBridge {
+    *;
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+-keep class com.example.vpn.WorkerVpnService {
+    *;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-keep class com.example.MainActivity {
+    *;
+}
+
+-keep class com.example.model.** {
+    *;
+}
+
+# Keep CameraX and ZXing QR scanner reflection classes
+-keep class androidx.camera.** {
+    *;
+}
+-keep class com.google.zxing.** {
+    *;
+}
+
+# Preserve Kotlin metadata, coroutines, and DataStore safety
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable
+-keep class kotlin.Metadata { *; }
+-dontwarn kotlinx.coroutines.**
+-dontwarn androidx.camera.**
+-dontwarn com.google.zxing.**

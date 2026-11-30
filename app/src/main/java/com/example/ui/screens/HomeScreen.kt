@@ -77,6 +77,7 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.ui.components.BatteryGateCard
+import com.example.ui.components.PalangLeopardStage
 import com.example.ui.components.UpdateBannerCard
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
@@ -98,7 +99,9 @@ fun HomeScreen(
     stats: VpnStats,
     activeProfile: VpnProfile?,
     tunnelMode: TunnelMode,
+    isInternetAvailable: Boolean,
     isPinging: Boolean,
+    realDelayError: String?,
     geoLocation: GeoLocationInfo?,
     isTestingGeo: Boolean,
     geoError: String?,
@@ -179,6 +182,15 @@ fun HomeScreen(
                     onRequestDisable = onRequestBatteryExempt
                 )
             }
+
+            // Animated Line-Art Leopard directly above the Connect Button Card
+            PalangLeopardStage(
+                isInternetAvailable = isInternetAvailable,
+                vpnState = vpnState,
+                pingMs = stats.lastPingMs,
+                accentColor = accentColor,
+                strings = strings
+            )
 
             // Executive Full-Width Connection Control Bar
             ConnectionControlBar(
@@ -363,6 +375,13 @@ fun HomeScreen(
                                     text = "$pingVal • ${stats.activeTunnels} ${strings.activeTunnelsLabel}",
                                     style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFont),
                                     color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (realDelayError != null && !isPinging) {
+                                Text(
+                                    text = "${strings.delayFailed}: $realDelayError",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = errorAccent
                                 )
                             }
                         }

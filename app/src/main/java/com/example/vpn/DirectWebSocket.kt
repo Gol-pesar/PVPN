@@ -453,46 +453,15 @@ class DirectAmirDialer(
     }
 
     /**
-     * Real Delay test (HTTP 204 over the encrypted AMIR tunnel):
-     * Opens a fresh tunnel to connectivitycheck.gstatic.com:80 and validates HTTP response.
+     * Real Delay test (HTTPS 204 over the encrypted AMIR/AMIR2 tunnel):
+     * Probes https://www.gstatic.com/generate_204 over TLS and validates HTTP 204/200.
      */
     fun measureRealDelay(profile: VpnProfile, timeoutMs: Int = 8_000): Result<PingResult> {
-        return runCatching {
-            val start = System.currentTimeMillis()
-            val session = openTunnel(
-                profile = profile,
-                targetHost = "connectivitycheck.gstatic.com",
-                targetPort = 80,
-                countAsActiveTunnel = false,
-                usePool = false
-            )
-            try {
-                session.setReadTimeout(timeoutMs)
-                val req = (
-                    "GET /generate_204 HTTP/1.1\r\n" +
-                        "Host: connectivitycheck.gstatic.com\r\n" +
-                        "User-Agent: Mozilla/5.0\r\n" +
-                        "Connection: close\r\n\r\n"
-                    ).toByteArray(Charsets.US_ASCII)
-                if (!session.sendPlaintext(req, 0, req.size)) {
-                    throw IOException("Failed to send HTTP 204 probe")
-                }
-                val respBytes = session.readPlaintext()
-                    ?: throw IOException("No HTTP response from test endpoint")
-                val head = String(respBytes, 0, minOf(respBytes.size, 64), Charsets.US_ASCII)
-                if (!head.startsWith("HTTP/")) {
-                    throw IOException("Unexpected response: ${head.take(24)}")
-                }
-                val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(1L)
-                PingResult(
-                    latencyMs = elapsed,
-                    viaCleanIp = session.viaCleanIp,
-                    endpoint = session.routeLabel
-                )
-            } finally {
-                session.close()
-            }
-        }
+        return TunnelDiagnostics.measureRealDelay(
+            profile = profile,
+            connectedSocksPort = null,
+            timeoutMs = timeoutMs
+        )
     }
 
     private fun connectRawWs(profile: VpnProfile): PreWarmedWs {

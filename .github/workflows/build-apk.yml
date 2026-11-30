@@ -172,6 +172,10 @@ jobs:
           fi
 
           BT_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}/build-tools/$(ls "${ANDROID_SDK_ROOT:-${ANDROID_HOME}}/build-tools" | sort -V | tail -n1)"
+          ALIGNED_APK="${RUNNER_TEMP}/app-release-aligned.apk"
+          "${BT_DIR}/zipalign" -f -p 4 "$EXPECTED_APK" "$ALIGNED_APK"
+          mv "$ALIGNED_APK" "$EXPECTED_APK"
+
           "${BT_DIR}/apksigner" sign \
             --ks "$KEYSTORE_PATH" \
             --ks-key-alias upload \
@@ -183,7 +187,7 @@ jobs:
             "$EXPECTED_APK"
 
           "${BT_DIR}/apksigner" verify --verbose --print-certs "$EXPECTED_APK"
-          "${BT_DIR}/zipalign" -c -P 16 4 "$EXPECTED_APK"
+          "${BT_DIR}/zipalign" -c 4 "$EXPECTED_APK"
 
           APK_SIZE="$(wc -c < "$EXPECTED_APK")"
           echo "Verified v1+v2+v3 signed release APK: ${EXPECTED_APK} (${APK_SIZE} bytes)"

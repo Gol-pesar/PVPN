@@ -127,7 +127,9 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val vpnState by vm.vpnState.collectAsState()
     val stats by vm.stats.collectAsState()
     val logs by vm.logs.collectAsState()
+    val isInternetAvailable by vm.isInternetAvailable.collectAsState()
     val isPinging by vm.isPinging.collectAsState()
+    val realDelayError by vm.realDelayError.collectAsState()
     val configLatencies by vm.configLatencies.collectAsState()
     val isTestingAllLatencies by vm.isTestingAllLatencies.collectAsState()
     val geoLocation by vm.geoLocation.collectAsState()
@@ -390,7 +392,9 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 stats = stats,
                                 activeProfile = settings.activeProfile,
                                 tunnelMode = settings.tunnelMode,
+                                isInternetAvailable = isInternetAvailable,
                                 isPinging = isPinging,
+                                realDelayError = realDelayError,
                                 geoLocation = geoLocation,
                                 isTestingGeo = isTestingGeo,
                                 geoError = geoError,

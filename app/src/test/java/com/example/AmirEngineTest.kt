@@ -678,4 +678,57 @@ class AmirEngineTest {
         assertEquals("bpb.yousef.isegaro.com", parsed!!.qName)
         assertEquals(1, parsed.qType)
     }
+
+    @Test
+    fun `realDelay uses gstatic generate_204 and parses HTTP status lines strictly`() {
+        assertEquals("https://www.gstatic.com/generate_204", com.example.vpn.TunnelDiagnostics.REAL_DELAY_URL)
+        assertEquals("www.gstatic.com", com.example.vpn.TunnelDiagnostics.REAL_DELAY_HOST)
+        assertEquals(443, com.example.vpn.TunnelDiagnostics.REAL_DELAY_PORT)
+        assertEquals("/generate_204", com.example.vpn.TunnelDiagnostics.REAL_DELAY_PATH)
+
+        assertEquals(204, com.example.vpn.TunnelDiagnostics.parseHttpStatusCode("HTTP/1.1 204 No Content"))
+        assertEquals(200, com.example.vpn.TunnelDiagnostics.parseHttpStatusCode("HTTP/1.0 200 OK"))
+        assertEquals(502, com.example.vpn.TunnelDiagnostics.parseHttpStatusCode("HTTP/1.1 502 Bad Gateway"))
+        assertEquals(null, com.example.vpn.TunnelDiagnostics.parseHttpStatusCode("GARBAGE"))
+        assertEquals(null, com.example.vpn.TunnelDiagnostics.parseHttpStatusCode(""))
+    }
+
+    @Test
+    fun `leopard stage resolves moods and scales running speed inversely with ping`() {
+        val connected = com.example.model.VpnState.Connected(
+            profileName = "Test",
+            mode = com.example.model.TunnelMode.VPN_AND_SOCKS5,
+            socksEndpoint = "127.0.0.1:10808",
+            routeLabel = "Clean IP"
+        )
+        val connecting = com.example.model.VpnState.Connecting(
+            profileName = "Test",
+            mode = com.example.model.TunnelMode.VPN_AND_SOCKS5
+        )
+
+        assertEquals(
+            com.example.ui.components.LeopardMood.SLEEPING,
+            com.example.ui.components.resolveLeopardMood(false, com.example.model.VpnState.Disconnected)
+        )
+        assertEquals(
+            com.example.ui.components.LeopardMood.SITTING,
+            com.example.ui.components.resolveLeopardMood(true, com.example.model.VpnState.Disconnected)
+        )
+        assertEquals(
+            com.example.ui.components.LeopardMood.CONNECTING,
+            com.example.ui.components.resolveLeopardMood(true, connecting)
+        )
+        assertEquals(
+            com.example.ui.components.LeopardMood.RUNNING,
+            com.example.ui.components.resolveLeopardMood(true, connected)
+        )
+
+        val fast = com.example.ui.components.leopardCyclesPerSecondForPing(80L)
+        val medium = com.example.ui.components.leopardCyclesPerSecondForPing(300L)
+        val slow = com.example.ui.components.leopardCyclesPerSecondForPing(800L)
+        val verySlow = com.example.ui.components.leopardCyclesPerSecondForPing(1400L)
+        assertTrue("Expected fast ($fast) > medium ($medium)", fast > medium)
+        assertTrue("Expected medium ($medium) > slow ($slow)", medium > slow)
+        assertTrue("Expected slow ($slow) > verySlow ($verySlow)", slow > verySlow)
+    }
 }

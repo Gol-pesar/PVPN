@@ -35,6 +35,11 @@ object TunnelDiagnostics {
     private const val CF_TRACE_HOST = "cloudflare.com"
     private const val CF_TRACE_PATH = "/cdn-cgi/trace"
 
+    const val REAL_DELAY_HOST = "www.gstatic.com"
+    const val REAL_DELAY_PORT = 443
+    const val REAL_DELAY_PATH = "/generate_204"
+    const val REAL_DELAY_URL = "https://www.gstatic.com/generate_204"
+
     private data class Endpoint(val host: String, val path: String)
 
     private val ipEndpoints = listOf(
@@ -244,6 +249,247 @@ object TunnelDiagnostics {
             parseCloudflareTrace(rawBody)
                 ?: throw IOException("Unable to parse Cloudflare trace response")
         }
+    }
+
+    /**
+     * Real Delay test via HTTPS GET https://www.gstatic.com/generate_204.
+     * - If [connectedSocksPort] is provided (live connected VPN), probes through the active
+     *   local SOCKS5 tunnel so it measures the exact running Rust/Kotlin tunnel.
+     * - Otherwise opens a fresh encrypted AMIR/AMIR2 tunnel to www.gstatic.com:443 and probes
+     *   over TLS, validating HTTP 204/200 without waiting for TCP FIN.
+     */
+    fun measureRealDelay(
+        profile: VpnProfile,
+        connectedSocksPort: Int? = null,
+        timeoutMs: Int = 8_000
+    ): Result<com.example.model.PingResult> {
+        return runCatching {
+            if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
+                val startNs = System.nanoTime()
+                val socksSocket = openSocks5TunnelSocket(
+                    socksPort = connectedSocksPort,
+                    targetHost = REAL_DELAY_HOST,
+                    targetPort = REAL_DELAY_PORT,
+                    timeoutMs = timeoutMs
+                )
+                performHttps204Probe(
+                    tunnelSocket = socksSocket,
+                    targetHost = REAL_DELAY_HOST,
+                    targetPort = REAL_DELAY_PORT,
+                    path = REAL_DELAY_PATH,
+                    timeoutMs = timeoutMs
+                )
+                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                val routeLabel = buildRouteLabel(profile)
+                com.example.model.PingResult(
+                    latencyMs = elapsedMs,
+                    viaCleanIp = profile.useCleanIp && profile.cleanIpList.isNotEmpty(),
+                    endpoint = routeLabel
+                )
+            } else {
+                val dialer = DirectAmirDialer()
+                val session = dialer.openTunnel(
+                    profile = profile,
+                    targetHost = REAL_DELAY_HOST,
+                    targetPort = REAL_DELAY_PORT,
+                    countAsActiveTunnel = false,
+                    usePool = false
+                )
+                val viaClean = session.viaCleanIp
+                val route = session.routeLabel
+                val elapsedMs = measureHttps204OverSession(
+                    session = session,
+                    targetHost = REAL_DELAY_HOST,
+                    targetPort = REAL_DELAY_PORT,
+                    path = REAL_DELAY_PATH,
+                    timeoutMs = timeoutMs
+                )
+                com.example.model.PingResult(
+                    latencyMs = elapsedMs,
+                    viaCleanIp = viaClean,
+                    endpoint = route
+                )
+            }
+        }
+    }
+
+    private fun buildRouteLabel(profile: VpnProfile): String {
+        val cleanIps = profile.cleanIpList
+        val base = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
+            if (cleanIps.size > 1) "${cleanIps.size} Clean IPs" else "Clean IP (${cleanIps.first()})"
+        } else {
+            "Direct (${profile.workerHost.trim()})"
+        }
+        return if (profile.protocol == com.example.model.AmirProtocolType.AMIR2 && profile.proxyIp.isNotBlank()) {
+            "$base • Proxy ${profile.proxyIp.trim()}"
+        } else {
+            base
+        }
+    }
+
+    private fun measureHttps204OverSession(
+        session: DirectAmirSession,
+        targetHost: String,
+        targetPort: Int,
+        path: String,
+        timeoutMs: Int
+    ): Long {
+        val loopbackServer = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val localPort = loopbackServer.localPort
+        loopbackServer.soTimeout = timeoutMs
+
+        var acceptedSocket: Socket? = null
+        val relayThread = Thread({
+            var downThread: Thread? = null
+            try {
+                val peer = loopbackServer.accept()
+                acceptedSocket = peer
+                peer.tcpNoDelay = true
+                peer.soTimeout = timeoutMs
+                session.setReadTimeout(timeoutMs)
+
+                downThread = Thread({
+                    try {
+                        val peerOut = peer.getOutputStream()
+                        while (session.isOpen && !peer.isClosed) {
+                            val chunk = session.readPlaintext() ?: break
+                            if (chunk.isEmpty()) continue
+                            peerOut.write(chunk)
+                            peerOut.flush()
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        runCatching { peer.shutdownOutput() }
+                    }
+                }, "palang-delay-relay-down").apply {
+                    isDaemon = true
+                    start()
+                }
+
+                val peerIn = peer.getInputStream()
+                val buf = ByteArray(16_384)
+                while (session.isOpen && !peer.isClosed) {
+                    val n = try {
+                        peerIn.read(buf)
+                    } catch (_: IOException) {
+                        break
+                    }
+                    if (n <= 0) break
+                    if (!session.sendPlaintext(buf, 0, n)) break
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { acceptedSocket?.close() }
+                session.close()
+                runCatching { loopbackServer.close() }
+                runCatching { downThread?.interrupt() }
+            }
+        }, "palang-delay-relay-up").apply {
+            isDaemon = true
+            start()
+        }
+
+        return try {
+            val clientSocket = Socket()
+            clientSocket.tcpNoDelay = true
+            clientSocket.connect(InetSocketAddress("127.0.0.1", localPort), timeoutMs)
+            clientSocket.soTimeout = timeoutMs
+            val startNs = System.nanoTime()
+            performHttps204Probe(
+                tunnelSocket = clientSocket,
+                targetHost = targetHost,
+                targetPort = targetPort,
+                path = path,
+                timeoutMs = timeoutMs
+            )
+            ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+        } finally {
+            runCatching { acceptedSocket?.close() }
+            session.close()
+            runCatching { loopbackServer.close() }
+            relayThread.interrupt()
+        }
+    }
+
+    internal fun performHttps204Probe(
+        tunnelSocket: Socket,
+        targetHost: String,
+        targetPort: Int,
+        path: String,
+        timeoutMs: Int
+    ): Int {
+        val cleanHost = targetHost.trim().trimEnd('.')
+        val sslSocket = try {
+            sslSocketFactory.createSocket(tunnelSocket, cleanHost, targetPort, true) as SSLSocket
+        } catch (e: Exception) {
+            runCatching { tunnelSocket.close() }
+            throw e
+        }
+        return sslSocket.use { tls ->
+            tls.tcpNoDelay = true
+            tls.soTimeout = timeoutMs
+            val params = tls.sslParameters
+            if (cleanHost.isNotEmpty() &&
+                AmirProtocol.parseIpv4Literal(cleanHost) == null &&
+                AmirProtocol.parseIpv6Literal(cleanHost) == null
+            ) {
+                runCatching { params.serverNames = listOf(SNIHostName(cleanHost)) }
+            }
+            params.endpointIdentificationAlgorithm = "HTTPS"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                params.applicationProtocols = arrayOf("http/1.1")
+            }
+            tls.sslParameters = params
+            tls.startHandshake()
+
+            val httpReq = (
+                "GET $path HTTP/1.1\r\n" +
+                    "Host: $cleanHost\r\n" +
+                    "User-Agent: Mozilla/5.0\r\n" +
+                    "Accept: */*\r\n" +
+                    "Connection: close\r\n\r\n"
+                ).toByteArray(Charsets.US_ASCII)
+            val out = tls.getOutputStream()
+            out.write(httpReq)
+            out.flush()
+
+            val input = tls.getInputStream()
+            val statusLine = readFirstAsciiLine(input)
+                ?: throw IOException("Empty response from https://$cleanHost$path")
+            val code = parseHttpStatusCode(statusLine)
+                ?: throw IOException("Invalid HTTP status: ${statusLine.take(40)}")
+            if (code != 204 && code != 200) {
+                throw IOException("HTTP $code from https://$cleanHost$path")
+            }
+            code
+        }
+    }
+
+    private fun readFirstAsciiLine(input: java.io.InputStream): String? {
+        val sb = StringBuilder(64)
+        while (sb.length < 512) {
+            val b = input.read()
+            if (b == -1) return if (sb.isEmpty()) null else sb.toString()
+            if (b == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') {
+                    sb.setLength(sb.length - 1)
+                }
+                if (sb.isNotEmpty()) return sb.toString()
+                continue
+            }
+            sb.append(b.toChar())
+        }
+        return sb.toString()
+    }
+
+    internal fun parseHttpStatusCode(statusLine: String): Int? {
+        val trimmed = statusLine.trim()
+        if (!trimmed.startsWith("HTTP/", ignoreCase = true)) return null
+        val firstSpace = trimmed.indexOf(' ')
+        if (firstSpace < 0) return null
+        val rest = trimmed.substring(firstSpace + 1).trimStart()
+        if (rest.length < 3) return null
+        return rest.substring(0, 3).toIntOrNull()
     }
 
     private fun httpGet(
@@ -458,7 +704,7 @@ object TunnelDiagnostics {
                     if (n <= 0) break
                     if (!session.sendPlaintext(buf, 0, n)) break
                 }
-                downThread.join(timeoutMs.toLong())
+                downThread.join(150L)
             } catch (_: Exception) {
             } finally {
                 runCatching { acceptedSocket?.close() }

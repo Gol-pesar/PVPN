@@ -1,6 +1,10 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.StoredSettings
@@ -22,7 +26,6 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.util.UpdateChecker
-import com.example.vpn.DirectAmirDialer
 import com.example.vpn.TunnelDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -55,6 +58,17 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isPinging = MutableStateFlow(false)
     val isPinging: StateFlow<Boolean> = _isPinging.asStateFlow()
+
+    private val _realDelayError = MutableStateFlow<String?>(null)
+    val realDelayError: StateFlow<String?> = _realDelayError.asStateFlow()
+
+    private val connectivityManager =
+        application.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+
+    private val _isInternetAvailable = MutableStateFlow(checkInternetAvailable())
+    val isInternetAvailable: StateFlow<Boolean> = _isInternetAvailable.asStateFlow()
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val _configLatencies = MutableStateFlow<Map<String, ConfigLatencyState>>(emptyMap())
     val configLatencies: StateFlow<Map<String, ConfigLatencyState>> = _configLatencies.asStateFlow()
@@ -99,10 +113,54 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         checkForUpdates(silent = true)
-        observeConnectionForAutoGeo()
+        registerNetworkMonitor()
+        observeConnectionForAutoDiagnostics()
     }
 
-    private fun observeConnectionForAutoGeo() {
+    private fun checkInternetAvailable(): Boolean {
+        val cm = connectivityManager ?: return true
+        return runCatching {
+            val active = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && (
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                )
+        }.getOrDefault(false)
+    }
+
+    private fun registerNetworkMonitor() {
+        val cm = connectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                _isInternetAvailable.value = true
+            }
+
+            override fun onLost(network: Network) {
+                _isInternetAvailable.value = checkInternetAvailable()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                _isInternetAvailable.value = checkInternetAvailable()
+            }
+        }
+        runCatching {
+            cm.registerDefaultNetworkCallback(cb)
+            networkCallback = cb
+        }
+    }
+
+    override fun onCleared() {
+        networkCallback?.let { cb ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        super.onCleared()
+    }
+
+    private fun observeConnectionForAutoDiagnostics() {
         viewModelScope.launch {
             VpnStateStore.state.collect { state ->
                 when (state) {
@@ -110,13 +168,15 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         val connectedSince = VpnStateStore.stats.value.connectedSinceMs ?: System.currentTimeMillis()
                         if (lastAutoGeoConnectedSince != connectedSince) {
                             lastAutoGeoConnectedSince = connectedSince
+                            _realDelayError.value = null
                             // Immediately show cached country for this route if available
                             val routeKey = TunnelDiagnostics.routeCacheKey(settings.value.activeProfile)
                             geoCache.byRoute[routeKey]?.let { cached ->
                                 _geoLocation.value = cached
                             }
-                            delay(450L)
+                            delay(400L)
                             if (VpnStateStore.state.value is VpnState.Connected) {
+                                testActiveProfileLatency()
                                 testConnectionLocation()
                             }
                         }
@@ -124,6 +184,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     is VpnState.Disconnected -> {
                         lastAutoGeoConnectedSince = null
                         _geoError.value = null
+                        _realDelayError.value = null
                     }
                     else -> Unit
                 }
@@ -205,23 +266,33 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         val profile = settings.value.activeProfile ?: return
         if (_isPinging.value) return
         _isPinging.value = true
+        _realDelayError.value = null
         _configLatencies.update { it + (profile.id to ConfigLatencyState.Testing) }
+        val connectedSocksPort = (vpnState.value as? VpnState.Connected)
+            ?.socksEndpoint
+            ?.substringAfterLast(':')
+            ?.toIntOrNull()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                DirectAmirDialer().measureRealDelay(profile)
+                TunnelDiagnostics.measureRealDelay(
+                    profile = profile,
+                    connectedSocksPort = connectedSocksPort
+                )
             }
             result.fold(
                 onSuccess = { res ->
+                    _realDelayError.value = null
                     VpnStateStore.updatePing(res.latencyMs, res.endpoint)
                     _configLatencies.update { it + (profile.id to ConfigLatencyState.Success(res.latencyMs)) }
                     VpnStateStore.log(
                         LogLevel.SUCCESS,
                         "DELAY",
-                        "${profile.name}: ${res.latencyMs}ms via ${res.endpoint}"
+                        "${profile.name}: ${res.latencyMs}ms (${TunnelDiagnostics.REAL_DELAY_URL} via ${res.endpoint})"
                     )
                 },
                 onFailure = { err ->
                     val msg = err.message ?: "Real delay failed"
+                    _realDelayError.value = msg
                     _configLatencies.update { it + (profile.id to ConfigLatencyState.Failed(msg)) }
                     VpnStateStore.log(LogLevel.ERROR, "DELAY", "${profile.name}: $msg")
                 }
@@ -233,20 +304,32 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     fun testConfigRealDelay(profile: VpnProfile) {
         if (_configLatencies.value[profile.id] is ConfigLatencyState.Testing) return
         _configLatencies.update { it + (profile.id to ConfigLatencyState.Testing) }
+        val connectedSocksPort = if (settings.value.activeProfile?.id == profile.id) {
+            (vpnState.value as? VpnState.Connected)
+                ?.socksEndpoint
+                ?.substringAfterLast(':')
+                ?.toIntOrNull()
+        } else {
+            null
+        }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                DirectAmirDialer().measureRealDelay(profile)
+                TunnelDiagnostics.measureRealDelay(
+                    profile = profile,
+                    connectedSocksPort = connectedSocksPort
+                )
             }
             result.fold(
                 onSuccess = { res ->
                     _configLatencies.update { it + (profile.id to ConfigLatencyState.Success(res.latencyMs)) }
                     if (settings.value.activeProfile?.id == profile.id) {
+                        _realDelayError.value = null
                         VpnStateStore.updatePing(res.latencyMs, res.endpoint)
                     }
                     VpnStateStore.log(
                         LogLevel.SUCCESS,
                         "DELAY",
-                        "${profile.name}: ${res.latencyMs}ms via ${res.endpoint}"
+                        "${profile.name}: ${res.latencyMs}ms (${TunnelDiagnostics.REAL_DELAY_URL} via ${res.endpoint})"
                     )
                 },
                 onFailure = { err ->
@@ -271,13 +354,17 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                 list.map { profile ->
                     async(Dispatchers.IO) {
                         semaphore.withPermit {
-                            val result = DirectAmirDialer().measureRealDelay(profile)
+                            val result = TunnelDiagnostics.measureRealDelay(
+                                profile = profile,
+                                connectedSocksPort = null
+                            )
                             result.fold(
                                 onSuccess = { res ->
                                     _configLatencies.update {
                                         it + (profile.id to ConfigLatencyState.Success(res.latencyMs))
                                     }
                                     if (settings.value.activeProfile?.id == profile.id) {
+                                        _realDelayError.value = null
                                         VpnStateStore.updatePing(res.latencyMs, res.endpoint)
                                     }
                                     VpnStateStore.log(
