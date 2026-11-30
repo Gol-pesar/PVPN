@@ -17,6 +17,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadLocalRandom
@@ -291,14 +292,69 @@ class DirectAmirDialer(
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
         private const val ACK_TIMEOUT_MS = 6_000
-        private const val POOL_WAIT_MS = 400L
+        private const val POOL_WAIT_MS = 120L
+        private const val POOL_RETRY_MS = 80L
+        private const val WORKER_DNS_TTL_MS = 60_000L
         private const val INPUT_BUFFER_BYTES = AmirProtocol.STREAM_BUFFER
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+        // Shared SSLContext enables TLS 1.3 session ticket reuse across pooled & diagnostic connections
+        private val sharedSslSocketFactory: SSLSocketFactory by lazy {
+            SSLContext.getInstance("TLS").apply {
+                init(null, null, null)
+            }.socketFactory
+        }
+
+        private data class CachedDns(val addr: InetAddress, val expiresAtMs: Long)
+        private val workerDnsCache = ConcurrentHashMap<String, CachedDns>()
+        private val cleanIpRttMs = ConcurrentHashMap<String, Long>()
+
+        private fun orderCleanIps(cleanIps: List<String>): List<String> {
+            if (cleanIps.size <= 1) return cleanIps
+            val sorted = cleanIps.sortedBy { cleanIpRttMs[it] ?: 200L }.toMutableList()
+            // 80% stick to fastest Clean IP; 20% probe another candidate to adapt to network shifts
+            if (ThreadLocalRandom.current().nextInt(5) == 0 && sorted.size > 1) {
+                val pick = ThreadLocalRandom.current().nextInt(1, sorted.size)
+                val tmp = sorted[0]
+                sorted[0] = sorted[pick]
+                sorted[pick] = tmp
+            }
+            return sorted
+        }
+
+        private fun recordCleanIpRtt(ip: String, rttMs: Long) {
+            val prev = cleanIpRttMs[ip]
+            val next = if (prev == null) rttMs else (prev * 3L + rttMs) / 4L
+            cleanIpRttMs[ip] = next.coerceAtLeast(1L)
+        }
+
+        private fun penalizeCleanIp(ip: String) {
+            val prev = cleanIpRttMs[ip] ?: 200L
+            cleanIpRttMs[ip] = (prev + 1_500L).coerceAtMost(10_000L)
+        }
+
+        private fun resolveHostCached(host: String): InetAddress {
+            val literalV4 = AmirProtocol.parseIpv4Literal(host)
+            if (literalV4 != null) return InetAddress.getByAddress(host, literalV4)
+            val literalV6 = AmirProtocol.parseIpv6Literal(host)
+            if (literalV6 != null) return InetAddress.getByAddress(host, literalV6)
+
+            val now = System.currentTimeMillis()
+            val cached = workerDnsCache[host]
+            if (cached != null && now < cached.expiresAtMs) {
+                return cached.addr
+            }
+            val resolved = InetAddress.getByName(host)
+            if (workerDnsCache.size > 64) {
+                workerDnsCache.clear()
+            }
+            workerDnsCache[host] = CachedDns(resolved, now + WORKER_DNS_TTL_MS)
+            return resolved
+        }
     }
 
-    private val sslSocketFactory: SSLSocketFactory = SSLContext.getInstance("TLS").apply {
-        init(null, null, null)
-    }.socketFactory
+    private val sslSocketFactory: SSLSocketFactory
+        get() = sharedSslSocketFactory
 
     private val poolQueue = LinkedBlockingQueue<PreWarmedWs>(
         maxOf(AmirProtocol.WS_POOL_SIZE, AmirProtocol.AMIR2_WS_POOL_SIZE)
@@ -324,7 +380,7 @@ class DirectAmirDialer(
         val retryBackoffMs = if (profile.protocol == AmirProtocolType.AMIR2) {
             AmirProtocol.AMIR2_POOL_RETRY_MS
         } else {
-            200L
+            POOL_RETRY_MS
         }
         for (idx in 1..count) {
             val t = Thread({
@@ -401,7 +457,8 @@ class DirectAmirDialer(
         targetHost: String,
         targetPort: Int,
         countAsActiveTunnel: Boolean = true,
-        usePool: Boolean = true
+        usePool: Boolean = true,
+        initialPayload: ByteArray = ByteArray(0)
     ): DirectAmirSession {
         val (rawWs, fromPool) = acquireRawWs(profile, usePool)
         return try {
@@ -410,7 +467,8 @@ class DirectAmirDialer(
                 profile = profile,
                 targetHost = targetHost,
                 targetPort = targetPort,
-                countAsActiveTunnel = countAsActiveTunnel
+                countAsActiveTunnel = countAsActiveTunnel,
+                initialPayload = initialPayload
             )
         } catch (e: Exception) {
             runCatching { rawWs.socket.close() }
@@ -422,7 +480,8 @@ class DirectAmirDialer(
                         profile = profile,
                         targetHost = targetHost,
                         targetPort = targetPort,
-                        countAsActiveTunnel = countAsActiveTunnel
+                        countAsActiveTunnel = countAsActiveTunnel,
+                        initialPayload = initialPayload
                     )
                 } catch (retryErr: Exception) {
                     runCatching { fresh.socket.close() }
@@ -490,21 +549,28 @@ class DirectAmirDialer(
 
         var cleanError: Exception? = null
         if (profile.useCleanIp && cleanIps.isNotEmpty()) {
-            val cleanIp = cleanIps[rng.nextInt(cleanIps.size)]
-            try {
-                return dialWsEndpoint(
-                    dialHost = cleanIp,
-                    sniHost = sniHost,
-                    port = port,
-                    pathAndQuery = pathAndQuery,
-                    isTls = isTls,
-                    subprotocol = subproto,
-                    connectTimeoutMs = connectTimeoutMs,
-                    viaCleanIp = true,
-                    routeLabel = "Clean IP ($cleanIp)"
-                )
-            } catch (e: Exception) {
-                cleanError = e
+            val ordered = orderCleanIps(cleanIps)
+            for (cleanIp in ordered.take(2)) {
+                val startNs = System.nanoTime()
+                try {
+                    val ws = dialWsEndpoint(
+                        dialHost = cleanIp,
+                        sniHost = sniHost,
+                        port = port,
+                        pathAndQuery = pathAndQuery,
+                        isTls = isTls,
+                        subprotocol = subproto,
+                        connectTimeoutMs = connectTimeoutMs,
+                        viaCleanIp = true,
+                        routeLabel = "Clean IP ($cleanIp)"
+                    )
+                    val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                    recordCleanIpRtt(cleanIp, dialMs)
+                    return ws
+                } catch (e: Exception) {
+                    penalizeCleanIp(cleanIp)
+                    cleanError = e
+                }
             }
         }
 
@@ -549,13 +615,7 @@ class DirectAmirDialer(
             rawSocket.tcpNoDelay = true
             rawSocket.keepAlive = true
 
-            val literalV4 = AmirProtocol.parseIpv4Literal(dialHost)
-            val literalV6 = if (literalV4 == null) AmirProtocol.parseIpv6Literal(dialHost) else null
-            val dialAddr = when {
-                literalV4 != null -> InetAddress.getByAddress(dialHost, literalV4)
-                literalV6 != null -> InetAddress.getByAddress(dialHost, literalV6)
-                else -> InetAddress.getByName(dialHost)
-            }
+            val dialAddr = resolveHostCached(dialHost)
             rawSocket.connect(InetSocketAddress(dialAddr, port), connectTimeoutMs)
             rawSocket.soTimeout = connectTimeoutMs
 
@@ -640,7 +700,8 @@ class DirectAmirDialer(
         profile: VpnProfile,
         targetHost: String,
         targetPort: Int,
-        countAsActiveTunnel: Boolean
+        countAsActiveTunnel: Boolean,
+        initialPayload: ByteArray = ByteArray(0)
     ): DirectAmirSession {
         val secret = profile.uuid.trim()
         val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
@@ -649,7 +710,8 @@ class DirectAmirDialer(
                 secret = secret,
                 host = targetHost,
                 port = targetPort,
-                proxyIp = profile.proxyIp.trim()
+                proxyIp = profile.proxyIp.trim(),
+                initialPayload = initialPayload
             )
         } else {
             AmirProtocol.buildInitFrame(secret, targetHost, targetPort)

@@ -171,6 +171,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 batteryExempt = isBatteryOptimizationIgnored(context)
+                vm.refreshInternetState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

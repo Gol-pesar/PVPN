@@ -25,7 +25,7 @@ const SEND_QUEUE_RESUME_SEGS: usize = 128;
 const SEND_QUEUE_WAKE_SEGS: usize = 192;
 const MAX_OOO_SEGMENTS: usize = 256;
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
-const BASE_RTO_MS: u64 = 40;
+const BASE_RTO_MS: u64 = 30;
 const MAX_RTO_MS: u64 = 1_500;
 const MAX_RETRANSMITS: u8 = 10;
 const DNS_CACHE_TTL: Duration = Duration::from_secs(120);
@@ -205,7 +205,7 @@ impl TunEngine {
 
         let eng_t = Arc::clone(&engine);
         rt.spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(25));
+            let mut interval = tokio::time::interval(Duration::from_millis(12));
             loop {
                 tokio::select! {
                     _ = shutdown_rx.changed() => {
@@ -343,16 +343,18 @@ impl TunEngine {
             if !self.running.load(Ordering::Relaxed) {
                 return;
             }
-            let Ok(mut amir_sess) = self
+            let Ok((mut amir_sess, piggybacked)) = self
                 .dialer
-                .open_tunnel_with_pool(Some(&self.pool), &self.cfg, dns_host, 53)
+                .open_tunnel_with_pool_and_payload(Some(&self.pool), &self.cfg, dns_host, 53, &tcp_frame)
                 .await
             else {
                 continue;
             };
 
             let read_res = tokio::time::timeout(DNS_TCP_TIMEOUT, async {
-                amir_sess.writer.send_plaintext(&tcp_frame).await.ok()?;
+                if !piggybacked {
+                    amir_sess.writer.send_plaintext(&tcp_frame).await.ok()?;
+                }
                 let mut acc = Vec::with_capacity(512);
                 let mut expected_len: Option<usize> = None;
                 while acc.len() < 8192 {
@@ -779,7 +781,7 @@ impl TunEngine {
             let sniff_wait = if poisoned_ip {
                 Duration::from_millis(120)
             } else {
-                Duration::from_millis(20)
+                Duration::from_millis(12)
             };
             match tokio::time::timeout(sniff_wait, up_rx.recv()).await {
                 Ok(Some(first)) => {
@@ -798,9 +800,16 @@ impl TunEngine {
             }
         }
 
-        let amir_sess = match self
+        let early_slice: &[u8] = initial_payload.as_deref().unwrap_or(&[]);
+        let (amir_sess, piggybacked) = match self
             .dialer
-            .open_tunnel_with_pool(Some(&self.pool), &self.cfg, &target_host, remote_port)
+            .open_tunnel_with_pool_and_payload(
+                Some(&self.pool),
+                &self.cfg,
+                &target_host,
+                remote_port,
+                early_slice,
+            )
             .await
         {
             Ok(s) => s,
@@ -809,6 +818,14 @@ impl TunEngine {
                 return;
             }
         };
+
+        if piggybacked {
+            if let Some(sent) = initial_payload.take() {
+                let sent_len = sent.len();
+                self.stats.add_tx(sent_len as u64);
+                self.account_upstream_drained(&session, sent_len);
+            }
+        }
 
         {
             let inn = session.inner.lock().unwrap();

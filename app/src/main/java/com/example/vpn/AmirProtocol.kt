@@ -17,12 +17,12 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AmirProtocol {
     const val CHUNK_SIZE = 65_536 // 64 KB
-    const val WS_POOL_SIZE = 4
-    const val AMIR2_WS_POOL_SIZE = 5
+    const val WS_POOL_SIZE = 6
+    const val AMIR2_WS_POOL_SIZE = 8
     const val AMIR2_CONNECT_TIMEOUT_MS = 5_000
     const val AMIR2_ACK_TIMEOUT_MS = 5_000
-    const val AMIR2_POOL_WAIT_MS = 250L
-    const val AMIR2_POOL_RETRY_MS = 150L
+    const val AMIR2_POOL_WAIT_MS = 100L
+    const val AMIR2_POOL_RETRY_MS = 60L
     const val AMIR2_TCP_PROBE_TIMEOUT_MS = 1_200
     const val AMIR2_SUBPROTOCOL = "chat.v2"
     const val MIN_CHUNK = 32_768 // 32 KB min WS frame

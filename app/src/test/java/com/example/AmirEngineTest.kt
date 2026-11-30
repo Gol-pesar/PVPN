@@ -191,7 +191,7 @@ class AmirEngineTest {
         assertEquals("1.1.1.1", VpnProfile.DEFAULT_DNS)
         assertEquals(1500, com.example.vpn.TunBridge.TUN_MTU)
         assertEquals(65_536, AmirProtocol.CHUNK_SIZE)
-        assertEquals(4, AmirProtocol.WS_POOL_SIZE)
+        assertEquals(6, AmirProtocol.WS_POOL_SIZE)
         assertEquals(32_768, AmirProtocol.MIN_CHUNK)
         assertEquals(65_536, AmirProtocol.MAX_CHUNK)
         assertEquals(65_536, AmirProtocol.UPLOAD_CHUNK)
@@ -518,11 +518,11 @@ class AmirEngineTest {
 
     @Test
     fun `amir2ProxyScanner parses DoH IPv4 and IPv6 answers and matches updated AMIR2 tuning`() {
-        assertEquals(5, AmirProtocol.AMIR2_WS_POOL_SIZE)
+        assertEquals(8, AmirProtocol.AMIR2_WS_POOL_SIZE)
         assertEquals(5_000, AmirProtocol.AMIR2_CONNECT_TIMEOUT_MS)
         assertEquals(5_000, AmirProtocol.AMIR2_ACK_TIMEOUT_MS)
-        assertEquals(250L, AmirProtocol.AMIR2_POOL_WAIT_MS)
-        assertEquals(150L, AmirProtocol.AMIR2_POOL_RETRY_MS)
+        assertEquals(100L, AmirProtocol.AMIR2_POOL_WAIT_MS)
+        assertEquals(60L, AmirProtocol.AMIR2_POOL_RETRY_MS)
         assertEquals(1_200, AmirProtocol.AMIR2_TCP_PROBE_TIMEOUT_MS)
         assertEquals(1_200, com.example.vpn.Amir2ProxyScanner.TCP_PROBE_TIMEOUT_MS)
         assertEquals("chat.v2", AmirProtocol.AMIR2_SUBPROTOCOL)
@@ -706,18 +706,32 @@ class AmirEngineTest {
             mode = com.example.model.TunnelMode.VPN_AND_SOCKS5
         )
 
+        assertEquals(30, com.example.ui.components.LEOPARD_RUNNING_FRAMES)
+        assertEquals(3, com.example.ui.components.LeopardMood.entries.size)
+
+        // Offline ALWAYS puts the leopard to sleep — even if VPN state was still Connected/Connecting
         assertEquals(
             com.example.ui.components.LeopardMood.SLEEPING,
             com.example.ui.components.resolveLeopardMood(false, com.example.model.VpnState.Disconnected)
         )
         assertEquals(
+            com.example.ui.components.LeopardMood.SLEEPING,
+            com.example.ui.components.resolveLeopardMood(false, connecting)
+        )
+        assertEquals(
+            com.example.ui.components.LeopardMood.SLEEPING,
+            com.example.ui.components.resolveLeopardMood(false, connected)
+        )
+        // Online + not connected (including Connecting -> no crouch/leap before connect) -> SITTING
+        assertEquals(
             com.example.ui.components.LeopardMood.SITTING,
             com.example.ui.components.resolveLeopardMood(true, com.example.model.VpnState.Disconnected)
         )
         assertEquals(
-            com.example.ui.components.LeopardMood.CONNECTING,
+            com.example.ui.components.LeopardMood.SITTING,
             com.example.ui.components.resolveLeopardMood(true, connecting)
         )
+        // Online + Connected -> RUNNING
         assertEquals(
             com.example.ui.components.LeopardMood.RUNNING,
             com.example.ui.components.resolveLeopardMood(true, connected)

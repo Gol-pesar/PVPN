@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.StoredSettings
@@ -65,7 +66,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val connectivityManager =
         application.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    private val _isInternetAvailable = MutableStateFlow(checkInternetAvailable())
+    private val activePhysicalNetworks = HashSet<Network>()
+
+    private val _isInternetAvailable = MutableStateFlow(checkPhysicalInternetAvailable())
     val isInternetAvailable: StateFlow<Boolean> = _isInternetAvailable.asStateFlow()
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -117,39 +120,90 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         observeConnectionForAutoDiagnostics()
     }
 
-    private fun checkInternetAvailable(): Boolean {
-        val cm = connectivityManager ?: return true
+    private fun isPhysicalInternetCapabilities(caps: NetworkCapabilities?): Boolean {
+        if (caps == null) return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun checkPhysicalInternetAvailable(exclude: Network? = null): Boolean {
+        val cm = connectivityManager ?: return false
         return runCatching {
-            val active = cm.activeNetwork ?: return@runCatching false
-            val caps = cm.getNetworkCapabilities(active) ?: return@runCatching false
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) && (
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                )
+            val found = mutableListOf<Network>()
+            for (net in cm.allNetworks) {
+                if (net == exclude) continue
+                val caps = cm.getNetworkCapabilities(net)
+                if (isPhysicalInternetCapabilities(caps)) {
+                    found.add(net)
+                }
+            }
+            synchronized(activePhysicalNetworks) {
+                activePhysicalNetworks.clear()
+                activePhysicalNetworks.addAll(found)
+                activePhysicalNetworks.isNotEmpty()
+            }
         }.getOrDefault(false)
+    }
+
+    fun refreshInternetState() {
+        _isInternetAvailable.value = checkPhysicalInternetAvailable()
     }
 
     private fun registerNetworkMonitor() {
         val cm = connectivityManager ?: return
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                _isInternetAvailable.value = true
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                if (caps == null || isPhysicalInternetCapabilities(caps)) {
+                    val online = synchronized(activePhysicalNetworks) {
+                        activePhysicalNetworks.add(network)
+                        activePhysicalNetworks.isNotEmpty()
+                    }
+                    _isInternetAvailable.value = online
+                }
             }
 
             override fun onLost(network: Network) {
-                _isInternetAvailable.value = checkInternetAvailable()
+                synchronized(activePhysicalNetworks) {
+                    activePhysicalNetworks.remove(network)
+                }
+                _isInternetAvailable.value = checkPhysicalInternetAvailable(exclude = network)
+            }
+
+            override fun onUnavailable() {
+                synchronized(activePhysicalNetworks) {
+                    activePhysicalNetworks.clear()
+                }
+                _isInternetAvailable.value = false
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                _isInternetAvailable.value = checkInternetAvailable()
+                val online = synchronized(activePhysicalNetworks) {
+                    if (isPhysicalInternetCapabilities(networkCapabilities)) {
+                        activePhysicalNetworks.add(network)
+                    } else {
+                        activePhysicalNetworks.remove(network)
+                    }
+                    activePhysicalNetworks.isNotEmpty()
+                }
+                _isInternetAvailable.value = online
             }
         }
         runCatching {
-            cm.registerDefaultNetworkCallback(cb)
+            cm.registerNetworkCallback(request, cb)
             networkCallback = cb
         }
+        refreshInternetState()
     }
 
     override fun onCleared() {

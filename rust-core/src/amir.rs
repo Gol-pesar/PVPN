@@ -2,11 +2,12 @@ use hmac::{Hmac, Mac};
 use rand::{Rng, RngCore};
 use rustls::pki_types::ServerName;
 use sha2::Sha256;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::io::AsRawFd;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf, ReadHalf, WriteHalf};
@@ -27,16 +28,17 @@ pub const DEFAULT_CLEAN_IPS: &[&str] = &[
 ];
 pub const DEFAULT_SUBPROTOS: &[&str] = &["chat.v2", "chat", "superchat", "echo"];
 pub const CHUNK_SIZE: usize = 65_536; // 64 KB
-pub const WS_POOL_SIZE: usize = 4;
-pub const AMIR2_WS_POOL_SIZE: usize = 5;
+pub const WS_POOL_SIZE: usize = 6;
+pub const AMIR2_WS_POOL_SIZE: usize = 8;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 pub const AMIR2_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const ACK_TIMEOUT: Duration = Duration::from_secs(6);
 pub const AMIR2_ACK_TIMEOUT: Duration = Duration::from_secs(5);
-pub const POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(400);
-pub const AMIR2_POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(250);
-pub const POOL_RETRY_BACKOFF: Duration = Duration::from_millis(200);
-pub const AMIR2_POOL_RETRY_BACKOFF: Duration = Duration::from_millis(150);
+pub const POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(120);
+pub const AMIR2_POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
+pub const POOL_RETRY_BACKOFF: Duration = Duration::from_millis(80);
+pub const AMIR2_POOL_RETRY_BACKOFF: Duration = Duration::from_millis(60);
+pub const WORKER_DNS_CACHE_TTL: Duration = Duration::from_secs(60);
 pub const AMIR2_SUBPROTO: &str = "chat.v2";
 
 #[derive(Clone, Debug)]
@@ -678,6 +680,8 @@ impl WsPool {
 
 pub struct AmirDialer {
     tls_config: Arc<rustls::ClientConfig>,
+    dns_cache: StdMutex<HashMap<(String, u16), (Vec<SocketAddr>, Instant)>>,
+    clean_ip_rtt_ms: StdMutex<HashMap<IpAddr, u64>>,
 }
 
 impl AmirDialer {
@@ -691,7 +695,72 @@ impl AmirDialer {
         tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];
         Self {
             tls_config: Arc::new(tls_config),
+            dns_cache: StdMutex::new(HashMap::new()),
+            clean_ip_rtt_ms: StdMutex::new(HashMap::new()),
         }
+    }
+
+    fn order_clean_ips(&self, clean_ips: &[IpAddr]) -> Vec<IpAddr> {
+        if clean_ips.len() <= 1 {
+            return clean_ips.to_vec();
+        }
+        let scores = self.clean_ip_rtt_ms.lock().unwrap();
+        let mut scored: Vec<(IpAddr, u64)> = clean_ips
+            .iter()
+            .map(|&ip| (ip, scores.get(&ip).copied().unwrap_or(200)))
+            .collect();
+        drop(scores);
+        scored.sort_by_key(|&(_, ms)| ms);
+        // 80% stick with the lowest-RTT Clean IP; 20% probe another candidate to adapt to network shifts
+        let mut rng = rand::thread_rng();
+        if rng.gen_range(0..5) == 0 && scored.len() > 1 {
+            let pick = rng.gen_range(1..scored.len());
+            scored.swap(0, pick);
+        }
+        scored.into_iter().map(|(ip, _)| ip).collect()
+    }
+
+    fn record_clean_ip_rtt(&self, ip: IpAddr, rtt_ms: u64) {
+        let mut scores = self.clean_ip_rtt_ms.lock().unwrap();
+        let next = match scores.get(&ip).copied() {
+            Some(prev) => (prev * 3 + rtt_ms) / 4,
+            None => rtt_ms,
+        };
+        scores.insert(ip, next.max(1));
+    }
+
+    fn penalize_clean_ip(&self, ip: IpAddr) {
+        let mut scores = self.clean_ip_rtt_ms.lock().unwrap();
+        let prev = scores.get(&ip).copied().unwrap_or(200);
+        scores.insert(ip, prev.saturating_add(1_500).min(10_000));
+    }
+
+    async fn resolve_worker_addrs(&self, host: &str, port: u16, timeout: Duration) -> Result<Vec<SocketAddr>, String> {
+        let cache_key = (host.to_string(), port);
+        {
+            let cache = self.dns_cache.lock().unwrap();
+            if let Some((addrs, expires)) = cache.get(&cache_key) {
+                if Instant::now() < *expires && !addrs.is_empty() {
+                    return Ok(addrs.clone());
+                }
+            }
+        }
+        let addrs: Vec<SocketAddr> = tokio::time::timeout(
+            timeout,
+            tokio::net::lookup_host((host, port)),
+        )
+        .await
+        .map_err(|_| "DNS resolve timeout for worker host".to_string())?
+        .map_err(|e| format!("Worker DNS failed: {e}"))?
+        .collect();
+        if !addrs.is_empty() {
+            let mut cache = self.dns_cache.lock().unwrap();
+            if cache.len() > 64 {
+                cache.clear();
+            }
+            cache.insert(cache_key, (addrs.clone(), Instant::now() + WORKER_DNS_CACHE_TTL));
+        }
+        Ok(addrs)
     }
 
     async fn connect_protected_tcp(addr: SocketAddr) -> std::io::Result<TcpStream> {
@@ -835,32 +904,34 @@ impl AmirDialer {
         if cfg.use_clean_ip {
             let clean_ips = cfg.clean_ips();
             if !clean_ips.is_empty() {
-                let ip = {
-                    let mut rng = rand::thread_rng();
-                    clean_ips[rng.gen_range(0..clean_ips.len())]
-                };
-                let addr = SocketAddr::new(ip, port);
-                match tokio::time::timeout(
-                    connect_timeout,
-                    self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
-                )
-                .await
-                {
-                    Ok(Ok(pair)) => return Ok(pair),
-                    Ok(Err(e)) => clean_err = Some(e),
-                    Err(_) => clean_err = Some("Clean IP timeout".to_string()),
+                let ordered = self.order_clean_ips(&clean_ips);
+                for ip in ordered.into_iter().take(2) {
+                    let addr = SocketAddr::new(ip, port);
+                    let dial_start = Instant::now();
+                    match tokio::time::timeout(
+                        connect_timeout,
+                        self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
+                    )
+                    .await
+                    {
+                        Ok(Ok(pair)) => {
+                            self.record_clean_ip_rtt(ip, dial_start.elapsed().as_millis() as u64);
+                            return Ok(pair);
+                        }
+                        Ok(Err(e)) => {
+                            self.penalize_clean_ip(ip);
+                            clean_err = Some(e);
+                        }
+                        Err(_) => {
+                            self.penalize_clean_ip(ip);
+                            clean_err = Some("Clean IP timeout".to_string());
+                        }
+                    }
                 }
             }
         }
 
-        let addrs: Vec<SocketAddr> = tokio::time::timeout(
-            connect_timeout,
-            tokio::net::lookup_host((host.as_str(), port)),
-        )
-        .await
-        .map_err(|_| "DNS resolve timeout for worker host".to_string())?
-        .map_err(|e| format!("Worker DNS failed: {e}"))?
-        .collect();
+        let addrs = self.resolve_worker_addrs(&host, port, connect_timeout).await?;
 
         let mut last_err = clean_err.unwrap_or_else(|| "No addresses resolved for worker".to_string());
         for addr in addrs {
@@ -878,16 +949,19 @@ impl AmirDialer {
         Err(last_err)
     }
 
-    async fn handshake_amir(
+    async fn handshake_amir_with_payload(
         raw_ws: RawWsStream,
         cfg: &AmirConfig,
         target_host: &str,
         target_port: u16,
-    ) -> Result<AmirSession, String> {
+        initial_payload: &[u8],
+    ) -> Result<(AmirSession, bool), String> {
         let (reader_half, writer_arc) = raw_ws;
         let secret = cfg.uuid.trim();
+        let piggyback = cfg.is_amir2 && !initial_payload.is_empty() && initial_payload.len() <= CHUNK_SIZE;
         let (init, key) = if cfg.is_amir2 {
-            build_init_v2(secret, target_host, target_port, &cfg.proxy_ip, &[])
+            let early = if piggyback { initial_payload } else { &[] };
+            build_init_v2(secret, target_host, target_port, &cfg.proxy_ip, early)
         } else {
             build_init(secret, target_host, target_port)
         };
@@ -919,7 +993,31 @@ impl AmirDialer {
             return Err("Invalid AMIR HMAC ACK".to_string());
         }
 
-        Ok(AmirSession { reader, writer })
+        Ok((AmirSession { reader, writer }, piggyback))
+    }
+
+    pub async fn open_tunnel_with_pool_and_payload(
+        &self,
+        pool: Option<&WsPool>,
+        cfg: &AmirConfig,
+        target_host: &str,
+        target_port: u16,
+        initial_payload: &[u8],
+    ) -> Result<(AmirSession, bool), String> {
+        if let Some(p) = pool {
+            let (raw_ws, from_pool) = p.acquire().await?;
+            match Self::handshake_amir_with_payload(raw_ws, cfg, target_host, target_port, initial_payload).await {
+                Ok(sess) => return Ok(sess),
+                Err(err) if from_pool => {
+                    // Pooled WS may have gone stale at Cloudflare edge — transparently redial once
+                    let fresh = self.ws_connect(cfg).await.map_err(|_| err)?;
+                    return Self::handshake_amir_with_payload(fresh, cfg, target_host, target_port, initial_payload).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        let raw_ws = self.ws_connect(cfg).await?;
+        Self::handshake_amir_with_payload(raw_ws, cfg, target_host, target_port, initial_payload).await
     }
 
     pub async fn open_tunnel_with_pool(
@@ -929,20 +1027,10 @@ impl AmirDialer {
         target_host: &str,
         target_port: u16,
     ) -> Result<AmirSession, String> {
-        if let Some(p) = pool {
-            let (raw_ws, from_pool) = p.acquire().await?;
-            match Self::handshake_amir(raw_ws, cfg, target_host, target_port).await {
-                Ok(sess) => return Ok(sess),
-                Err(err) if from_pool => {
-                    // Pooled WS may have gone stale at Cloudflare edge — transparently redial once
-                    let fresh = self.ws_connect(cfg).await.map_err(|_| err)?;
-                    return Self::handshake_amir(fresh, cfg, target_host, target_port).await;
-                }
-                Err(err) => return Err(err),
-            }
-        }
-        let raw_ws = self.ws_connect(cfg).await?;
-        Self::handshake_amir(raw_ws, cfg, target_host, target_port).await
+        let (sess, _) = self
+            .open_tunnel_with_pool_and_payload(pool, cfg, target_host, target_port, &[])
+            .await?;
+        Ok(sess)
     }
 
     pub async fn open_tunnel(

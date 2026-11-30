@@ -58,6 +58,8 @@ object TunnelDiagnostics {
         }.socketFactory
     }
 
+    private val probeDialer: DirectAmirDialer by lazy { DirectAmirDialer() }
+
     fun routeCacheKey(profile: VpnProfile?): String {
         if (profile == null) return "none"
         return "${profile.id}|${profile.protocol.id}|${profile.proxyIp.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
@@ -253,10 +255,9 @@ object TunnelDiagnostics {
 
     /**
      * Real Delay test via HTTPS GET https://www.gstatic.com/generate_204.
-     * - If [connectedSocksPort] is provided (live connected VPN), probes through the active
-     *   local SOCKS5 tunnel so it measures the exact running Rust/Kotlin tunnel.
-     * - Otherwise opens a fresh encrypted AMIR/AMIR2 tunnel to www.gstatic.com:443 and probes
-     *   over TLS, validating HTTP 204/200 without waiting for TCP FIN.
+     * - Measures the exact 1-RTT HTTPS request -> HTTP 204 response latency over the established
+     *   TLS tunnel (consistent across connected SOCKS5 and disconnected DirectAmir probes,
+     *   without inflating the reading by cold TCP/SOCKS5/TLS setup handshakes).
      */
     fun measureRealDelay(
         profile: VpnProfile,
@@ -265,30 +266,27 @@ object TunnelDiagnostics {
     ): Result<com.example.model.PingResult> {
         return runCatching {
             if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
-                val startNs = System.nanoTime()
                 val socksSocket = openSocks5TunnelSocket(
                     socksPort = connectedSocksPort,
                     targetHost = REAL_DELAY_HOST,
                     targetPort = REAL_DELAY_PORT,
                     timeoutMs = timeoutMs
                 )
-                performHttps204Probe(
+                val rttMs = performHttps204Probe(
                     tunnelSocket = socksSocket,
                     targetHost = REAL_DELAY_HOST,
                     targetPort = REAL_DELAY_PORT,
                     path = REAL_DELAY_PATH,
                     timeoutMs = timeoutMs
                 )
-                val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 val routeLabel = buildRouteLabel(profile)
                 com.example.model.PingResult(
-                    latencyMs = elapsedMs,
+                    latencyMs = rttMs,
                     viaCleanIp = profile.useCleanIp && profile.cleanIpList.isNotEmpty(),
                     endpoint = routeLabel
                 )
             } else {
-                val dialer = DirectAmirDialer()
-                val session = dialer.openTunnel(
+                val session = probeDialer.openTunnel(
                     profile = profile,
                     targetHost = REAL_DELAY_HOST,
                     targetPort = REAL_DELAY_PORT,
@@ -297,7 +295,7 @@ object TunnelDiagnostics {
                 )
                 val viaClean = session.viaCleanIp
                 val route = session.routeLabel
-                val elapsedMs = measureHttps204OverSession(
+                val rttMs = measureHttps204OverSession(
                     session = session,
                     targetHost = REAL_DELAY_HOST,
                     targetPort = REAL_DELAY_PORT,
@@ -305,7 +303,7 @@ object TunnelDiagnostics {
                     timeoutMs = timeoutMs
                 )
                 com.example.model.PingResult(
-                    latencyMs = elapsedMs,
+                    latencyMs = rttMs,
                     viaCleanIp = viaClean,
                     endpoint = route
                 )
@@ -394,7 +392,6 @@ object TunnelDiagnostics {
             clientSocket.tcpNoDelay = true
             clientSocket.connect(InetSocketAddress("127.0.0.1", localPort), timeoutMs)
             clientSocket.soTimeout = timeoutMs
-            val startNs = System.nanoTime()
             performHttps204Probe(
                 tunnelSocket = clientSocket,
                 targetHost = targetHost,
@@ -402,7 +399,6 @@ object TunnelDiagnostics {
                 path = path,
                 timeoutMs = timeoutMs
             )
-            ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
         } finally {
             runCatching { acceptedSocket?.close() }
             session.close()
@@ -417,7 +413,7 @@ object TunnelDiagnostics {
         targetPort: Int,
         path: String,
         timeoutMs: Int
-    ): Int {
+    ): Long {
         val cleanHost = targetHost.trim().trimEnd('.')
         val sslSocket = try {
             sslSocketFactory.createSocket(tunnelSocket, cleanHost, targetPort, true) as SSLSocket
@@ -450,18 +446,22 @@ object TunnelDiagnostics {
                     "Connection: close\r\n\r\n"
                 ).toByteArray(Charsets.US_ASCII)
             val out = tls.getOutputStream()
+            val input = tls.getInputStream()
+
+            val rttStartNs = System.nanoTime()
             out.write(httpReq)
             out.flush()
 
-            val input = tls.getInputStream()
             val statusLine = readFirstAsciiLine(input)
                 ?: throw IOException("Empty response from https://$cleanHost$path")
+            val rttMs = ((System.nanoTime() - rttStartNs) / 1_000_000L).coerceAtLeast(1L)
+
             val code = parseHttpStatusCode(statusLine)
                 ?: throw IOException("Invalid HTTP status: ${statusLine.take(40)}")
             if (code != 204 && code != 200) {
                 throw IOException("HTTP $code from https://$cleanHost$path")
             }
-            code
+            rttMs
         }
     }
 
