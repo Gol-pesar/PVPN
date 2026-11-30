@@ -658,4 +658,24 @@ class AmirEngineTest {
         assertEquals(0x12, patched[0].toInt() and 0xFF)
         assertEquals(0x34, patched[1].toInt() and 0xFF)
     }
+
+    @Test
+    fun `amir2ProxyScanner sanitizes domains, filters poisoned and NAT64 IPs, and builds valid DNS A queries`() {
+        assertEquals(
+            "bpb.yousef.isegaro.com",
+            com.example.vpn.Amir2ProxyScanner.sanitizeDomainInput("  HTTPS://Bpb.yousef.isegaro.com:443/path?x=1  ")
+        )
+        assertTrue(com.example.vpn.Amir2ProxyScanner.isUsablePublicIp("104.16.132.229"))
+        assertTrue(com.example.vpn.Amir2ProxyScanner.isUsablePublicIp("2606:4700::1111"))
+        assertFalse(com.example.vpn.Amir2ProxyScanner.isUsablePublicIp("10.10.34.35"))
+        assertFalse(com.example.vpn.Amir2ProxyScanner.isUsablePublicIp("192.168.1.1"))
+        assertFalse(com.example.vpn.Amir2ProxyScanner.isUsablePublicIp("64:ff9b::104.16.132.229"))
+        assertFalse(com.example.vpn.Amir2ProxyScanner.isUsablePublicIp("fe80::1"))
+
+        val dnsQuery = com.example.vpn.Amir2ProxyScanner.buildDnsAQuery("bpb.yousef.isegaro.com")
+        val parsed = PacketCodec.parseDnsQuestion(dnsQuery)
+        assertNotNull(parsed)
+        assertEquals("bpb.yousef.isegaro.com", parsed!!.qName)
+        assertEquals(1, parsed.qType)
+    }
 }

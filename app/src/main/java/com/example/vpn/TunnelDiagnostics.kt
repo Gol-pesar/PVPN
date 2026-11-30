@@ -279,7 +279,7 @@ object TunnelDiagnostics {
         }
     }
 
-    private fun openSocks5TunnelSocket(
+    internal fun openSocks5TunnelSocket(
         socksPort: Int,
         targetHost: String,
         targetPort: Int,
@@ -333,12 +333,13 @@ object TunnelDiagnostics {
         }
     }
 
-    private fun performTlsHttpGet(
+    internal fun performTlsHttpGet(
         tunnelSocket: Socket,
         targetHost: String,
         targetPort: Int,
         path: String,
-        timeoutMs: Int
+        timeoutMs: Int,
+        accept: String = "text/plain"
     ): String {
         val sslSocket = sslSocketFactory.createSocket(tunnelSocket, targetHost, targetPort, true) as SSLSocket
         return sslSocket.use { tls ->
@@ -363,7 +364,7 @@ object TunnelDiagnostics {
                 "GET $path HTTP/1.1\r\n" +
                     "Host: $cleanHost\r\n" +
                     "User-Agent: PalaNG/2.0\r\n" +
-                    "Accept: text/plain\r\n" +
+                    "Accept: $accept\r\n" +
                     "Accept-Encoding: identity\r\n" +
                     "Connection: close\r\n\r\n"
                 ).toByteArray(Charsets.US_ASCII)
@@ -374,7 +375,7 @@ object TunnelDiagnostics {
             val input = tls.getInputStream()
             val baos = ByteArrayOutputStream(2048)
             val buf = ByteArray(4096)
-            while (baos.size() < 32_768) {
+            while (baos.size() < 65_536) {
                 val n = try {
                     input.read(buf)
                 } catch (_: IOException) {
@@ -387,15 +388,16 @@ object TunnelDiagnostics {
         }
     }
 
-    private fun httpsGetViaLocalSocks5(
+    internal fun httpsGetViaLocalSocks5(
         socksPort: Int,
         targetHost: String,
         targetPort: Int,
         path: String,
-        timeoutMs: Int
+        timeoutMs: Int,
+        accept: String = "text/plain"
     ): String {
         val rawSocket = openSocks5TunnelSocket(socksPort, targetHost, targetPort, timeoutMs)
-        return performTlsHttpGet(rawSocket, targetHost, targetPort, path, timeoutMs)
+        return performTlsHttpGet(rawSocket, targetHost, targetPort, path, timeoutMs, accept)
     }
 
     private fun httpsGetViaDirectAmir(
@@ -482,7 +484,7 @@ object TunnelDiagnostics {
         }
     }
 
-    private fun httpGetViaLocalSocks5(
+    internal fun httpGetViaLocalSocks5(
         socksPort: Int,
         targetHost: String,
         targetPort: Int,

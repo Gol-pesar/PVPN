@@ -92,9 +92,14 @@ fun Amir2ProxyPickerDialog(
             isScanning = true
             selectedCountry = null
             rankedIps = emptyList()
-            countries = Amir2ProxyScanner.discoverCountryGroups(target)
-            hasScannedOnce = true
-            isScanning = false
+            try {
+                countries = Amir2ProxyScanner.discoverCountryGroups(target)
+            } catch (_: Exception) {
+                countries = emptyList()
+            } finally {
+                hasScannedOnce = true
+                isScanning = false
+            }
         }
     }
 
@@ -331,8 +336,13 @@ fun Amir2ProxyPickerDialog(
                                         selectedCountry = grp
                                         scope.launch {
                                             isTestingSpeed = true
-                                            rankedIps = Amir2ProxyScanner.rankIpsByTcpSpeed(grp.ips)
-                                            isTestingSpeed = false
+                                            try {
+                                                rankedIps = Amir2ProxyScanner.rankIpsByTcpSpeed(grp.ips)
+                                            } catch (_: Exception) {
+                                                rankedIps = grp.ips.map { Amir2ProxyProbe(it, null) }
+                                            } finally {
+                                                isTestingSpeed = false
+                                            }
                                         }
                                     },
                                     shape = RoundedCornerShape(12.dp),
