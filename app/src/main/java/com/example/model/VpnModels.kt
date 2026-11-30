@@ -163,7 +163,9 @@ data class GeoLocationInfo(
     val countryNameFa: String,
     val flagEmoji: String,
     val city: String = "",
-    val ip: String = ""
+    val ip: String = "",
+    val colo: String = "",
+    val secondary: GeoLocationInfo? = null
 ) {
     fun displayCountry(lang: AppLang): String =
         if (lang == AppLang.FA) countryNameFa.ifBlank { countryNameEn } else countryNameEn.ifBlank { countryNameFa }

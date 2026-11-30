@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -763,114 +765,238 @@ private fun GeoLocationCard(
         colors = CardDefaults.cardColors(containerColor = cardBg),
         border = BorderStroke(1.dp, cardBorder)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Country Flag Emoji Badge
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (geoLocation != null) {
-                    Text(
-                        text = geoLocation.flagEmoji,
-                        fontSize = 24.sp
-                    )
-                } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Public,
                         contentDescription = strings.geoLocationTitle,
                         tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
+                    Text(
+                        text = strings.geoLocationTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                // Globe Icon Action Button (48dp touch target)
+                FilledTonalIconButton(
+                    onClick = onTestGeo,
+                    enabled = canTest && !isTestingGeo,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("geo_location_test_button")
+                ) {
+                    if (isTestingGeo) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Public,
+                            contentDescription = strings.geoTestButtonDesc,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text(
-                    text = strings.geoLocationTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                when {
-                    isTestingGeo -> {
-                        Text(
-                            text = strings.geoTesting,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    geoLocation != null -> {
-                        Text(
-                            text = "${geoLocation.flagEmoji} ${geoLocation.displayCountry(lang)}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val meta = buildString {
-                            if (geoLocation.city.isNotBlank()) append(geoLocation.city)
-                            if (geoLocation.ip.isNotBlank()) {
-                                if (isNotEmpty()) append(" • ")
-                                append(geoLocation.ip)
+            when {
+                isTestingGeo && geoLocation == null -> {
+                    Text(
+                        text = strings.geoTesting,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                geoLocation != null -> {
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val sideBySide = maxWidth >= 320.dp
+                        if (sideBySide) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GeoHopPill(
+                                    label = strings.geoPrimaryLabel,
+                                    info = geoLocation,
+                                    lang = lang,
+                                    fallbackText = strings.geoUnavailable,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("geo_primary_node")
+                                )
+                                GeoHopArrowBadge(
+                                    icon = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = strings.geoArrowDesc
+                                )
+                                GeoHopPill(
+                                    label = strings.geoCloudflareLabel,
+                                    info = geoLocation.secondary,
+                                    lang = lang,
+                                    fallbackText = if (isTestingGeo) strings.geoTesting else strings.geoUnavailable,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("geo_secondary_node")
+                                )
                             }
-                        }
-                        if (meta.isNotEmpty()) {
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = meta,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GeoHopPill(
+                                    label = strings.geoPrimaryLabel,
+                                    info = geoLocation,
+                                    lang = lang,
+                                    fallbackText = strings.geoUnavailable,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("geo_primary_node")
+                                )
+                                GeoHopArrowBadge(
+                                    icon = Icons.Filled.ArrowDownward,
+                                    contentDescription = strings.geoArrowDesc
+                                )
+                                GeoHopPill(
+                                    label = strings.geoCloudflareLabel,
+                                    info = geoLocation.secondary,
+                                    lang = lang,
+                                    fallbackText = if (isTestingGeo) strings.geoTesting else strings.geoUnavailable,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("geo_secondary_node")
                                 )
                             }
                         }
                     }
-                    geoError != null -> {
-                        Text(
-                            text = strings.geoFailed,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = errorAccent
-                        )
+                }
+                geoError != null -> {
+                    Text(
+                        text = strings.geoFailed,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = errorAccent
+                    )
+                }
+                else -> {
+                    Text(
+                        text = strings.geoTapToTest,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeoHopArrowBadge(
+    icon: ImageVector,
+    contentDescription: String
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .size(32.dp)
+            .testTag("geo_hop_arrow")
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun GeoHopPill(
+    label: String,
+    info: GeoLocationInfo?,
+    lang: AppLang,
+    fallbackText: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.secondary
+            )
+            if (info != null) {
+                Text(
+                    text = "${info.flagEmoji} ${info.displayCountry(lang)}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                val detailMeta = buildString {
+                    if (info.city.isNotBlank()) append(info.city)
+                    if (info.colo.isNotBlank()) {
+                        if (isNotEmpty()) append(" • ")
+                        append(info.colo)
                     }
-                    else -> {
+                }
+                if (detailMeta.isNotEmpty()) {
+                    Text(
+                        text = detailMeta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (info.ip.isNotBlank()) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Text(
-                            text = strings.geoTapToTest,
-                            style = MaterialTheme.typography.bodySmall,
+                            text = info.ip,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            }
-
-            // Globe Icon Action Button (48dp touch target)
-            FilledTonalIconButton(
-                onClick = onTestGeo,
-                enabled = canTest && !isTestingGeo,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("geo_location_test_button")
-            ) {
-                if (isTestingGeo) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.Public,
-                        contentDescription = strings.geoTestButtonDesc,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+            } else {
+                Text(
+                    text = fallbackText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

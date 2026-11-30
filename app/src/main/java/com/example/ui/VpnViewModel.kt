@@ -144,17 +144,23 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repo.deleteProfile(profileId) }
     }
 
-    fun setActiveProfileUseCleanIp(useCleanIp: Boolean) {
+    fun setActiveProfileUseCleanIp(useCleanIp: Boolean, onSaved: () -> Unit = {}) {
         val active = settings.value.activeProfile ?: return
         viewModelScope.launch {
             repo.setProfileUseCleanIp(active.id, useCleanIp)
+            onSaved()
         }
     }
 
-    fun setActiveProfileProxyIp(proxyIp: String, proxyDomain: String? = null) {
+    fun setActiveProfileProxyIp(
+        proxyIp: String,
+        proxyDomain: String? = null,
+        onSaved: () -> Unit = {}
+    ) {
         val active = settings.value.activeProfile ?: return
         viewModelScope.launch {
             repo.setProfileProxyIp(active.id, proxyIp, proxyDomain)
+            onSaved()
         }
     }
 
@@ -333,11 +339,15 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     _geoLocation.value = info
                     _geoError.value = null
                     val cityPart = if (info.city.isNotBlank()) ", ${info.city}" else ""
+                    val secondaryPart = info.secondary?.let { sec ->
+                        val coloTag = if (sec.colo.isNotBlank()) " [${sec.colo}]" else ""
+                        " -> ${sec.flagEmoji} ${sec.countryNameEn}$coloTag (${sec.ip})"
+                    }.orEmpty()
                     val prefix = if (outcome.fromCache) "Cache hit (IP unchanged): " else ""
                     VpnStateStore.log(
                         LogLevel.SUCCESS,
                         "GEO",
-                        "$prefix${info.flagEmoji} ${info.countryNameEn}$cityPart (${info.ip})"
+                        "$prefix${info.flagEmoji} ${info.countryNameEn}$cityPart (${info.ip})$secondaryPart"
                     )
                 },
                 onFailure = { err ->

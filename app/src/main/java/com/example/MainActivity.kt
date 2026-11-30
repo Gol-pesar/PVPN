@@ -103,7 +103,6 @@ import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.LeopardBackdrop
 import com.example.ui.theme.PalangTheme
 import com.example.vpn.WorkerVpnService
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -158,6 +157,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var batteryExempt by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
+    var pendingConnectAfterNotif by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
     var exportQrProfile by remember { mutableStateOf<VpnProfile?>(null) }
     var showPerAppDialog by remember { mutableStateOf(false) }
@@ -177,7 +177,13 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
 
     val startServiceNow: () -> Unit = {
         val intent = WorkerVpnService.createConnectIntent(context, settings.tunnelMode)
-        ContextCompat.startForegroundService(context, intent)
+        runCatching {
+            ContextCompat.startForegroundService(context, intent)
+        }.onFailure { err ->
+            uiScope.launch {
+                snackbar.showSnackbar(err.message ?: strings.statusError)
+            }
+        }
     }
 
     val vpnPermLauncher = rememberLauncherForActivityResult(
@@ -188,10 +194,28 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
         }
     }
 
+    val proceedToVpnConnect: () -> Unit = {
+        if (settings.tunnelMode == TunnelMode.VPN_AND_SOCKS5) {
+            val prepare = runCatching { VpnService.prepare(context) }.getOrNull()
+            if (prepare != null) {
+                runCatching { vpnPermLauncher.launch(prepare) }.onFailure { err ->
+                    uiScope.launch { snackbar.showSnackbar(err.message ?: strings.statusError) }
+                }
+            } else {
+                startServiceNow()
+            }
+        } else {
+            startServiceNow()
+        }
+    }
+
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { _ ->
-        // Proceed regardless of notification permission
+        if (pendingConnectAfterNotif) {
+            pendingConnectAfterNotif = false
+            proceedToVpnConnect()
+        }
     }
 
     val batteryLauncher = rememberLauncherForActivityResult(
@@ -202,28 +226,27 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
 
     val onToggleConnect: () -> Unit = {
         if (vpnState is VpnState.Connected || vpnState is VpnState.Connecting) {
-            context.startService(WorkerVpnService.createDisconnectIntent(context))
+            runCatching {
+                context.startService(WorkerVpnService.createDisconnectIntent(context))
+            }
         } else if (settings.activeProfile == null) {
             selectedTab = 1
             uiScope.launch { snackbar.showSnackbar(strings.noConfigBody) }
-        } else if (!batteryExempt) {
-            runCatching { batteryLauncher.launch(buildBatteryExemptionIntent(context)) }
         } else {
+            // Sequence POST_NOTIFICATIONS before VpnService.prepare() so dialogs never collide on Android 13-16
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
             ) {
-                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (settings.tunnelMode == TunnelMode.VPN_AND_SOCKS5) {
-                val prepare = VpnService.prepare(context)
-                if (prepare != null) {
-                    vpnPermLauncher.launch(prepare)
-                } else {
-                    startServiceNow()
+                pendingConnectAfterNotif = true
+                runCatching {
+                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }.onFailure {
+                    pendingConnectAfterNotif = false
+                    proceedToVpnConnect()
                 }
             } else {
-                startServiceNow()
+                proceedToVpnConnect()
             }
         }
     }
@@ -377,12 +400,9 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 onToggleConnect = onToggleConnect,
                                 onSelectMode = { vm.setTunnelMode(it) },
                                 onToggleUseCleanIp = { enabled ->
-                                    vm.setActiveProfileUseCleanIp(enabled)
-                                    if (vpnState is VpnState.Connected) {
-                                        uiScope.launch {
-                                            delay(200L)
-                                            startServiceNow()
-                                        }
+                                    val wasConnected = vpnState is VpnState.Connected
+                                    vm.setActiveProfileUseCleanIp(enabled) {
+                                        if (wasConnected) startServiceNow()
                                     }
                                 },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
@@ -479,12 +499,9 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                     currentProxyIp = active.proxyIp,
                     onSelectProxy = { proxyIp, domain ->
                         showHomeAmir2Picker = false
-                        vm.setActiveProfileProxyIp(proxyIp, domain)
-                        if (vpnState is VpnState.Connected) {
-                            uiScope.launch {
-                                delay(200L)
-                                startServiceNow()
-                            }
+                        val wasConnected = vpnState is VpnState.Connected
+                        vm.setActiveProfileProxyIp(proxyIp, domain) {
+                            if (wasConnected) startServiceNow()
                         }
                     },
                     onDismiss = { showHomeAmir2Picker = false }

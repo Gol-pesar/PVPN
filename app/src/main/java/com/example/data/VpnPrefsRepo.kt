@@ -191,13 +191,17 @@ class VpnPrefsRepo(private val context: Context) {
         return root.toString()
     }
 
-    private fun encodeGeoInfo(info: GeoLocationInfo): JSONObject = JSONObject().apply {
+    private fun encodeGeoInfo(info: GeoLocationInfo, depth: Int = 0): JSONObject = JSONObject().apply {
         put("countryCode", info.countryCode)
         put("countryNameEn", info.countryNameEn)
         put("countryNameFa", info.countryNameFa)
         put("flagEmoji", info.flagEmoji)
         put("city", info.city)
         put("ip", info.ip)
+        if (info.colo.isNotBlank()) put("colo", info.colo)
+        if (depth == 0 && info.secondary != null) {
+            put("secondary", encodeGeoInfo(info.secondary, depth + 1))
+        }
     }
 
     private fun decodeGeoCache(raw: String?): GeoCacheState {
@@ -227,16 +231,23 @@ class VpnPrefsRepo(private val context: Context) {
         }.getOrDefault(GeoCacheState())
     }
 
-    private fun decodeGeoInfo(obj: JSONObject): GeoLocationInfo? {
+    private fun decodeGeoInfo(obj: JSONObject, depth: Int = 0): GeoLocationInfo? {
         val code = obj.optString("countryCode").trim()
         if (code.length != 2) return null
+        val secondary = if (depth == 0) {
+            obj.optJSONObject("secondary")?.let { decodeGeoInfo(it, depth + 1) }
+        } else {
+            null
+        }
         return GeoLocationInfo(
             countryCode = code,
             countryNameEn = obj.optString("countryNameEn").trim(),
             countryNameFa = obj.optString("countryNameFa").trim(),
             flagEmoji = obj.optString("flagEmoji").ifBlank { "🌐" },
             city = obj.optString("city").trim(),
-            ip = obj.optString("ip").trim()
+            ip = obj.optString("ip").trim(),
+            colo = obj.optString("colo").trim(),
+            secondary = secondary
         )
     }
 

@@ -554,4 +554,108 @@ class AmirEngineTest {
         }
         assertEquals(com.example.model.AppColorTheme.PUMPKIN, com.example.data.StoredSettings().colorTheme)
     }
+
+    @Test
+    fun `tunnelDiagnostics parses cloudflare trace and merges dual IP locations with cache`() {
+        val traceRaw = """
+            fl=21f45
+            h=cloudflare.com
+            ip=2a09:bac5:1234::1
+            ts=1732940000.123
+            visit_scheme=https
+            uag=PalaNG/2.0
+            colo=FRA
+            sliver=none
+            http=http/1.1
+            loc=DE
+            tls=TLSv1.3
+            sni=plaintext
+            warp=off
+        """.trimIndent()
+
+        val cf = com.example.vpn.TunnelDiagnostics.parseCloudflareTrace(traceRaw)
+        assertNotNull(cf)
+        assertEquals("DE", cf!!.countryCode)
+        assertEquals("🇩🇪", cf.flagEmoji)
+        assertEquals("آلمان", cf.displayCountry(com.example.model.AppLang.FA))
+        assertEquals("FRA", cf.colo)
+        assertEquals("2a09:bac5:1234::1", cf.ip)
+
+        // Chunked HTTP body decoding
+        val chunkedHttp = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+            "11\r\nip=1.2.3.4\nloc=NL\r\n0\r\n\r\n"
+        val decodedBody = com.example.vpn.TunnelDiagnostics.extractDecodedHttpBody(chunkedHttp)
+        val cfChunked = com.example.vpn.TunnelDiagnostics.parseCloudflareTrace(decodedBody)
+        assertNotNull(cfChunked)
+        assertEquals("1.2.3.4", cfChunked!!.ip)
+        assertEquals("NL", cfChunked.countryCode)
+
+        // Dual cache flow: both Primary + Cloudflare Trace cached together and served from cache on repeat
+        var cache = com.example.model.GeoCacheState()
+        var primaryCalls = 0
+        var traceCalls = 0
+        val primary = com.example.model.GeoLocationInfo(
+            countryCode = "US",
+            countryNameEn = "United States",
+            countryNameFa = "آمریکا",
+            flagEmoji = "🇺🇸",
+            city = "Ashburn",
+            ip = "198.51.100.10"
+        )
+
+        val first = com.example.vpn.TunnelDiagnostics.resolveWithProviders(
+            routeKey = "dual-route",
+            cache = cache,
+            fetchExitIp = { Result.success("198.51.100.10") },
+            fetchFullGeo = { primaryCalls++; Result.success(primary) },
+            fetchSecondaryTrace = { traceCalls++; Result.success(cf) },
+            onCacheUpdated = { cache = it }
+        ).getOrThrow()
+        assertFalse(first.fromCache)
+        assertEquals("US", first.info.countryCode)
+        val firstSecondary = first.info.secondary
+        assertNotNull(firstSecondary)
+        assertEquals("DE", firstSecondary!!.countryCode)
+        assertEquals("FRA", firstSecondary.colo)
+        assertEquals(1, primaryCalls)
+        assertEquals(1, traceCalls)
+
+        val second = com.example.vpn.TunnelDiagnostics.resolveWithProviders(
+            routeKey = "dual-route",
+            cache = cache,
+            fetchExitIp = { Result.success("198.51.100.10") },
+            fetchFullGeo = { primaryCalls++; Result.success(primary) },
+            fetchSecondaryTrace = { traceCalls++; Result.success(cf) },
+            onCacheUpdated = { cache = it }
+        ).getOrThrow()
+        assertTrue(second.fromCache)
+        assertEquals("DE", second.info.secondary!!.countryCode)
+        assertEquals(1, primaryCalls)
+        assertEquals(1, traceCalls)
+    }
+
+    @Test
+    fun `packetCodec builds empty NOERROR for AAAA queries and patches DNS transaction IDs`() {
+        // Minimal DNS AAAA query (qtype = 28 = 0x001C) for "google.com"
+        val aaaaQuery = byteArrayOf(
+            0xAB.toByte(), 0xCD.toByte(), 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            6, 'g'.code.toByte(), 'o'.code.toByte(), 'o'.code.toByte(), 'g'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+            3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(), 0,
+            0x00, 0x1C, 0x00, 0x01
+        )
+        val q = PacketCodec.parseDnsQuestion(aaaaQuery)
+        assertNotNull(q)
+        assertEquals(0xABCD, q!!.transactionId)
+        assertEquals("google.com", q.qName)
+        assertEquals(28, q.qType)
+
+        val empty = PacketCodec.buildEmptyDnsNoErrorResponse(aaaaQuery, q.questionEndOffset)
+        assertEquals(0x81, empty[2].toInt() and 0xFF) // QR=1, RD=1
+        assertEquals(0x80, empty[3].toInt() and 0xFF) // RA=1, RCODE=NOERROR(0)
+        assertEquals(0, ((empty[6].toInt() and 0xFF) shl 8) or (empty[7].toInt() and 0xFF)) // ANCOUNT=0
+
+        val patched = PacketCodec.patchDnsTransactionId(empty, 0x1234)
+        assertEquals(0x12, patched[0].toInt() and 0xFF)
+        assertEquals(0x34, patched[1].toInt() and 0xFF)
+    }
 }

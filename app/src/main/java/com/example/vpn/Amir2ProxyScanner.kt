@@ -122,6 +122,7 @@ object Amir2ProxyScanner {
             val addr = InetAddress.getByAddress(ip, rawBytes)
             val startNs = System.nanoTime()
             Socket().use { sock ->
+                WorkerVpnService.protectSocket(sock)
                 sock.connect(InetSocketAddress(addr, port), timeoutMs)
                 runCatching { sock.tcpNoDelay = true }
             }

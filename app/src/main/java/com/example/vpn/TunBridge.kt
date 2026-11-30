@@ -10,9 +10,7 @@ import java.io.ByteArrayOutputStream
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
 import java.security.SecureRandom
 import java.util.ArrayDeque
 import java.util.TreeMap
@@ -58,7 +56,16 @@ class TunBridge(
         private const val MAX_RTO_MS = 1_500L
         private const val MAX_RETRANSMITS = 10
         private const val MAX_OOO_SEGMENTS = 256
+        private const val DNS_CACHE_TTL_MS = 120_000L
+        private const val DNS_CACHE_MAX_ENTRIES = 1024
+        private const val DNS_TCP_TIMEOUT_MS = 4_000
+        private val DNS_UPSTREAMS = arrayOf("8.8.8.8", "8.8.4.4", "9.9.9.9")
     }
+
+    private data class CachedDnsEntry(
+        val response: ByteArray,
+        val expiresAtMs: Long
+    )
 
     private data class FlowKey(
         val clientIp: Int,
@@ -130,6 +137,7 @@ class TunBridge(
     private val tunOutput = FileOutputStream(tunFd.fileDescriptor)
     private val tunWriteQueue = ArrayBlockingQueue<ByteArray>(16384)
     private val sessions = ConcurrentHashMap<FlowKey, TcpSession>()
+    private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
     private val threadCounter = AtomicInteger(1)
 
     private var ioExecutor: ExecutorService? = null
@@ -147,7 +155,7 @@ class TunBridge(
         VpnStateStore.log(
             LogLevel.SUCCESS,
             "TUN",
-            "Direct Zero-DNS TUN active (MTU $TUN_MTU, MSS $TCP_MSS, 256 KB paced window)"
+            "Encrypted DNS TUN active (MTU $TUN_MTU, MSS $TCP_MSS, 256 KB paced window)"
         )
 
         writerThread = Thread({
@@ -219,6 +227,7 @@ class TunBridge(
             s.writerFuture?.cancel(true)
         }
         sessions.clear()
+        dnsCache.clear()
         ioExecutor?.shutdownNow()
         ioExecutor = null
         runCatching { tunInput.close() }
@@ -236,7 +245,7 @@ class TunBridge(
                 val udp = PacketCodec.parseUdp(buf, ip) ?: return
                 if (udp.dstPort == 53 && udp.payloadLength > 0) {
                     val query = buf.copyOfRange(udp.payloadOffset, udp.payloadOffset + udp.payloadLength)
-                    ioExecutor?.execute { passthroughUdpDns(udp, query) }
+                    ioExecutor?.execute { resolveUdpDnsViaTunnel(udp, query) }
                 } else {
                     enqueueTunWrite(PacketCodec.buildIcmpPortUnreachable(buf, ip))
                 }
@@ -244,32 +253,118 @@ class TunBridge(
         }
     }
 
-    private fun passthroughUdpDns(udp: PacketCodec.UdpPacket, query: ByteArray) {
-        var ds: DatagramSocket? = null
-        try {
-            ds = DatagramSocket()
-            udpProtector(ds)
-            ds.soTimeout = 3_000
-            val dstAddr = InetAddress.getByName(PacketCodec.ipToString(udp.ip.dstIp))
-            ds.send(DatagramPacket(query, query.size, dstAddr, udp.dstPort))
-            val rxBuf = ByteArray(4096)
-            val rxPkt = DatagramPacket(rxBuf, rxBuf.size)
-            ds.receive(rxPkt)
-            if (rxPkt.length > 0) {
-                enqueueTunWrite(
-                    PacketCodec.buildUdpPacket(
-                        srcIp = udp.ip.dstIp,
-                        dstIp = udp.ip.srcIp,
-                        srcPort = udp.dstPort,
-                        dstPort = udp.srcPort,
-                        payload = rxBuf.copyOf(rxPkt.length)
-                    )
-                )
+    /**
+     * Resolves UDP:53 DNS queries through the encrypted AMIR/AMIR2 tunnel via RFC 1035 DNS-over-TCP
+     * to public non-Cloudflare DNS resolvers (8.8.8.8 -> 8.8.4.4 -> 9.9.9.9).
+     * Eliminates ISP DNS hijacking (10.10.34.x) that triggers Chrome's Local Network Access prompt.
+     */
+    private fun resolveUdpDnsViaTunnel(udp: PacketCodec.UdpPacket, query: ByteArray) {
+        val question = PacketCodec.parseDnsQuestion(query)
+        if (question != null) {
+            // Suppress IPv6 AAAA (28) and HTTPS/SVCB (65) records immediately (IPv4 TCP TUN)
+            // to prevent carrier IPv6 hints and QUIC/HTTP3 UDP fallback delays in Chrome.
+            if (question.qType == 28 || question.qType == 65) {
+                val emptyResp = PacketCodec.buildEmptyDnsNoErrorResponse(query, question.questionEndOffset)
+                sendDnsUdpReply(udp, emptyResp)
+                return
             }
-        } catch (_: Exception) {
-        } finally {
-            runCatching { ds?.close() }
+
+            val cacheKey = "${question.qName.lowercase()}:${question.qType}"
+            val cached = dnsCache[cacheKey]
+            if (cached != null) {
+                if (System.currentTimeMillis() < cached.expiresAtMs) {
+                    sendDnsUdpReply(udp, PacketCodec.patchDnsTransactionId(cached.response, question.transactionId))
+                    return
+                } else {
+                    dnsCache.remove(cacheKey, cached)
+                }
+            }
         }
+
+        // RFC 1035 TCP DNS framing: [2-byte big-endian length][query]
+        val tcpFrame = ByteArray(2 + query.size)
+        tcpFrame[0] = ((query.size ushr 8) and 0xFF).toByte()
+        tcpFrame[1] = (query.size and 0xFF).toByte()
+        System.arraycopy(query, 0, tcpFrame, 2, query.size)
+
+        var resolved: ByteArray? = null
+        for (dnsHost in DNS_UPSTREAMS) {
+            if (!running.get()) return
+            var ws: DirectAmirSession? = null
+            try {
+                ws = dialer.openTunnel(
+                    profile = profile,
+                    targetHost = dnsHost,
+                    targetPort = 53,
+                    countAsActiveTunnel = false,
+                    usePool = true
+                )
+                ws.setReadTimeout(DNS_TCP_TIMEOUT_MS)
+                if (!ws.sendPlaintext(tcpFrame, 0, tcpFrame.size)) continue
+
+                val acc = ByteArrayOutputStream(512)
+                var expectedLen = -1
+                while (running.get() && acc.size() < 8192) {
+                    val chunk = ws.readPlaintext() ?: break
+                    if (chunk.isEmpty()) continue
+                    acc.write(chunk)
+                    val cur = acc.toByteArray()
+                    if (expectedLen < 0 && cur.size >= 2) {
+                        expectedLen = ((cur[0].toInt() and 0xFF) shl 8) or (cur[1].toInt() and 0xFF)
+                        if (expectedLen <= 0 || expectedLen > 4096) break
+                    }
+                    if (expectedLen > 0 && cur.size >= 2 + expectedLen) {
+                        resolved = cur.copyOfRange(2, 2 + expectedLen)
+                        break
+                    }
+                }
+                if (resolved != null) break
+            } catch (_: Exception) {
+            } finally {
+                runCatching { ws?.close() }
+            }
+        }
+
+        val finalResp = resolved ?: return
+        val maxUdpPayload = TUN_MTU - 28
+        if (finalResp.size > maxUdpPayload) {
+            // Signal TC=1 (truncated) so Android netd retries over TCP:53 through our tunnel
+            val qEnd = question?.questionEndOffset ?: minOf(query.size, 512)
+            val truncated = PacketCodec.buildEmptyDnsNoErrorResponse(query, qEnd)
+            if (truncated.size >= 12) {
+                truncated[2] = (truncated[2].toInt() or 0x02).toByte()
+            }
+            sendDnsUdpReply(udp, truncated)
+            return
+        }
+
+        if (question != null &&
+            finalResp.size >= 12 &&
+            (finalResp[2].toInt() and 0x02) == 0 &&
+            (finalResp[3].toInt() and 0x0F) == 0
+        ) {
+            if (dnsCache.size >= DNS_CACHE_MAX_ENTRIES) {
+                dnsCache.clear()
+            }
+            val cacheKey = "${question.qName.lowercase()}:${question.qType}"
+            dnsCache[cacheKey] = CachedDnsEntry(
+                response = finalResp,
+                expiresAtMs = System.currentTimeMillis() + DNS_CACHE_TTL_MS
+            )
+        }
+        sendDnsUdpReply(udp, finalResp)
+    }
+
+    private fun sendDnsUdpReply(udp: PacketCodec.UdpPacket, dnsPayload: ByteArray) {
+        enqueueTunWrite(
+            PacketCodec.buildUdpPacket(
+                srcIp = udp.ip.dstIp,
+                dstIp = udp.ip.srcIp,
+                srcPort = udp.dstPort,
+                dstPort = udp.srcPort,
+                payload = dnsPayload
+            )
+        )
     }
 
     private fun onTcpPacket(rawBuf: ByteArray, tcp: PacketCodec.TcpPacket) {

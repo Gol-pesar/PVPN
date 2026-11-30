@@ -1,17 +1,16 @@
 use crate::amir::{AmirConfig, AmirDialer, CoreStats, TunnelGuard, WsPool, CHUNK_SIZE};
 use crate::packet::{
-    self, build_icmp_port_unreachable, build_tcp_packet, build_udp_packet, ip_to_string,
-    is_private_or_poisoned_ip, parse_ipv4, parse_tcp, parse_udp, seq_diff, TcpPacket, UdpPacket,
-    PROTO_TCP, PROTO_UDP, TCP_ACK, TCP_FIN, TCP_PSH, TCP_RST, TCP_SYN,
+    self, build_empty_dns_noerror, build_icmp_port_unreachable, build_tcp_packet,
+    build_udp_packet, ip_to_string, is_private_or_poisoned_ip, parse_dns_question, parse_ipv4,
+    parse_tcp, parse_udp, patch_dns_txid, seq_diff, TcpPacket, UdpPacket, PROTO_TCP, PROTO_UDP,
+    TCP_ACK, TCP_FIN, TCP_PSH, TCP_RST, TCP_SYN,
 };
 use rand::RngCore;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::net::{Ipv4Addr, SocketAddr};
-use std::os::unix::io::{AsRawFd, RawFd};
+use std::os::unix::io::RawFd;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::net::UdpSocket;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc as tokio_mpsc, watch, Notify};
 
@@ -29,6 +28,10 @@ const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const BASE_RTO_MS: u64 = 40;
 const MAX_RTO_MS: u64 = 1_500;
 const MAX_RETRANSMITS: u8 = 10;
+const DNS_CACHE_TTL: Duration = Duration::from_secs(120);
+const DNS_CACHE_MAX_ENTRIES: usize = 1024;
+const DNS_TCP_TIMEOUT: Duration = Duration::from_secs(4);
+const DNS_UPSTREAMS: &[&str] = &["8.8.8.8", "8.8.4.4", "9.9.9.9"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct FlowKey {
@@ -115,6 +118,7 @@ pub struct TunEngine {
     tun_fd: AtomicI32,
     tun_tx: mpsc::SyncSender<Vec<u8>>,
     sessions: Mutex<HashMap<FlowKey, Arc<TcpSession>>>,
+    dns_cache: Mutex<HashMap<(String, u16), (Vec<u8>, Instant)>>,
     seq_seed: AtomicU32,
 }
 
@@ -143,6 +147,7 @@ impl TunEngine {
             tun_fd: AtomicI32::new(tun_fd),
             tun_tx,
             sessions: Mutex::new(HashMap::new()),
+            dns_cache: Mutex::new(HashMap::new()),
             seq_seed: AtomicU32::new(seed),
         });
 
@@ -236,6 +241,7 @@ impl TunEngine {
             let mut map = self.sessions.lock().unwrap();
             map.drain().map(|(_, v)| v).collect()
         };
+        self.dns_cache.lock().unwrap().clear();
         for s in all {
             {
                 let mut inn = s.inner.lock().unwrap();
@@ -271,7 +277,7 @@ impl TunEngine {
                         let query = buf[udp.payload_offset..udp.payload_offset + udp.payload_len].to_vec();
                         let eng = Arc::clone(self);
                         self.rt.spawn(async move {
-                            eng.passthrough_udp_dns(udp, query).await;
+                            eng.resolve_udp_dns_via_tunnel(udp, query).await;
                         });
                     } else {
                         self.enqueue_tun(build_icmp_port_unreachable(buf, ip));
@@ -282,29 +288,155 @@ impl TunEngine {
         }
     }
 
-    async fn passthrough_udp_dns(self: Arc<Self>, udp: UdpPacket, query: Vec<u8>) {
-        let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else {
-            return;
-        };
-        crate::protect_fd(sock.as_raw_fd());
-        let dst = SocketAddr::from((Ipv4Addr::from(udp.ip.dst_ip), udp.dst_port));
-        if sock.send_to(&query, dst).await.is_err() {
-            return;
-        }
-        let mut resp = vec![0u8; 4096];
-        if let Ok(Ok((n, _))) =
-            tokio::time::timeout(Duration::from_secs(3), sock.recv_from(&mut resp)).await
-        {
-            if n > 0 {
+    /// Resolves UDP:53 DNS queries via RFC 1035 DNS-over-TCP through the encrypted AMIR/AMIR2 tunnel
+    /// to non-Cloudflare public DNS servers (8.8.8.8 -> 8.8.4.4 -> 9.9.9.9).
+    /// Eliminates ISP DNS poisoning (10.10.34.x) and Chrome's Local Network Access prompt.
+    async fn resolve_udp_dns_via_tunnel(self: Arc<Self>, udp: UdpPacket, query: Vec<u8>) {
+        let question = parse_dns_question(&query);
+        if let Some(ref q) = question {
+            // Suppress IPv6 AAAA (28) and HTTPS/SVCB (65) records immediately (IPv4 TCP TUN)
+            // to prevent carrier IPv6 hints and QUIC/HTTP3 UDP fallback delays in Chrome.
+            if q.qtype == 28 || q.qtype == 65 {
+                let empty = build_empty_dns_noerror(&query, q.question_end);
                 self.enqueue_tun(build_udp_packet(
                     udp.ip.dst_ip,
                     udp.ip.src_ip,
                     udp.dst_port,
                     udp.src_port,
-                    &resp[..n],
+                    &empty,
                 ));
+                return;
+            }
+
+            let cache_key = (q.qname.clone(), q.qtype);
+            let cached_hit = {
+                let mut cache = self.dns_cache.lock().unwrap();
+                if let Some((resp, expires)) = cache.get(&cache_key) {
+                    if Instant::now() < *expires {
+                        Some(patch_dns_txid(resp, q.tx_id))
+                    } else {
+                        cache.remove(&cache_key);
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+            if let Some(resp) = cached_hit {
+                self.enqueue_tun(build_udp_packet(
+                    udp.ip.dst_ip,
+                    udp.ip.src_ip,
+                    udp.dst_port,
+                    udp.src_port,
+                    &resp,
+                ));
+                return;
             }
         }
+
+        let mut tcp_frame = Vec::with_capacity(2 + query.len());
+        tcp_frame.extend_from_slice(&(query.len() as u16).to_be_bytes());
+        tcp_frame.extend_from_slice(&query);
+
+        let mut resolved: Option<Vec<u8>> = None;
+        for &dns_host in DNS_UPSTREAMS {
+            if !self.running.load(Ordering::Relaxed) {
+                return;
+            }
+            let Ok(mut amir_sess) = self
+                .dialer
+                .open_tunnel_with_pool(Some(&self.pool), &self.cfg, dns_host, 53)
+                .await
+            else {
+                continue;
+            };
+
+            let read_res = tokio::time::timeout(DNS_TCP_TIMEOUT, async {
+                amir_sess.writer.send_plaintext(&tcp_frame).await.ok()?;
+                let mut acc = Vec::with_capacity(512);
+                let mut expected_len: Option<usize> = None;
+                while acc.len() < 8192 {
+                    match amir_sess.reader.read_plaintext().await {
+                        Ok(Some(chunk)) => {
+                            if chunk.is_empty() {
+                                continue;
+                            }
+                            acc.extend_from_slice(&chunk);
+                            if expected_len.is_none() && acc.len() >= 2 {
+                                let l = u16::from_be_bytes([acc[0], acc[1]]) as usize;
+                                if l == 0 || l > 4096 {
+                                    return None;
+                                }
+                                expected_len = Some(l);
+                            }
+                            if let Some(l) = expected_len {
+                                if acc.len() >= 2 + l {
+                                    return Some(acc[2..2 + l].to_vec());
+                                }
+                            }
+                        }
+                        _ => break,
+                    }
+                }
+                None
+            })
+            .await;
+
+            amir_sess.writer.close_clean().await;
+
+            if let Ok(Some(resp)) = read_res {
+                resolved = Some(resp);
+                break;
+            }
+        }
+
+        let Some(final_resp) = resolved else {
+            return;
+        };
+
+        const MAX_UDP_DNS_PAYLOAD: usize = 1472;
+        if final_resp.len() > MAX_UDP_DNS_PAYLOAD {
+            let q_end = question
+                .as_ref()
+                .map(|q| q.question_end)
+                .unwrap_or_else(|| query.len().min(512));
+            let mut truncated = build_empty_dns_noerror(&query, q_end);
+            if truncated.len() >= 12 {
+                truncated[2] |= 0x02; // TC=1 so Android netd retries over TCP:53
+            }
+            self.enqueue_tun(build_udp_packet(
+                udp.ip.dst_ip,
+                udp.ip.src_ip,
+                udp.dst_port,
+                udp.src_port,
+                &truncated,
+            ));
+            return;
+        }
+
+        if let Some(ref q) = question {
+            if final_resp.len() >= 12
+                && (final_resp[2] & 0x02) == 0
+                && (final_resp[3] & 0x0F) == 0
+            {
+                let mut cache = self.dns_cache.lock().unwrap();
+                if cache.len() >= DNS_CACHE_MAX_ENTRIES {
+                    cache.clear();
+                }
+                cache.insert(
+                    (q.qname.clone(), q.qtype),
+                    (final_resp.clone(), Instant::now() + DNS_CACHE_TTL),
+                );
+            }
+        }
+
+        self.enqueue_tun(build_udp_packet(
+            udp.ip.dst_ip,
+            udp.ip.src_ip,
+            udp.dst_port,
+            udp.src_port,
+            &final_resp,
+        ));
     }
 
     fn on_tcp_packet(self: &Arc<Self>, raw: &[u8], tcp: TcpPacket) {

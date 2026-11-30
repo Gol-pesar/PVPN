@@ -432,3 +432,94 @@ pub fn extract_http_host(data: &[u8]) -> Option<String> {
     }
     None
 }
+
+#[derive(Clone, Debug)]
+pub struct DnsQuestion {
+    pub tx_id: u16,
+    pub qname: String,
+    pub qtype: u16,
+    pub question_end: usize,
+}
+
+fn read_dns_name(dns: &[u8], pos: &mut usize) -> Option<String> {
+    let mut name = String::new();
+    let mut idx = *pos;
+    let mut jumped = false;
+    let mut guard = 0usize;
+    while idx < dns.len() && guard < 64 {
+        guard += 1;
+        let len = dns[idx] as usize;
+        if len == 0 {
+            if !jumped {
+                *pos = idx + 1;
+            }
+            return Some(name);
+        }
+        if (len & 0xC0) == 0xC0 {
+            if idx + 1 >= dns.len() {
+                return None;
+            }
+            let ptr = ((len & 0x3F) << 8) | (dns[idx + 1] as usize);
+            if !jumped {
+                *pos = idx + 2;
+            }
+            idx = ptr;
+            jumped = true;
+        } else {
+            idx += 1;
+            if idx + len > dns.len() {
+                return None;
+            }
+            if !name.is_empty() {
+                name.push('.');
+            }
+            if let Ok(label) = std::str::from_utf8(&dns[idx..idx + len]) {
+                name.push_str(label);
+            } else {
+                return None;
+            }
+            idx += len;
+        }
+    }
+    None
+}
+
+pub fn parse_dns_question(dns: &[u8]) -> Option<DnsQuestion> {
+    if dns.len() < 12 || read_u16(dns, 4) < 1 {
+        return None;
+    }
+    let mut pos = 12usize;
+    let qname = read_dns_name(dns, &mut pos)?;
+    if pos + 4 > dns.len() {
+        return None;
+    }
+    Some(DnsQuestion {
+        tx_id: read_u16(dns, 0),
+        qname: qname.to_ascii_lowercase(),
+        qtype: read_u16(dns, pos),
+        question_end: pos + 4,
+    })
+}
+
+pub fn build_empty_dns_noerror(query: &[u8], question_end: usize) -> Vec<u8> {
+    let len = question_end.min(query.len());
+    let mut out = query[..len].to_vec();
+    if out.len() >= 12 {
+        let rd = query[2] & 0x01;
+        out[2] = 0x80 | rd;
+        out[3] = 0x80;
+        out[4..6].copy_from_slice(&1u16.to_be_bytes());
+        out[6..8].copy_from_slice(&0u16.to_be_bytes());
+        out[8..10].copy_from_slice(&0u16.to_be_bytes());
+        out[10..12].copy_from_slice(&0u16.to_be_bytes());
+    }
+    out
+}
+
+pub fn patch_dns_txid(response: &[u8], tx_id: u16) -> Vec<u8> {
+    let mut out = response.to_vec();
+    if out.len() >= 2 {
+        out[0..2].copy_from_slice(&tx_id.to_be_bytes());
+    }
+    out
+}

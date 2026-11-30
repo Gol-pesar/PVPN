@@ -286,7 +286,7 @@ private data class PreWarmedWs(
  * - 6s connect timeout, 6s ACK timeout, 400ms pool wait + transparent stale-socket redial
  */
 class DirectAmirDialer(
-    private val socketProtector: ((Socket) -> Boolean)? = null
+    private val socketProtector: ((Socket) -> Boolean)? = { WorkerVpnService.protectSocket(it) }
 ) {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
@@ -591,13 +591,17 @@ class DirectAmirDialer(
             rawSocket.soTimeout = connectTimeoutMs
 
             if (isTls) {
-                val sslSocket = sslSocketFactory.createSocket(rawSocket, sniHost, port, true) as SSLSocket
+                val cleanSni = sniHost.trim().trimEnd('.')
+                val sslSocket = sslSocketFactory.createSocket(rawSocket, cleanSni, port, true) as SSLSocket
                 activeSocket = sslSocket
                 sslSocket.tcpNoDelay = true
                 sslSocket.soTimeout = connectTimeoutMs
                 val params = sslSocket.sslParameters
-                if (AmirProtocol.parseIpv4Literal(sniHost) == null && AmirProtocol.parseIpv6Literal(sniHost) == null) {
-                    params.serverNames = listOf(SNIHostName(sniHost))
+                if (cleanSni.isNotEmpty() &&
+                    AmirProtocol.parseIpv4Literal(cleanSni) == null &&
+                    AmirProtocol.parseIpv6Literal(cleanSni) == null
+                ) {
+                    runCatching { params.serverNames = listOf(SNIHostName(cleanSni)) }
                 }
                 params.endpointIdentificationAlgorithm = "HTTPS"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

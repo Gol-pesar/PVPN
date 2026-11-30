@@ -8,6 +8,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.BindException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -49,9 +50,35 @@ class Socks5ProxyServer(
         })
         executor = pool
 
-        val ss = ServerSocket().apply {
-            reuseAddress = true
-            bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), profile.socksPort), 256)
+        val bindAddr = InetSocketAddress(InetAddress.getByName("127.0.0.1"), profile.socksPort)
+        var boundSocket: ServerSocket? = null
+        var lastBindErr: Exception? = null
+        for (attempt in 0 until 10) {
+            val candidate = ServerSocket()
+            try {
+                candidate.reuseAddress = true
+                candidate.bind(bindAddr, 256)
+                boundSocket = candidate
+                break
+            } catch (e: BindException) {
+                runCatching { candidate.close() }
+                lastBindErr = e
+                if (attempt < 9) {
+                    runCatching { Thread.sleep(80L) }
+                }
+            } catch (e: Exception) {
+                runCatching { candidate.close() }
+                running.set(false)
+                pool.shutdownNow()
+                executor = null
+                throw e
+            }
+        }
+        val ss = boundSocket ?: run {
+            running.set(false)
+            pool.shutdownNow()
+            executor = null
+            throw lastBindErr ?: IOException("Unable to bind SOCKS5 on $listenEndpoint")
         }
         serverSocket = ss
         VpnStateStore.log(LogLevel.SUCCESS, "SOCKS5", "Listening on $listenEndpoint (direct Telegram-ready)")

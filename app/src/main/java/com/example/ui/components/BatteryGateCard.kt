@@ -34,18 +34,28 @@ import com.example.ui.i18n.AppStrings
 
 fun isBatteryOptimizationIgnored(context: Context): Boolean {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-    return pm.isIgnoringBatteryOptimizations(context.packageName)
+    return runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return@runCatching true
+        pm.isIgnoringBatteryOptimizations(context.packageName)
+    }.getOrDefault(true)
 }
 
 fun buildBatteryExemptionIntent(context: Context): Intent {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+    val pm = context.packageManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
             data = Uri.parse("package:${context.packageName}")
         }
-    } else {
-        Intent(Settings.ACTION_SETTINGS)
+        if (direct.resolveActivity(pm) != null) return direct
+
+        val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        if (listIntent.resolveActivity(pm) != null) return listIntent
     }
+    val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+        data = Uri.parse("package:${context.packageName}")
+    }
+    if (appDetails.resolveActivity(pm) != null) return appDetails
+    return Intent(Settings.ACTION_SETTINGS)
 }
 
 @Composable

@@ -31,6 +31,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.lang.ref.WeakReference
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
 
 class WorkerVpnService : VpnService() {
 
@@ -40,6 +45,17 @@ class WorkerVpnService : VpnService() {
         private const val EXTRA_MODE = "extra_mode"
         private const val CHANNEL_ID = "png_palang_vpn_channel"
         private const val NOTIFICATION_ID = 40446
+
+        private val activeInstance = AtomicReference<WeakReference<WorkerVpnService>?>(null)
+
+        /**
+         * Protects an outbound socket when the VPN service is active so diagnostics
+         * (real-delay probes, GeoIP, AMIR2 proxy scans) bypass the TUN and never loop.
+         */
+        fun protectSocket(socket: Socket): Boolean {
+            val svc = activeInstance.get()?.get() ?: return true
+            return runCatching { svc.protect(socket) }.getOrDefault(false)
+        }
 
         fun createConnectIntent(context: Context, mode: TunnelMode): Intent =
             Intent(context, WorkerVpnService::class.java).apply {
@@ -54,6 +70,7 @@ class WorkerVpnService : VpnService() {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lifecycleMutex = Mutex()
     private lateinit var prefsRepo: VpnPrefsRepo
 
     private var activeDialer: DirectAmirDialer? = null
@@ -66,6 +83,7 @@ class WorkerVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance.set(WeakReference(this))
         prefsRepo = VpnPrefsRepo(applicationContext)
         createNotificationChannel()
     }
@@ -83,7 +101,11 @@ class WorkerVpnService : VpnService() {
                     detail = "PalaNG • AMIR"
                 )
                 startJob?.cancel()
-                startJob = serviceScope.launch { startVpn(mode) }
+                startJob = serviceScope.launch {
+                    lifecycleMutex.withLock {
+                        startVpnLocked(mode)
+                    }
+                }
                 return START_STICKY
             }
         }
@@ -96,12 +118,16 @@ class WorkerVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        val current = activeInstance.get()?.get()
+        if (current === this) {
+            activeInstance.set(null)
+        }
         teardown()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private suspend fun startVpn(mode: TunnelMode) {
+    private suspend fun startVpnLocked(mode: TunnelMode) {
         teardown()
 
         val settings = prefsRepo.getCurrentSettings()
@@ -286,7 +312,7 @@ class WorkerVpnService : VpnService() {
                 LogLevel.SUCCESS,
                 "RUST",
                 "Rust SOCKS5 127.0.0.1:${profile.socksPort}" +
-                    if (mode == TunnelMode.VPN_AND_SOCKS5) " + Direct Zero-DNS TUN active" else " active"
+                    if (mode == TunnelMode.VPN_AND_SOCKS5) " + Encrypted DNS TUN active" else " active"
             )
             startTelemetry()
         } catch (e: Throwable) {
@@ -300,12 +326,15 @@ class WorkerVpnService : VpnService() {
     }
 
     private fun establishTun(settings: StoredSettings): ParcelFileDescriptor? {
-        // Zero-DNS TUN interface (identical to Telegram SOCKS5 proxy: no addDnsServer override)
+        // Explicit public DNS routed through the encrypted AMIR/AMIR2 tunnel prevents
+        // ISP DNS poisoning (10.10.34.x) and eliminates Chrome's Local Network Access prompt.
         val builder = Builder()
             .setSession(getString(R.string.vpn_service_session_name))
             .setMtu(TunBridge.TUN_MTU)
             .addAddress("10.8.0.2", 24)
             .addRoute("0.0.0.0", 0)
+            .addDnsServer("8.8.8.8")
+            .addDnsServer("8.8.4.4")
             .setBlocking(true)
 
         // Guarantee PNG always bypasses itself while applying Per-App Proxy rules
@@ -370,6 +399,7 @@ class WorkerVpnService : VpnService() {
         stopSelf()
     }
 
+    @Synchronized
     private fun teardown() {
         telemetryJob?.cancel()
         telemetryJob = null
@@ -405,19 +435,25 @@ class WorkerVpnService : VpnService() {
     private fun promoteForeground(title: String, detail: String) {
         val notification = buildNotification(title, detail)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
+            runCatching {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            }.onFailure {
+                runCatching { startForeground(NOTIFICATION_ID, notification) }
+            }
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            runCatching { startForeground(NOTIFICATION_ID, notification) }
         }
     }
 
     private fun stopForegroundCompat() {
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
     }
 
     private fun buildNotification(title: String, detail: String): Notification {

@@ -155,9 +155,33 @@ pub async fn run_socks5_server(
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
     let bind_addr = SocketAddr::from(([127, 0, 0, 1], cfg.socks_port));
-    let listener = TcpListener::bind(bind_addr)
-        .await
-        .map_err(|e| format!("SOCKS5 bind {bind_addr} failed: {e}"))?;
+    let mut listener_opt = None;
+    let mut last_err = None;
+    for attempt in 0..10 {
+        match TcpListener::bind(bind_addr).await {
+            Ok(l) => {
+                listener_opt = Some(l);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && attempt < 9 => {
+                last_err = Some(e);
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+            Err(e) => {
+                last_err = Some(e);
+                break;
+            }
+        }
+    }
+    let listener = match listener_opt {
+        Some(l) => l,
+        None => {
+            let e = last_err
+                .map(|err| err.to_string())
+                .unwrap_or_else(|| "unknown bind error".to_string());
+            return Err(format!("SOCKS5 bind {bind_addr} failed: {e}"));
+        }
+    };
 
     tokio::spawn(async move {
         loop {
