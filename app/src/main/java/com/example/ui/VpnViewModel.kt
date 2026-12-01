@@ -27,7 +27,13 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.util.UpdateChecker
+import com.example.vpn.CloudflareDeployer
+import com.example.vpn.DeployPreset
+import com.example.vpn.DeployResult
+import com.example.vpn.DeployStage
 import com.example.vpn.TunnelDiagnostics
+import com.example.vpn.VerifiedAccount
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -43,6 +49,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+data class SignupUiState(
+    val noticeAcknowledged: Boolean = false,
+    val token: String = "",
+    val verifiedAccount: VerifiedAccount? = null,
+    val selectedAccountId: String = "",
+    val preset: DeployPreset = DeployPreset.AMIR1,
+    val workerName: String = CloudflareDeployer.DEFAULT_WORKER_NAME,
+    val workerUrl: String = CloudflareDeployer.PRESET_URLS[DeployPreset.AMIR1].orEmpty(),
+    val authValue: String = UUID.randomUUID().toString(),
+    val proxyIp: String = CloudflareDeployer.DEFAULT_PROXY_IP,
+    val azureRegion: String = CloudflareDeployer.DEFAULT_AZURE_REGION,
+    val customAzureRegion: String = "",
+    val isVerifying: Boolean = false,
+    val isDeploying: Boolean = false,
+    val deployStage: DeployStage? = null,
+    val errorMessage: String? = null,
+    val deployResult: DeployResult? = null
+) {
+    val effectiveAzureRegion: String
+        get() = customAzureRegion.trim().ifEmpty { azureRegion }
+}
 
 class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = VpnPrefsRepo(application.applicationContext)
@@ -99,6 +127,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _updateDismissed = MutableStateFlow(false)
     val updateDismissed: StateFlow<Boolean> = _updateDismissed.asStateFlow()
+
+    private val _signupState = MutableStateFlow(SignupUiState())
+    val signupState: StateFlow<SignupUiState> = _signupState.asStateFlow()
 
     @Volatile
     private var geoCache: GeoCacheState = GeoCacheState()
@@ -533,5 +564,182 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearLogs() {
         VpnStateStore.clearLogs()
+    }
+
+    fun acknowledgeSignupNotice() {
+        _signupState.update { it.copy(noticeAcknowledged = true) }
+    }
+
+    fun updateSignupToken(token: String) {
+        _signupState.update { current ->
+            val changed = current.token.trim() != token.trim()
+            current.copy(
+                token = token,
+                verifiedAccount = if (changed) null else current.verifiedAccount,
+                selectedAccountId = if (changed) "" else current.selectedAccountId,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun selectSignupAccount(accountId: String) {
+        _signupState.update { it.copy(selectedAccountId = accountId) }
+    }
+
+    fun selectSignupPreset(preset: DeployPreset) {
+        _signupState.update { current ->
+            val nextUrl = CloudflareDeployer.PRESET_URLS[preset] ?: current.workerUrl
+            val curAuth = current.authValue.trim()
+            val nextAuth = when (preset) {
+                DeployPreset.AMIR2 -> {
+                    if (curAuth.isEmpty() || curAuth.contains('-')) CloudflareDeployer.DEFAULT_AMIR2_SECRET else curAuth
+                }
+                DeployPreset.AMIR1, DeployPreset.CUSTOM -> {
+                    if (curAuth.isEmpty() || curAuth.all { it.isDigit() }) UUID.randomUUID().toString() else curAuth
+                }
+            }
+            current.copy(
+                preset = preset,
+                workerUrl = nextUrl,
+                authValue = nextAuth,
+                errorMessage = null
+            )
+        }
+    }
+
+    fun updateSignupWorkerName(name: String) {
+        _signupState.update { it.copy(workerName = name, errorMessage = null) }
+    }
+
+    fun updateSignupWorkerUrl(url: String) {
+        _signupState.update { it.copy(workerUrl = url, errorMessage = null) }
+    }
+
+    fun updateSignupAuthValue(value: String) {
+        _signupState.update { it.copy(authValue = value, errorMessage = null) }
+    }
+
+    fun generateSignupUuid() {
+        _signupState.update { it.copy(authValue = UUID.randomUUID().toString(), errorMessage = null) }
+    }
+
+    fun updateSignupProxyIp(ip: String) {
+        _signupState.update { it.copy(proxyIp = ip, errorMessage = null) }
+    }
+
+    fun selectSignupAzureRegion(code: String) {
+        _signupState.update { it.copy(azureRegion = code, errorMessage = null) }
+    }
+
+    fun updateSignupCustomAzureRegion(code: String) {
+        _signupState.update { it.copy(customAzureRegion = code, errorMessage = null) }
+    }
+
+    fun verifyCloudflareToken(overrideToken: String? = null) {
+        if (_signupState.value.isVerifying || _signupState.value.isDeploying) return
+        val tokenToUse = (overrideToken ?: _signupState.value.token).trim()
+        val isFa = settings.value.lang == AppLang.FA
+        _signupState.update {
+            it.copy(
+                token = if (overrideToken != null) overrideToken else it.token,
+                isVerifying = true,
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                CloudflareDeployer.verifyToken(tokenToUse, isFa)
+            }
+            res.fold(
+                onSuccess = { acc ->
+                    _signupState.update {
+                        it.copy(
+                            isVerifying = false,
+                            verifiedAccount = acc,
+                            selectedAccountId = acc.accountId,
+                            errorMessage = null
+                        )
+                    }
+                    VpnStateStore.log(LogLevel.SUCCESS, "DEPLOY", "Cloudflare account verified: ${acc.accountName}")
+                },
+                onFailure = { err ->
+                    _signupState.update {
+                        it.copy(
+                            isVerifying = false,
+                            verifiedAccount = null,
+                            errorMessage = err.message ?: if (isFa) "خطا در تایید توکن" else "Token verification failed"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun deployCloudflareWorker() {
+        val snap = _signupState.value
+        if (snap.isDeploying || snap.isVerifying) return
+        val isFa = settings.value.lang == AppLang.FA
+        _signupState.update {
+            it.copy(
+                isDeploying = true,
+                deployStage = DeployStage.VERIFYING_TOKEN,
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                CloudflareDeployer.deployWorker(
+                    token = snap.token,
+                    preferredAccountId = snap.selectedAccountId,
+                    preset = snap.preset,
+                    workerName = snap.workerName,
+                    workerUrl = snap.workerUrl,
+                    authValue = snap.authValue,
+                    proxyIp = snap.proxyIp,
+                    azureRegion = snap.effectiveAzureRegion,
+                    isFa = isFa,
+                    onStage = { stage ->
+                        _signupState.update { it.copy(deployStage = stage) }
+                    }
+                )
+            }
+            res.fold(
+                onSuccess = { deployRes ->
+                    _signupState.update { current ->
+                        val verified = current.verifiedAccount ?: VerifiedAccount(
+                            accountId = deployRes.accountId,
+                            accountName = "Cloudflare",
+                            tokenStatus = "active"
+                        )
+                        current.copy(
+                            isDeploying = false,
+                            deployStage = null,
+                            verifiedAccount = verified,
+                            selectedAccountId = deployRes.accountId,
+                            workerName = deployRes.workerName,
+                            authValue = deployRes.authValue,
+                            errorMessage = null,
+                            deployResult = deployRes
+                        )
+                    }
+                    VpnStateStore.log(
+                        LogLevel.SUCCESS,
+                        "DEPLOY",
+                        "Worker '${deployRes.workerName}' deployed (${deployRes.preset.id}, ${deployRes.placement})"
+                    )
+                },
+                onFailure = { err ->
+                    val msg = err.message ?: if (isFa) "خطا در دیپلوی ورکر" else "Deploy failed"
+                    _signupState.update {
+                        it.copy(
+                            isDeploying = false,
+                            deployStage = null,
+                            errorMessage = msg
+                        )
+                    }
+                    VpnStateStore.log(LogLevel.ERROR, "DEPLOY", msg)
+                }
+            )
+        }
     }
 }

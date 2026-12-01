@@ -1,0 +1,591 @@
+package com.example.vpn
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URI
+import java.net.URL
+import java.net.URLEncoder
+import java.util.UUID
+
+enum class DeployPreset(val id: String) {
+    AMIR1("AMIR1"),
+    AMIR2("AMIR2"),
+    CUSTOM("CUSTOM")
+}
+
+data class AzureRegion(
+    val code: String,
+    val nameFa: String,
+    val nameEn: String
+)
+
+data class CfAccount(
+    val id: String,
+    val name: String
+)
+
+data class VerifiedAccount(
+    val accountId: String,
+    val accountName: String,
+    val tokenStatus: String,
+    val accounts: List<CfAccount> = emptyList()
+)
+
+enum class DeployStage {
+    VERIFYING_TOKEN,
+    FETCHING_SCRIPT,
+    PREPARING_SUBDOMAIN,
+    DEPLOYING_WORKER,
+    ENABLING_SUBDOMAIN
+}
+
+data class DeployResult(
+    val preset: DeployPreset,
+    val workerName: String,
+    val workerUrl: String,
+    val accountId: String,
+    val placement: String,
+    val authValue: String,
+    val configKey: String
+)
+
+object CloudflareDeployer {
+    const val CF_API = "https://api.cloudflare.com/client/v4"
+
+    const val CF_TOKEN_URL =
+        "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=" +
+            "%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C" +
+            "%7B%22key%22%3A%22workers_kv_storage%22%2C%22type%22%3A%22edit%22%7D%2C" +
+            "%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C" +
+            "%7B%22key%22%3A%22workers_subdomain%22%2C%22type%22%3A%22edit%22%7D%2C" +
+            "%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C" +
+            "%7B%22key%22%3A%22user_details%22%2C%22type%22%3A%22read%22%7D%2C" +
+            "%7B%22key%22%3A%22page%22%2C%22type%22%3A%22edit%22%7D%5D" +
+            "&accountId=*&zoneId=all&name=PalaNG-Deployer-Token"
+
+    const val CF_SIGNUP_URL = "https://dash.cloudflare.com/sign-up"
+
+    const val DEFAULT_PROXY_IP = "140.82.34.205"
+    const val DEFAULT_AZURE_REGION = "germanywestcentral"
+    const val DEFAULT_WORKER_NAME = "my-worker"
+    const val DEFAULT_AMIR2_SECRET = "1234"
+
+    val PRESET_URLS: Map<DeployPreset, String> = mapOf(
+        DeployPreset.AMIR1 to "https://github.com/Gol-pesar/AmirProtocol/blob/main/worker.js",
+        DeployPreset.AMIR2 to "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js"
+    )
+
+    val AZURE_REGIONS: List<AzureRegion> = listOf(
+        AzureRegion("australiacentral", "استرالیا مرکزی (کانبرا)", "Australia Central (Canberra)"),
+        AzureRegion("australiacentral2", "استرالیا مرکزی ۲ (کانبرا)", "Australia Central 2 (Canberra)"),
+        AzureRegion("australiaeast", "استرالیا شرقی (سیدنی)", "Australia East (New South Wales)"),
+        AzureRegion("australiasoutheast", "استرالیا جنوب‌شرقی (ملبورن)", "Australia Southeast (Victoria)"),
+        AzureRegion("austriaeast", "اتریش شرقی (وین)", "Austria East (Vienna)"),
+        AzureRegion("belgiumcentral", "بلژیک مرکزی (بروکسل)", "Belgium Central (Brussels)"),
+        AzureRegion("brazilsouth", "برزیل جنوبی (سائوپائولو)", "Brazil South (Sao Paulo State)"),
+        AzureRegion("brazilsoutheast", "برزیل جنوب‌شرقی (ریو)", "Brazil Southeast (Rio)"),
+        AzureRegion("canadacentral", "کانادا مرکزی (تورنتو)", "Canada Central (Toronto)"),
+        AzureRegion("canadaeast", "کانادا شرقی (کبک)", "Canada East (Quebec)"),
+        AzureRegion("centralindia", "هند مرکزی (پونا)", "Central India (Pune)"),
+        AzureRegion("centralus", "آمریکا مرکزی (آیووا)", "Central US (Iowa)"),
+        AzureRegion("chilecentral", "شیلی مرکزی (سانتیاگو)", "Chile Central (Santiago)"),
+        AzureRegion("eastasia", "آسیای شرقی (هنگ‌کنگ)", "East Asia (Hong Kong)"),
+        AzureRegion("eastus", "آمریکا شرقی (ویرجینیا)", "East US (Virginia)"),
+        AzureRegion("eastus2", "آمریکا شرقی ۲ (ویرجینیا)", "East US 2 (Virginia)"),
+        AzureRegion("francecentral", "فرانسه مرکزی (پاریس)", "France Central (Paris)"),
+        AzureRegion("francesouth", "فرانسه جنوبی (مارسی)", "France South (Marseille)"),
+        AzureRegion("germanynorth", "آلمان شمالی (برلین)", "Germany North (Berlin)"),
+        AzureRegion("germanywestcentral", "آلمان غربی مرکزی (فرانکفورت)", "Germany West Central (Frankfurt)"),
+        AzureRegion("indonesiacentral", "اندونزی مرکزی (جاکارتا)", "Indonesia Central (Jakarta)"),
+        AzureRegion("israelcentral", "اسرائیل مرکزی (تل‌آویو)", "Israel Central (Tel Aviv)"),
+        AzureRegion("italynorth", "ایتالیای شمالی (میلان)", "Italy North (Milan)"),
+        AzureRegion("japaneast", "ژاپن شرقی (توکیو)", "Japan East (Tokyo, Saitama)"),
+        AzureRegion("japanwest", "ژاپن غربی (اوساکا)", "Japan West (Osaka)"),
+        AzureRegion("koreacentral", "کره مرکزی (سئول)", "Korea Central (Seoul)"),
+        AzureRegion("koreasouth", "کره جنوبی (بوسان)", "Korea South (Busan)"),
+        AzureRegion("malaysiawest", "مالزی غربی (کوالالامپور)", "Malaysia West (Kuala Lumpur)"),
+        AzureRegion("mexicocentral", "مکزیک مرکزی (کرتارو)", "Mexico Central (Queretaro)"),
+        AzureRegion("newzealandnorth", "نیوزیلند شمالی (اوکلند)", "New Zealand North (Auckland)"),
+        AzureRegion("northcentralus", "آمریکا شمال مرکزی (ایلینوی)", "North Central US (Illinois)"),
+        AzureRegion("northeurope", "اروپای شمالی (ایرلند)", "North Europe (Ireland)"),
+        AzureRegion("norwayeast", "نروژ شرقی (اسلو)", "Norway East (Norway)"),
+        AzureRegion("norwaywest", "نروژ غربی (استاوانگر)", "Norway West (Norway)"),
+        AzureRegion("polandcentral", "لهستان مرکزی (ورشو)", "Poland Central (Warsaw)"),
+        AzureRegion("qatarcentral", "قطر مرکزی (دوحه)", "Qatar Central (Doha)"),
+        AzureRegion("southafricanorth", "آفریقای جنوبی شمالی (ژوهانسبورگ)", "South Africa North (Johannesburg)"),
+        AzureRegion("southafricawest", "آفریقای جنوبی غربی (کیپ‌تاون)", "South Africa West (Cape Town)"),
+        AzureRegion("southcentralus", "آمریکا جنوب مرکزی (تگزاس)", "South Central US (Texas)"),
+        AzureRegion("southeastasia", "آسیای جنوب‌شرقی (سنگاپور)", "Southeast Asia (Singapore)"),
+        AzureRegion("southindia", "هند جنوبی (چنای)", "South India (Chennai)"),
+        AzureRegion("spaincentral", "اسپانیا مرکزی (مادرید)", "Spain Central (Madrid)"),
+        AzureRegion("swedencentral", "سوئد مرکزی (یوله)", "Sweden Central (Gavle)"),
+        AzureRegion("switzerlandnorth", "سوئیس شمالی (زوریخ)", "Switzerland North (Zurich)"),
+        AzureRegion("switzerlandwest", "سوئیس غربی (ژنو)", "Switzerland West (Geneva)"),
+        AzureRegion("uaecentral", "امارات مرکزی (ابوظبی)", "UAE Central (Abu Dhabi)"),
+        AzureRegion("uaenorth", "امارات شمالی (دبی)", "UAE North (Dubai)"),
+        AzureRegion("uksouth", "بریتانیا جنوبی (لندن)", "UK South (London)"),
+        AzureRegion("ukwest", "بریتانیا غربی (کاردیف)", "UK West (Cardiff)"),
+        AzureRegion("westcentralus", "آمریکا غرب مرکزی (وایومینگ)", "West Central US (Wyoming)"),
+        AzureRegion("westeurope", "اروپای غربی (هلند)", "West Europe (Netherlands)"),
+        AzureRegion("westindia", "هند غربی (بمبئی)", "West India (Mumbai)"),
+        AzureRegion("westus", "آمریکا غربی (کالیفرنیا)", "West US (California)"),
+        AzureRegion("westus2", "آمریکا غربی ۲ (واشینگتن)", "West US 2 (Washington)"),
+        AzureRegion("westus3", "آمریکا غربی ۳ (آریزونا)", "West US 3 (Arizona)")
+    )
+
+    private val AMIR2_SECRET_REGEX = Regex("""^[0-9A-Za-z_-]{1,64}$""")
+    private val AZURE_REGION_REGEX = Regex("""^[a-z0-9_-]{2,40}$""")
+    private val PROXY_IP_REGEX = Regex("""^[0-9A-Za-z.:\-\[\]]{1,128}$""")
+    private val AMIR2_SECRET_LINE_REGEX = Regex(
+        pattern = """^(\s*const\s+SECRET_DEFAULT\s*=\s*)(['"])(.*?)(\2\s*;)""",
+        option = RegexOption.MULTILINE
+    )
+    private val AMIR1_UUID_LINE_REGEX = Regex(
+        pattern = """((?:const|let|var)\s+(?:uuid|user_?id|id)\s*=\s*["'])([^"']+)(["'])""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val SANITIZE_WORKER_REGEX = Regex("""[^a-zA-Z0-9_-]""")
+    private val SANITIZE_SUBDOMAIN_REGEX = Regex("""[^a-z0-9-]""")
+    private const val MAX_SCRIPT_BYTES = 2 * 1024 * 1024 // 2 MB cap
+
+    fun toRawGitHubUrl(url: String): String {
+        val trimmed = url.trim()
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return trimmed
+        if (uri.host.equals("github.com", ignoreCase = true)) {
+            val parts = (uri.path ?: "").split("/").filter { it.isNotEmpty() }
+            if (parts.size >= 5 && parts[2] == "blob") {
+                val rest = parts.drop(4).joinToString("/")
+                return "https://raw.githubusercontent.com/${parts[0]}/${parts[1]}/${parts[3]}/$rest"
+            }
+        }
+        return trimmed
+    }
+
+    fun validateRemoteScriptUrl(rawUrl: String, isFa: Boolean = false): String {
+        fun checkUri(u: String): URI {
+            val uri = runCatching { URI(u.trim()) }.getOrNull()
+                ?: throw IllegalArgumentException(
+                    if (isFa) "لینک فایل ورکر معتبر نیست." else "Invalid worker script URL."
+                )
+            if (!uri.scheme.equals("https", ignoreCase = true)) {
+                throw IllegalArgumentException(
+                    if (isFa) "فقط لینک‌های امن HTTPS پشتیبانی می‌شوند." else "Only HTTPS script URLs are allowed."
+                )
+            }
+            if (!uri.userInfo.isNullOrEmpty()) {
+                throw IllegalArgumentException(
+                    if (isFa) "لینک فایل ورکر معتبر نیست." else "Invalid worker script URL."
+                )
+            }
+            val host = uri.host?.lowercase()?.trim()?.trimEnd('.')
+                ?: throw IllegalArgumentException(
+                    if (isFa) "دامنه لینک فایل ورکر معتبر نیست." else "Missing host in worker script URL."
+                )
+            if (isBlockedHost(host)) {
+                throw IllegalArgumentException(
+                    if (isFa) "آدرس محلی یا خصوصی برای دریافت اسکریپت مجاز نیست." else "Local or private script URLs are not allowed."
+                )
+            }
+            return uri
+        }
+        checkUri(rawUrl)
+        val converted = toRawGitHubUrl(rawUrl)
+        checkUri(converted)
+        return converted
+    }
+
+    private fun isBlockedHost(host: String): Boolean {
+        if (host == "localhost" || host.endsWith(".localhost") ||
+            host.endsWith(".local") || host.endsWith(".internal")
+        ) {
+            return true
+        }
+        val stripped = host.removePrefix("[").removeSuffix("]")
+        val isLiteralIp = stripped.all { it.isDigit() || it == '.' } || stripped.contains(':')
+        if (!isLiteralIp) return false
+        val addr = runCatching { InetAddress.getByName(stripped) }.getOrNull() ?: return true
+        return addr.isAnyLocalAddress ||
+            addr.isLoopbackAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress ||
+            addr.isMulticastAddress
+    }
+
+    fun sanitizeWorkerName(rawName: String, isFa: Boolean = false): String {
+        val cleaned = rawName.trim()
+            .replace(SANITIZE_WORKER_REGEX, "-")
+            .trim('-')
+            .take(63)
+        if (cleaned.isEmpty()) {
+            throw IllegalArgumentException(
+                if (isFa) "نام ورکر معتبر نیست." else "Invalid worker name."
+            )
+        }
+        return cleaned
+    }
+
+    fun injectAuth(code: String, preset: DeployPreset, value: String, isFa: Boolean = false): String {
+        if (value.isEmpty()) return code
+        if (preset == DeployPreset.AMIR2) {
+            val match = AMIR2_SECRET_LINE_REGEX.find(code)
+                ?: throw IllegalStateException(
+                    if (isFa) "مقدار SECRET_DEFAULT در اسکریپت ورکر AMIR2 پیدا نشد."
+                    else "SECRET_DEFAULT not found in AMIR2 worker script."
+                )
+            val replacement = "${match.groupValues[1]}${match.groupValues[2]}$value${match.groupValues[4]}"
+            return code.replaceRange(match.range, replacement)
+        }
+
+        val match = AMIR1_UUID_LINE_REGEX.find(code)
+        return if (match != null) {
+            val replacement = "${match.groupValues[1]}$value${match.groupValues[3]}"
+            code.replaceRange(match.range, replacement)
+        } else {
+            "const UUID = \"$value\";\n$code"
+        }
+    }
+
+    fun makeConfigKey(
+        preset: DeployPreset,
+        authValue: String,
+        host: String,
+        workerName: String,
+        proxyIp: String
+    ): String {
+        if (preset == DeployPreset.AMIR2) {
+            val ip = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
+            val encodedTag = URLEncoder.encode("$workerName Config", "UTF-8").replace("+", "%20")
+            return "amir2://$authValue?wss://$host/&&proxy=$ip#$encodedTag"
+        }
+        return "amir://$authValue?wss://$host/&#$workerName"
+    }
+
+    fun looksLikeCloudflareToken(candidate: String): Boolean {
+        val trimmed = candidate.trim()
+        if (trimmed.length !in 24..160) return false
+        if (trimmed.any { it.isWhitespace() }) return false
+        if (trimmed.contains("://")) return false
+        return trimmed.all { it.isLetterOrDigit() || it == '_' || it == '-' }
+    }
+
+    fun verifyToken(token: String, isFa: Boolean): Result<VerifiedAccount> = runCatching {
+        val cleanToken = token.trim()
+        if (cleanToken.isEmpty()) {
+            throw IllegalArgumentException(
+                if (isFa) "توکن کلودفلر را وارد کنید." else "Please enter your Cloudflare API Token."
+            )
+        }
+
+        val verifyJson = cfJsonRequest("GET", "$CF_API/user/tokens/verify", cleanToken, null)
+        if (!verifyJson.optBoolean("success", false)) {
+            throw IOException(formatCfError(if (isFa) "توکن نامعتبر است" else "Token invalid", verifyJson))
+        }
+        val status = verifyJson.optJSONObject("result")?.optString("status").orEmpty().ifBlank { "active" }
+
+        val accJson = cfJsonRequest("GET", "$CF_API/accounts", cleanToken, null)
+        val resultArr = accJson.optJSONArray("result")
+        if (!accJson.optBoolean("success", false) || resultArr == null || resultArr.length() == 0) {
+            throw IOException(formatCfError(if (isFa) "خطا در دریافت اکانت کلودفلر" else "Account error", accJson))
+        }
+
+        val accounts = buildList {
+            for (i in 0 until resultArr.length()) {
+                val obj = resultArr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                val name = obj.optString("name").trim().ifBlank { "Cloudflare" }
+                if (id.isNotEmpty()) add(CfAccount(id = id, name = name))
+            }
+        }
+        val primary = accounts.firstOrNull()
+            ?: throw IOException(if (isFa) "اکانت کلودفلر یافت نشد." else "No Cloudflare account found.")
+
+        VerifiedAccount(
+            accountId = primary.id,
+            accountName = primary.name,
+            tokenStatus = status,
+            accounts = accounts
+        )
+    }
+
+    fun deployWorker(
+        token: String,
+        preferredAccountId: String,
+        preset: DeployPreset,
+        workerName: String,
+        workerUrl: String,
+        authValue: String,
+        proxyIp: String,
+        azureRegion: String,
+        isFa: Boolean,
+        onStage: (DeployStage) -> Unit = {}
+    ): Result<DeployResult> = runCatching {
+        val cleanToken = token.trim()
+        if (cleanToken.isEmpty()) {
+            throw IllegalArgumentException(
+                if (isFa) "ابتدا API Token کلودفلر را وارد کنید." else "Enter your Cloudflare API Token first."
+            )
+        }
+
+        onStage(DeployStage.VERIFYING_TOKEN)
+        val verified = verifyToken(cleanToken, isFa).getOrThrow()
+        val accountId = verified.accounts.firstOrNull { it.id == preferredAccountId }?.id
+            ?: verified.accountId
+
+        val cleanName = sanitizeWorkerName(workerName, isFa)
+
+        val resolvedAuth = if (preset == DeployPreset.AMIR2) {
+            val secret = authValue.trim().ifEmpty { DEFAULT_AMIR2_SECRET }
+            if (!AMIR2_SECRET_REGEX.matches(secret)) {
+                throw IllegalArgumentException(
+                    if (isFa) "رمز معتبر (۱ تا ۶۴ کاراکتر عدد یا حروف انگلیسی) برای AMIR2 وارد کنید."
+                    else "Enter a valid AMIR2 secret (1-64 alphanumeric characters)."
+                )
+            }
+            secret
+        } else {
+            val rawUuid = authValue.trim().ifEmpty { UUID.randomUUID().toString() }
+            runCatching { UUID.fromString(rawUuid).toString() }.getOrElse {
+                throw IllegalArgumentException(
+                    if (isFa) "فرمت UUID معتبر نیست." else "Invalid UUID format."
+                )
+            }
+        }
+
+        val cleanProxyIp = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
+        if (preset == DeployPreset.AMIR2 && !PROXY_IP_REGEX.matches(cleanProxyIp)) {
+            throw IllegalArgumentException(
+                if (isFa) "آی‌پی پروکسی معتبر نیست." else "Invalid Proxy IP."
+            )
+        }
+
+        val cleanRegion = azureRegion.trim().lowercase()
+        if (!AZURE_REGION_REGEX.matches(cleanRegion)) {
+            throw IllegalArgumentException(
+                if (isFa) "نام منطقه Azure معتبر نیست." else "Invalid Azure region."
+            )
+        }
+
+        val targetScriptUrl = workerUrl.trim().ifEmpty {
+            PRESET_URLS[preset].orEmpty()
+        }
+        val safeRawUrl = validateRemoteScriptUrl(targetScriptUrl, isFa)
+
+        onStage(DeployStage.FETCHING_SCRIPT)
+        val rawScript = fetchTextScript(safeRawUrl, isFa)
+        val patchedScript = injectAuth(rawScript, preset, resolvedAuth, isFa)
+
+        onStage(DeployStage.PREPARING_SUBDOMAIN)
+        val subdomain = ensureSubdomain(accountId, cleanToken)
+        val workerHost = "$cleanName.$subdomain.workers.dev"
+
+        onStage(DeployStage.DEPLOYING_WORKER)
+        uploadWorkerModule(
+            accountId = accountId,
+            token = cleanToken,
+            workerName = cleanName,
+            scriptCode = patchedScript,
+            azureRegion = cleanRegion,
+            isFa = isFa
+        )
+
+        onStage(DeployStage.ENABLING_SUBDOMAIN)
+        enableWorkerSubdomain(accountId, cleanToken, cleanName)
+
+        val configKey = makeConfigKey(
+            preset = preset,
+            authValue = resolvedAuth,
+            host = workerHost,
+            workerName = cleanName,
+            proxyIp = cleanProxyIp
+        )
+
+        DeployResult(
+            preset = preset,
+            workerName = cleanName,
+            workerUrl = "https://$workerHost/",
+            accountId = accountId,
+            placement = "azure:$cleanRegion",
+            authValue = resolvedAuth,
+            configKey = configKey
+        )
+    }
+
+    private fun ensureSubdomain(accountId: String, token: String): String {
+        val getJson = cfJsonRequest("GET", "$CF_API/accounts/$accountId/workers/subdomain", token, null)
+        val existing = getJson.optJSONObject("result")?.optString("subdomain").orEmpty().trim()
+        if (getJson.optBoolean("success", false) && existing.isNotEmpty()) {
+            return existing
+        }
+        val fallbackSub = "w-${accountId.take(10).lowercase()}".replace(SANITIZE_SUBDOMAIN_REGEX, "")
+        val payload = JSONObject().put("subdomain", fallbackSub).toString()
+        val putJson = cfJsonRequest("PUT", "$CF_API/accounts/$accountId/workers/subdomain", token, payload)
+        return putJson.optJSONObject("result")?.optString("subdomain").orEmpty().trim().ifEmpty { fallbackSub }
+    }
+
+    private fun uploadWorkerModule(
+        accountId: String,
+        token: String,
+        workerName: String,
+        scriptCode: String,
+        azureRegion: String,
+        isFa: Boolean
+    ) {
+        val metadataJson = JSONObject()
+            .put("main_module", "worker.js")
+            .put("compatibility_date", "2025-05-01")
+            .put("placement", JSONObject().put("region", "azure:$azureRegion"))
+            .toString()
+
+        val boundary = "----PalaNGCFBoundary${UUID.randomUUID().toString().replace("-", "")}"
+        val bodyBytes = ByteArrayOutputStream().apply {
+            write("--$boundary\r\n".toByteArray(Charsets.UTF_8))
+            write("Content-Disposition: form-data; name=\"metadata\"\r\n".toByteArray(Charsets.UTF_8))
+            write("Content-Type: application/json\r\n\r\n".toByteArray(Charsets.UTF_8))
+            write(metadataJson.toByteArray(Charsets.UTF_8))
+            write("\r\n".toByteArray(Charsets.UTF_8))
+
+            write("--$boundary\r\n".toByteArray(Charsets.UTF_8))
+            write("Content-Disposition: form-data; name=\"worker.js\"; filename=\"worker.js\"\r\n".toByteArray(Charsets.UTF_8))
+            write("Content-Type: application/javascript+module\r\n\r\n".toByteArray(Charsets.UTF_8))
+            write(scriptCode.toByteArray(Charsets.UTF_8))
+            write("\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8))
+        }.toByteArray()
+
+        val conn = (URL("$CF_API/accounts/$accountId/workers/scripts/$workerName").openConnection() as HttpURLConnection)
+        try {
+            conn.requestMethod = "PUT"
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 35_000
+            conn.doOutput = true
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            conn.setFixedLengthStreamingMode(bodyBytes.size)
+            conn.outputStream.use { it.write(bodyBytes) }
+
+            val responseText = readHttpBody(conn)
+            val json = runCatching { JSONObject(responseText) }.getOrNull()
+                ?: throw IOException(
+                    if (isFa) "پاسخ نامعتبر از کلودفلر (کد ${conn.responseCode})"
+                    else "Invalid Cloudflare response (HTTP ${conn.responseCode})"
+                )
+            if (!json.optBoolean("success", false)) {
+                throw IOException(formatCfError(if (isFa) "خطا در دیپلوی ورکر" else "Deploy failed", json))
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun enableWorkerSubdomain(accountId: String, token: String, workerName: String) {
+        val body = JSONObject().put("enabled", true).toString()
+        runCatching {
+            cfJsonRequest("POST", "$CF_API/accounts/$accountId/workers/scripts/$workerName/subdomain", token, body)
+        }
+    }
+
+    private fun cfJsonRequest(method: String, urlStr: String, token: String, jsonBody: String?): JSONObject {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+        try {
+            conn.requestMethod = method
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 25_000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Accept", "application/json")
+            if (jsonBody != null) {
+                conn.doOutput = true
+                val bytes = jsonBody.toByteArray(Charsets.UTF_8)
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { it.write(bytes) }
+            }
+            val text = readHttpBody(conn)
+            return runCatching { JSONObject(text) }.getOrElse {
+                throw IOException("Cloudflare API error (HTTP ${conn.responseCode})")
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fetchTextScript(urlStr: String, isFa: Boolean): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+        try {
+            conn.requestMethod = "GET"
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 25_000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("Accept", "text/plain, application/javascript, */*")
+            conn.setRequestProperty("User-Agent", "PalaNG-Android/1.0")
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw IOException(
+                    if (isFa) "خطا در دریافت فایل ورکر از گیت‌هاب (کد $code)"
+                    else "Failed to fetch worker script (HTTP $code)"
+                )
+            }
+            val finalUri = runCatching { conn.url.toURI() }.getOrNull()
+            if (finalUri == null || !finalUri.scheme.equals("https", ignoreCase = true) ||
+                finalUri.host.isNullOrBlank() || isBlockedHost(finalUri.host.lowercase())
+            ) {
+                throw IOException(
+                    if (isFa) "تغییر مسیر ناامن در دریافت فایل ورکر مسدود شد."
+                    else "Blocked unsafe redirect while fetching script."
+                )
+            }
+            val bytes = conn.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_SCRIPT_BYTES) {
+                        throw IOException(
+                            if (isFa) "حجم فایل ورکر بیش از حد مجاز است."
+                            else "Worker script exceeds maximum allowed size."
+                        )
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+            val script = bytes.toString(Charsets.UTF_8)
+            if (script.isBlank()) {
+                throw IOException(
+                    if (isFa) "فایل ورکر خالی است." else "Fetched worker script is empty."
+                )
+            }
+            return script
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun readHttpBody(conn: HttpURLConnection): String {
+        val stream = if (conn.responseCode in 200..399) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+        return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+    }
+
+    private fun formatCfError(prefix: String, json: JSONObject): String {
+        val errors: JSONArray? = json.optJSONArray("errors")
+        if (errors == null || errors.length() == 0) return prefix
+        val details = buildList {
+            for (i in 0 until errors.length()) {
+                val obj = errors.optJSONObject(i)
+                val msg = obj?.optString("message").orEmpty().trim()
+                val code = obj?.optInt("code", 0) ?: 0
+                if (msg.isNotEmpty()) {
+                    add(if (code != 0) "[$code] $msg" else msg)
+                }
+            }
+        }.joinToString(" • ")
+        return if (details.isNotEmpty()) "$prefix: $details" else prefix
+    }
+}

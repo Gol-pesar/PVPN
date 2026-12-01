@@ -745,4 +745,114 @@ class AmirEngineTest {
         assertTrue("Expected medium ($medium) > slow ($slow)", medium > slow)
         assertTrue("Expected slow ($slow) > verySlow ($verySlow)", slow > verySlow)
     }
+
+    @Test
+    fun `cloudflareDeployer converts GitHub URLs and enforces safe HTTPS script URLs`() {
+        val raw = com.example.vpn.CloudflareDeployer.toRawGitHubUrl(
+            "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js"
+        )
+        assertEquals("https://raw.githubusercontent.com/Gol-pesar/AMIR2/main/worker.js", raw)
+
+        val validated = com.example.vpn.CloudflareDeployer.validateRemoteScriptUrl(
+            "https://github.com/Gol-pesar/AmirProtocol/blob/main/worker.js"
+        )
+        assertEquals("https://raw.githubusercontent.com/Gol-pesar/AmirProtocol/main/worker.js", validated)
+
+        val blockedUrls = listOf(
+            "http://raw.githubusercontent.com/Gol-pesar/AMIR2/main/worker.js",
+            "https://127.0.0.1/worker.js",
+            "https://localhost/worker.js",
+            "https://169.254.169.254/latest/meta-data",
+            "https://192.168.1.10/worker.js",
+            "https://10.0.0.5/worker.js",
+            "https://user:pass@github.com/a/b/blob/main/worker.js"
+        )
+        for (bad in blockedUrls) {
+            val threw = runCatching {
+                com.example.vpn.CloudflareDeployer.validateRemoteScriptUrl(bad)
+            }.isFailure
+            assertTrue("Expected URL to be rejected: $bad", threw)
+        }
+    }
+
+    @Test
+    fun `cloudflareDeployer injects AMIR1 UUID and AMIR2 SECRET_DEFAULT accurately`() {
+        val amir2Src = """
+            // header comment
+            const SECRET_DEFAULT = 'old-secret';
+            const OTHER = 'keep-me';
+            export default { fetch() { return new Response('ok'); } };
+        """.trimIndent()
+        val amir2Patched = com.example.vpn.CloudflareDeployer.injectAuth(
+            amir2Src,
+            com.example.vpn.DeployPreset.AMIR2,
+            "98765"
+        )
+        assertTrue(amir2Patched.contains("const SECRET_DEFAULT = '98765';"))
+        assertTrue(amir2Patched.contains("const OTHER = 'keep-me';"))
+        assertEquals(amir2Src.lines().size, amir2Patched.lines().size)
+
+        val missingSecretThrew = runCatching {
+            com.example.vpn.CloudflareDeployer.injectAuth(
+                "export default {};",
+                com.example.vpn.DeployPreset.AMIR2,
+                "1234"
+            )
+        }.isFailure
+        assertTrue("Expected missing SECRET_DEFAULT to throw", missingSecretThrew)
+
+        val uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
+        val amir1Src = "const UUID = \"00000000-0000-0000-0000-000000000000\";\nconsole.log(UUID);"
+        val amir1Patched = com.example.vpn.CloudflareDeployer.injectAuth(
+            amir1Src,
+            com.example.vpn.DeployPreset.AMIR1,
+            uuid
+        )
+        assertTrue(amir1Patched.startsWith("const UUID = \"$uuid\";"))
+
+        val fallbackPatched = com.example.vpn.CloudflareDeployer.injectAuth(
+            "export default {};",
+            com.example.vpn.DeployPreset.CUSTOM,
+            uuid
+        )
+        assertTrue(fallbackPatched.startsWith("const UUID = \"$uuid\";\n"))
+    }
+
+    @Test
+    fun `cloudflareDeployer config keys decode cleanly into VpnProfile and include all 55 Azure regions`() {
+        assertEquals(55, com.example.vpn.CloudflareDeployer.AZURE_REGIONS.size)
+        assertTrue(com.example.vpn.CloudflareDeployer.AZURE_REGIONS.any { it.code == "germanywestcentral" })
+
+        val uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
+        val amir1Key = com.example.vpn.CloudflareDeployer.makeConfigKey(
+            preset = com.example.vpn.DeployPreset.AMIR1,
+            authValue = uuid,
+            host = "my-worker.sub.workers.dev",
+            workerName = "my-worker",
+            proxyIp = ""
+        )
+        assertEquals("amir://$uuid?wss://my-worker.sub.workers.dev/&#my-worker", amir1Key)
+        val decoded1 = AmirConfigCodec.decode(amir1Key).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR, decoded1.protocol)
+        assertEquals(uuid, decoded1.uuid)
+        assertEquals("my-worker.sub.workers.dev", decoded1.workerHost)
+
+        val amir2Key = com.example.vpn.CloudflareDeployer.makeConfigKey(
+            preset = com.example.vpn.DeployPreset.AMIR2,
+            authValue = "1234",
+            host = "my-worker.sub.workers.dev",
+            workerName = "my-worker",
+            proxyIp = "140.82.34.205"
+        )
+        assertEquals("amir2://1234?wss://my-worker.sub.workers.dev/&&proxy=140.82.34.205#my-worker%20Config", amir2Key)
+        val decoded2 = AmirConfigCodec.decode(amir2Key).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR2, decoded2.protocol)
+        assertEquals("1234", decoded2.uuid)
+        assertEquals("140.82.34.205", decoded2.proxyIp)
+        assertEquals("my-worker.sub.workers.dev", decoded2.workerHost)
+
+        assertTrue(com.example.vpn.CloudflareDeployer.looksLikeCloudflareToken("aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW3xY5zA7_"))
+        assertFalse(com.example.vpn.CloudflareDeployer.looksLikeCloudflareToken("https://example.com"))
+        assertFalse(com.example.vpn.CloudflareDeployer.looksLikeCloudflareToken("short"))
+    }
 }

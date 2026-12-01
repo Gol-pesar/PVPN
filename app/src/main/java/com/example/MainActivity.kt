@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.BrightnessAuto
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
@@ -99,6 +100,7 @@ import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.ConfigsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LogsScreen
+import com.example.ui.screens.SignupScreen
 import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.LeopardBackdrop
 import com.example.ui.theme.PalangTheme
@@ -139,6 +141,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
     val updateStatusMsg by vm.updateStatusMsg.collectAsState()
     val updateDismissed by vm.updateDismissed.collectAsState()
+    val signupState by vm.signupState.collectAsState()
 
     val strings = remember(settings.lang) { stringsFor(settings.lang) }
     val layoutDir = if (settings.lang == AppLang.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -372,6 +375,13 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Filled.CloudUpload, contentDescription = strings.navSignup) },
+                                label = { Text(strings.navSignup) },
+                                modifier = Modifier.testTag("nav_signup")
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 3,
+                                onClick = { selectedTab = 3 },
                                 icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = strings.navLogs) },
                                 label = { Text(strings.navLogs) },
                                 modifier = Modifier.testTag("nav_logs")
@@ -469,6 +479,46 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 onExportProfileQr = { exportQrProfile = it },
                                 onOpenPerAppDialog = { showPerAppDialog = true },
                                 onCheckUpdates = { vm.checkForUpdates(silent = false) }
+                            )
+
+                            2 -> SignupScreen(
+                                isDark = isDark,
+                                lang = settings.lang,
+                                strings = strings,
+                                state = signupState,
+                                onAcknowledgeNotice = { vm.acknowledgeSignupNotice() },
+                                onUpdateToken = { vm.updateSignupToken(it) },
+                                onSelectAccount = { vm.selectSignupAccount(it) },
+                                onVerifyToken = { vm.verifyCloudflareToken(it) },
+                                onSelectPreset = { vm.selectSignupPreset(it) },
+                                onUpdateWorkerName = { vm.updateSignupWorkerName(it) },
+                                onUpdateWorkerUrl = { vm.updateSignupWorkerUrl(it) },
+                                onUpdateAuthValue = { vm.updateSignupAuthValue(it) },
+                                onGenerateUuid = { vm.generateSignupUuid() },
+                                onUpdateProxyIp = { vm.updateSignupProxyIp(it) },
+                                onSelectAzureRegion = { vm.selectSignupAzureRegion(it) },
+                                onUpdateCustomAzureRegion = { vm.updateSignupCustomAzureRegion(it) },
+                                onDeployWorker = { vm.deployCloudflareWorker() },
+                                onImportAndActivateConfig = { key ->
+                                    val count = vm.importFromText(key)
+                                    if (count > 0) {
+                                        selectedTab = 0
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.signupImportedAndActiveToast)
+                                        }
+                                    } else {
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.invalidConfigToast)
+                                        }
+                                    }
+                                },
+                                onCopyText = { text ->
+                                    copyToClipboard(context, text)
+                                    uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
+                                },
+                                onShowMessage = { msg ->
+                                    uiScope.launch { snackbar.showSnackbar(msg) }
+                                }
                             )
 
                             else -> LogsScreen(
