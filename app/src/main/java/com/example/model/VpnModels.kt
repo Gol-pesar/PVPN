@@ -79,23 +79,17 @@ data class UpstreamProxyConfig(
     val host: String = "",
     val port: Int = DEFAULT_HTTP_UPSTREAM_PORT,
     val username: String = "",
-    val password: String = "",
-    val httpRelayMode: Boolean = false,
-    val allowInsecureTls: Boolean = false
+    val password: String = ""
 ) {
     val isUsable: Boolean
         get() = enabled && host.trim().isNotEmpty() && port in 1..65535
 
     val endpointSummary: String
-        get() {
-            val base = "${type.id}://${host.trim()}:$port"
-            return if (httpRelayMode) "$base (HTTP-Relay)" else base
-        }
+        get() = "${type.id}://${host.trim()}:$port"
 
     companion object {
         const val DEFAULT_HTTP_UPSTREAM_PORT = 8080
         const val DEFAULT_SOCKS_UPSTREAM_PORT = 1080
-        const val DEFAULT_MASTER_HTTP_RELAY_PORT = 8085
     }
 }
 
@@ -246,3 +240,17 @@ data class AppUpdateInfo(
     val releaseUrl: String,
     val apkDownloadUrl: String?
 )
+
+data class CleanIpProbe(
+    val ip: String,
+    val latencyMs: Long
+)
+
+data class CleanIpScanState(
+    val isScanning: Boolean = false,
+    val testedCount: Int = 0,
+    val totalTarget: Int = 0,
+    val results: List<CleanIpProbe> = emptyList(),
+    val error: String? = null
+)
+

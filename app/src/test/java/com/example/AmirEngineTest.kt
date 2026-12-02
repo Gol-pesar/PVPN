@@ -877,8 +877,8 @@ class AmirEngineTest {
         assertTrue("sleepWeight should still be dominant at start", state.sleepWeight > 0.9f)
         assertEquals(0f, state.runWeight, 0.0001f)
 
-        // Advance ~0.70s: finishes SLEEPING -> SITTING and chains cleanly into SITTING -> RUNNING
-        repeat(45) {
+        // Advance ~1.52s (95 frames @ 16ms): finishes slow SLEEPING -> SITTING (1.35s) and chains cleanly into SITTING -> RUNNING
+        repeat(95) {
             state = com.example.ui.components.stepLeopardMotion(
                 state = state,
                 desiredMood = com.example.ui.components.LeopardMood.RUNNING,
@@ -902,8 +902,8 @@ class AmirEngineTest {
         assertEquals(com.example.ui.components.LeopardMood.SITTING, state.toMood)
         assertEquals(prevRunWeight, state.runWeight, 0.05f)
 
-        // Advance to settle into SITTING
-        repeat(60) {
+        // Advance to settle smoothly into SITTING
+        repeat(90) {
             state = com.example.ui.components.stepLeopardMotion(
                 state = state,
                 desiredMood = com.example.ui.components.LeopardMood.SITTING,
@@ -914,6 +914,28 @@ class AmirEngineTest {
         assertFalse(state.isTransitioning)
         assertEquals(com.example.ui.components.LeopardMood.SITTING, state.toMood)
         assertEquals(1f, state.sitWeight, 0.0001f)
+
+        // Transition slowly from SITTING -> SLEEPING (~1.45s)
+        state = com.example.ui.components.stepLeopardMotion(
+            state = state,
+            desiredMood = com.example.ui.components.LeopardMood.SLEEPING,
+            targetRunRate = 2.0f,
+            dtSec = 0.016f
+        )
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, state.fromMood)
+        assertEquals(com.example.ui.components.LeopardMood.SLEEPING, state.toMood)
+        assertTrue(state.isTransitioning)
+        repeat(100) {
+            state = com.example.ui.components.stepLeopardMotion(
+                state = state,
+                desiredMood = com.example.ui.components.LeopardMood.SLEEPING,
+                targetRunRate = 2.0f,
+                dtSec = 0.016f
+            )
+        }
+        assertFalse(state.isTransitioning)
+        assertEquals(com.example.ui.components.LeopardMood.SLEEPING, state.toMood)
+        assertEquals(1f, state.sleepWeight, 0.0001f)
     }
 
     @Test
@@ -982,8 +1004,8 @@ class AmirEngineTest {
         assertTrue("Should be braking toward grounded paws", state.brakingToGroundSec > 0f)
         assertTrue(state.isTransitioning)
 
-        // Advance smoothly until settled into SITTING
-        repeat(60) {
+        // Advance smoothly (~1.8s total including braking + 1.25s slow settle) until settled into SITTING
+        repeat(115) {
             state = com.example.ui.components.stepLeopardMotion(
                 state = state,
                 desiredMood = com.example.ui.components.LeopardMood.SITTING,
@@ -1187,149 +1209,59 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `httpRelayWorker generates valid hybrid Durable Object script and httpRelayClient tunnels end to end over HTTP proxy`() {
-        val uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
-        val script = com.example.vpn.AmirHttpRelayWorker.generateScript(uuid)
-        assertTrue(script.contains("const UUID = \"$uuid\";"))
-        assertTrue(script.contains("export class AmirRelaySession"))
-        assertTrue(script.contains("/amir-relay"))
-        assertTrue(script.contains("cloudflare:sockets"))
+    fun `iranBypassRules matches ir domains domestic sites private ips and banking apps`() {
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("shaparak.ir"))
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("sub.bankmellat.ir."))
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("digikala.com"))
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("api.snapp.cab"))
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("192.168.1.10"))
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("10.0.0.1"))
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("127.0.0.1"))
+        assertTrue(com.example.vpn.IranBypassRules.shouldBypassHost("localhost"))
 
-        // Chunked response decoding + X-Amir-Eof parsing
-        val rawChunked = (
-            "HTTP/1.1 200 OK\r\n" +
-                "Transfer-Encoding: chunked\r\n" +
-                "X-Amir-Eof: 1\r\n\r\n" +
-                "5\r\nHELLO\r\n6\r\n-RELAY\r\n0\r\n\r\n"
-            ).toByteArray(Charsets.US_ASCII)
-        val parsedResp = com.example.vpn.HttpRelayClient.readHttpResponse(java.io.ByteArrayInputStream(rawChunked))
-        assertEquals(200, parsedResp.statusCode)
-        assertTrue(parsedResp.isEof)
-        assertEquals("HELLO-RELAY", String(parsedResp.body, Charsets.US_ASCII))
+        assertFalse(com.example.vpn.IranBypassRules.shouldBypassHost("google.com"))
+        assertFalse(com.example.vpn.IranBypassRules.shouldBypassHost("cloudflare.com"))
+        assertFalse(com.example.vpn.IranBypassRules.shouldBypassHost("1.1.1.1"))
+        assertFalse(com.example.vpn.IranBypassRules.shouldBypassHost("myworker.workers.dev"))
 
-        // Live loopback end-to-end HTTP-Relay session through an HTTP Proxy (MasterHttpRelayVPN pattern)
-        java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1")).use { mockProxy ->
-            val serverUploaded = java.util.concurrent.atomic.AtomicReference<String>("")
-            val sessionKeyRef = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
-            val stopServer = java.util.concurrent.atomic.AtomicBoolean(false)
+        assertTrue(com.example.vpn.IranBypassRules.isIranianApp("ir.mci.ecareapp", "My Irancell"))
+        assertTrue(com.example.vpn.IranBypassRules.isIranianApp("com.digikala", "Digikala"))
+        assertTrue(com.example.vpn.IranBypassRules.isIranianApp("com.example.unknown", "همراه بانک ملی"))
+        assertFalse(com.example.vpn.IranBypassRules.isIranianApp("com.whatsapp", "WhatsApp"))
+        assertFalse(com.example.vpn.IranBypassRules.isIranianApp("org.telegram.messenger", "Telegram"))
+    }
 
-            val serverThread = Thread {
-                while (!stopServer.get()) {
-                    val conn = try {
-                        mockProxy.accept()
-                    } catch (_: Exception) {
-                        break
-                    }
-                    try {
-                        conn.use { s ->
-                            val input = java.io.BufferedInputStream(s.getInputStream())
-                            fun readLine(): String? {
-                                val sb = StringBuilder()
-                                while (true) {
-                                    val b = input.read()
-                                    if (b == -1) return if (sb.isEmpty()) null else sb.toString()
-                                    if (b == '\n'.code) {
-                                        if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
-                                        return sb.toString()
-                                    }
-                                    sb.append(b.toChar())
-                                }
-                            }
-                            val reqLine = readLine() ?: return@use
-                            val headers = LinkedHashMap<String, String>()
-                            while (true) {
-                                val h = readLine() ?: break
-                                if (h.isEmpty()) break
-                                val c = h.indexOf(':')
-                                if (c > 0) headers[h.substring(0, c).trim().lowercase()] = h.substring(c + 1).trim()
-                            }
-                            val len = headers["content-length"]?.toIntOrNull() ?: 0
-                            val body = ByteArray(len)
-                            var off = 0
-                            while (off < len) {
-                                val n = input.read(body, off, len - off)
-                                if (n <= 0) break
-                                off += n
-                            }
-                            val op = headers["x-amir-op"].orEmpty()
-                            val out = s.getOutputStream()
-                            if (op == "open" && reqLine.startsWith("POST http://")) {
-                                val nonce = body.copyOfRange(0, 16)
-                                val key = AmirProtocol.deriveKey(uuid, nonce)
-                                sessionKeyRef.set(key)
-                                val okMac = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8)).copyOfRange(0, 16)
-                                val wireAck = AmirProtocol.xorCopy(okMac, 0, 16, key)
-                                val head = "HTTP/1.1 200 OK\r\nContent-Length: ${wireAck.size}\r\nX-Amir-Eof: 0\r\nConnection: close\r\n\r\n"
-                                out.write(head.toByteArray(Charsets.US_ASCII))
-                                out.write(wireAck)
-                                out.flush()
-                            } else if (op == "sync") {
-                                val key = sessionKeyRef.get()!!
-                                if (body.isNotEmpty()) {
-                                    val plainUp = AmirProtocol.xorCopy(body, 0, body.size, key)
-                                    serverUploaded.set(String(plainUp, Charsets.US_ASCII))
-                                    val replyPlain = "WORLD-FROM-DO".toByteArray(Charsets.US_ASCII)
-                                    val replyEnc = AmirProtocol.xorCopy(replyPlain, 0, replyPlain.size, key)
-                                    val head = "HTTP/1.1 200 OK\r\nContent-Length: ${replyEnc.size}\r\nX-Amir-Eof: 1\r\nConnection: close\r\n\r\n"
-                                    out.write(head.toByteArray(Charsets.US_ASCII))
-                                    out.write(replyEnc)
-                                    out.flush()
-                                } else {
-                                    val head = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Amir-Eof: 0\r\nConnection: close\r\n\r\n"
-                                    out.write(head.toByteArray(Charsets.US_ASCII))
-                                    out.flush()
-                                }
-                            } else {
-                                out.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Amir-Eof: 1\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
-                                out.flush()
-                            }
-                        }
-                    } catch (_: Exception) {
-                    }
-                }
-            }.apply { isDaemon = true; start() }
-
-            try {
-                val profile = VpnProfile(
-                    name = "Hybrid Test",
-                    uuid = uuid,
-                    workerHost = "relay.test.workers.dev",
-                    workerUrl = "http://relay.test.workers.dev/",
-                    cleanIp = ""
-                )
-                val upstream = com.example.model.UpstreamProxyConfig(
-                    enabled = true,
-                    type = com.example.model.UpstreamProxyType.HTTP,
-                    host = "127.0.0.1",
-                    port = mockProxy.localPort,
-                    httpRelayMode = true,
-                    allowInsecureTls = true
-                )
-                val dialer = com.example.vpn.DirectAmirDialer(
-                    socketProtector = { true },
-                    upstreamProxy = upstream
-                )
-                val session = dialer.openTunnel(
-                    profile = profile,
-                    targetHost = "example.com",
-                    targetPort = 443,
-                    countAsActiveTunnel = false
-                )
-                session.setReadTimeout(4_000)
-                assertTrue(session.sendPlaintext("HELLO-MASTER-RELAY".toByteArray(Charsets.US_ASCII)))
-                val down = session.readPlaintext()
-                assertNotNull("Expected decrypted downstream bytes from HTTP-Relay", down)
-                assertEquals("WORLD-FROM-DO", String(down!!, Charsets.US_ASCII))
-                assertEquals("HELLO-MASTER-RELAY", serverUploaded.get())
-                // Next read sees EOF sentinel cleanly
-                assertEquals(null, session.readPlaintext())
-                session.close()
-            } finally {
-                stopServer.set(true)
-                runCatching { mockProxy.close() }
-                serverThread.join(2_000)
-            }
+    @Test
+    fun `cleanIpScanner generates requested unique valid ipv4 candidates`() {
+        val candidates = com.example.vpn.CleanIpScanner.generateCandidates(totalCount = 30)
+        assertEquals(30, candidates.size)
+        assertEquals(30, candidates.toSet().size)
+        val ipv4Regex = Regex("""^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$""")
+        for (ip in candidates) {
+            assertTrue("Invalid IP format: $ip", ipv4Regex.matches(ip))
+            val octets = ip.split('.').map { it.toInt() }
+            assertTrue("Octets out of range: $ip", octets.all { it in 0..255 })
+            assertTrue("Should not emit network/broadcast last octet: $ip", octets[3] in 1..254)
         }
+    }
+
+    @Test
+    fun `sortProfilesByLatency orders lowest success first then idle then failed`() {
+        val pSlow = VpnProfile(id = "slow", name = "Slow", uuid = "u1", workerHost = "a.workers.dev", workerUrl = "wss://a.workers.dev/", cleanIp = "")
+        val pFail = VpnProfile(id = "fail", name = "Fail", uuid = "u2", workerHost = "b.workers.dev", workerUrl = "wss://b.workers.dev/", cleanIp = "")
+        val pFast = VpnProfile(id = "fast", name = "Fast", uuid = "u3", workerHost = "c.workers.dev", workerUrl = "wss://c.workers.dev/", cleanIp = "")
+        val pIdle = VpnProfile(id = "idle", name = "Idle", uuid = "u4", workerHost = "d.workers.dev", workerUrl = "wss://d.workers.dev/", cleanIp = "")
+
+        val sorted = com.example.ui.VpnViewModel.sortProfilesByLatency(
+            profiles = listOf(pSlow, pFail, pFast, pIdle),
+            latencies = mapOf(
+                "slow" to com.example.model.ConfigLatencyState.Success(420),
+                "fail" to com.example.model.ConfigLatencyState.Failed("timeout"),
+                "fast" to com.example.model.ConfigLatencyState.Success(95),
+                "idle" to com.example.model.ConfigLatencyState.Idle
+            )
+        )
+        assertEquals(listOf("fast", "slow", "idle", "fail"), sorted.map { it.id })
     }
 }
 

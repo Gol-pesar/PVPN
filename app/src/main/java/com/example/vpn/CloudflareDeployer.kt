@@ -14,7 +14,6 @@ import java.util.UUID
 enum class DeployPreset(val id: String) {
     AMIR1("AMIR1"),
     AMIR2("AMIR2"),
-    HTTP_RELAY("HTTP_RELAY"),
     CUSTOM("CUSTOM")
 }
 
@@ -370,18 +369,14 @@ object CloudflareDeployer {
             )
         }
 
-        val patchedScript = if (preset == DeployPreset.HTTP_RELAY) {
-            AmirHttpRelayWorker.generateScript(resolvedAuth)
-        } else {
-            val targetScriptUrl = workerUrl.trim().ifEmpty {
-                PRESET_URLS[preset].orEmpty()
-            }
-            val safeRawUrl = validateRemoteScriptUrl(targetScriptUrl, isFa)
-
-            onStage(DeployStage.FETCHING_SCRIPT)
-            val rawScript = fetchTextScript(safeRawUrl, isFa)
-            injectAuth(rawScript, preset, resolvedAuth, isFa)
+        val targetScriptUrl = workerUrl.trim().ifEmpty {
+            PRESET_URLS[preset].orEmpty()
         }
+        val safeRawUrl = validateRemoteScriptUrl(targetScriptUrl, isFa)
+
+        onStage(DeployStage.FETCHING_SCRIPT)
+        val rawScript = fetchTextScript(safeRawUrl, isFa)
+        val patchedScript = injectAuth(rawScript, preset, resolvedAuth, isFa)
 
         onStage(DeployStage.PREPARING_SUBDOMAIN)
         val subdomain = ensureSubdomain(accountId, cleanToken)
@@ -394,7 +389,6 @@ object CloudflareDeployer {
             workerName = cleanName,
             scriptCode = patchedScript,
             azureRegion = cleanRegion,
-            enableHttpRelayDurableObject = preset == DeployPreset.HTTP_RELAY,
             isFa = isFa
         )
 
@@ -438,85 +432,13 @@ object CloudflareDeployer {
         workerName: String,
         scriptCode: String,
         azureRegion: String,
-        enableHttpRelayDurableObject: Boolean = false,
         isFa: Boolean
     ) {
-        if (!enableHttpRelayDurableObject) {
-            uploadWorkerModuleAttempt(
-                accountId = accountId,
-                token = token,
-                workerName = workerName,
-                scriptCode = scriptCode,
-                azureRegion = azureRegion,
-                includeDoBinding = false,
-                includeDoMigration = false,
-                isFa = isFa
-            )
-            return
-        }
-
-        // First try with SQLite Durable Object migration (Cloudflare Free Plan compatible);
-        // if the worker already had the migration tag applied, retry with binding only.
-        try {
-            uploadWorkerModuleAttempt(
-                accountId = accountId,
-                token = token,
-                workerName = workerName,
-                scriptCode = scriptCode,
-                azureRegion = azureRegion,
-                includeDoBinding = true,
-                includeDoMigration = true,
-                isFa = isFa
-            )
-        } catch (firstErr: IOException) {
-            val msg = firstErr.message.orEmpty().lowercase()
-            if (msg.contains("migration") || msg.contains("already") || msg.contains("tag")) {
-                uploadWorkerModuleAttempt(
-                    accountId = accountId,
-                    token = token,
-                    workerName = workerName,
-                    scriptCode = scriptCode,
-                    azureRegion = azureRegion,
-                    includeDoBinding = true,
-                    includeDoMigration = false,
-                    isFa = isFa
-                )
-            } else {
-                throw firstErr
-            }
-        }
-    }
-
-    private fun uploadWorkerModuleAttempt(
-        accountId: String,
-        token: String,
-        workerName: String,
-        scriptCode: String,
-        azureRegion: String,
-        includeDoBinding: Boolean,
-        includeDoMigration: Boolean,
-        isFa: Boolean
-    ) {
-        val metadataObj = JSONObject()
+        val metadataJson = JSONObject()
             .put("main_module", "worker.js")
             .put("compatibility_date", "2025-05-01")
             .put("placement", JSONObject().put("region", "azure:$azureRegion"))
-
-        if (includeDoBinding) {
-            val doBinding = JSONObject()
-                .put("type", "durable_object_namespace")
-                .put("name", "AMIR_RELAY")
-                .put("class_name", "AmirRelaySession")
-            metadataObj.put("bindings", JSONArray().put(doBinding))
-        }
-        if (includeDoMigration) {
-            val migration = JSONObject()
-                .put("new_tag", "v1-amir-relay")
-                .put("new_sqlite_classes", JSONArray().put("AmirRelaySession"))
-            metadataObj.put("migrations", migration)
-        }
-
-        val metadataJson = metadataObj.toString()
+            .toString()
 
         val boundary = "----PalaNGCFBoundary${UUID.randomUUID().toString().replace("-", "")}"
         val bodyBytes = ByteArrayOutputStream().apply {

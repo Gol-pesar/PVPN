@@ -34,7 +34,7 @@ interface ProxyTunnelChannel {
 }
 
 internal class DirectAmirTunnelChannel(
-    private val session: AmirTunnelSession
+    private val session: DirectAmirSession
 ) : ProxyTunnelChannel {
     override val isOpen: Boolean get() = session.isOpen
     override fun write(data: ByteArray, offset: Int, length: Int): Boolean =
@@ -42,6 +42,59 @@ internal class DirectAmirTunnelChannel(
     override fun read(): ByteArray? = session.readPlaintext()
     override fun hasBufferedInput(): Boolean = session.hasBufferedInput()
     override fun close() = session.close()
+}
+
+internal class DirectSocketTunnelChannel(
+    private val socket: Socket
+) : ProxyTunnelChannel {
+    private val input = BufferedInputStream(socket.getInputStream(), AmirProtocol.STREAM_BUFFER)
+    private val output = socket.getOutputStream()
+    private val buf = ByteArray(AmirProtocol.CHUNK_SIZE)
+    private val closed = AtomicBoolean(false)
+
+    override val isOpen: Boolean get() = !closed.get() && !socket.isClosed
+
+    override fun write(data: ByteArray, offset: Int, length: Int): Boolean {
+        if (closed.get() || length <= 0) return false
+        return try {
+            output.write(data, offset, length)
+            output.flush()
+            true
+        } catch (_: IOException) {
+            close()
+            false
+        }
+    }
+
+    override fun read(): ByteArray? {
+        if (closed.get()) return null
+        return try {
+            val n = input.read(buf, 0, buf.size)
+            if (n <= 0) null else buf.copyOf(n)
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    override fun hasBufferedInput(): Boolean = runCatching { input.available() > 0 }.getOrDefault(false)
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            runCatching { socket.close() }
+        }
+    }
+
+    companion object {
+        fun open(
+            host: String,
+            port: Int,
+            socketProtector: (Socket) -> Boolean = { WorkerVpnService.protectSocket(it) },
+            timeoutMs: Int = 5_000
+        ): DirectSocketTunnelChannel {
+            val sock = IranBypassRules.openDirectSocket(host, port, socketProtector, timeoutMs)
+            return DirectSocketTunnelChannel(sock)
+        }
+    }
 }
 
 internal class LocalSocks5TunnelChannel(

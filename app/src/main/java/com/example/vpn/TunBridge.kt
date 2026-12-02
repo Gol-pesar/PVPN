@@ -37,6 +37,8 @@ class TunBridge(
     private val profile: VpnProfile,
     private val dialer: DirectAmirDialer,
     private val udpProtector: (DatagramSocket) -> Boolean = { true },
+    private val bypassIran: Boolean = false,
+    private val socketProtector: (java.net.Socket) -> Boolean = { WorkerVpnService.protectSocket(it) },
     @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope
 ) {
     companion object {
@@ -113,7 +115,7 @@ class TunBridge(
         @Volatile var inFastRecovery: Boolean = false
         @Volatile var recoverySeq: Long = serverSeq
         @Volatile var unackedRxPkts: Int = 0
-        @Volatile var amirSession: AmirTunnelSession? = null
+        @Volatile var tunnelChannel: ProxyTunnelChannel? = null
         @Volatile var connectFuture: Future<*>? = null
         @Volatile var readerFuture: Future<*>? = null
         @Volatile var writerFuture: Future<*>? = null
@@ -221,7 +223,7 @@ class TunBridge(
             s.upstreamClosed.set(true)
             s.upstreamQueue.offer(ByteArray(0))
             synchronized(s.windowMonitor) { s.windowMonitor.notifyAll() }
-            runCatching { s.amirSession?.close() }
+            runCatching { s.tunnelChannel?.close() }
             s.connectFuture?.cancel(true)
             s.readerFuture?.cancel(true)
             s.writerFuture?.cancel(true)
@@ -290,7 +292,7 @@ class TunBridge(
         var resolved: ByteArray? = null
         for (dnsHost in DNS_UPSTREAMS) {
             if (!running.get()) return
-            var ws: AmirTunnelSession? = null
+            var ws: DirectAmirSession? = null
             try {
                 ws = dialer.openTunnel(
                     profile = profile,
@@ -592,16 +594,20 @@ class TunBridge(
                 }
             }
 
-            val ws = dialer.openTunnel(profile, targetHost, remotePort)
+            val channel: ProxyTunnelChannel = if (bypassIran && IranBypassRules.shouldBypassHost(targetHost)) {
+                DirectSocketTunnelChannel.open(targetHost, remotePort, socketProtector)
+            } else {
+                DirectAmirTunnelChannel(dialer.openTunnel(profile, targetHost, remotePort))
+            }
             synchronized(session.lock) {
                 if (session.state == TcpState.CLOSED || !running.get()) {
-                    runCatching { ws.close() }
+                    runCatching { channel.close() }
                     return
                 }
-                session.amirSession = ws
+                session.tunnelChannel = channel
             }
 
-            // Upstream writer: direct TUN -> AMIR WS with randomized 32-64 KB coalescing & true end-to-end TCP window
+            // Upstream writer: direct TUN -> AMIR WS (or bypassed socket) with coalescing & true end-to-end TCP window
             session.writerFuture = pool.submit {
                 val batchBuf = ByteArrayOutputStream(AmirProtocol.MAX_CHUNK)
                 try {
@@ -621,7 +627,7 @@ class TunBridge(
                             taken += next.size
                         }
                         val payload = batchBuf.toByteArray()
-                        if (!ws.sendPlaintext(payload, 0, payload.size)) {
+                        if (!channel.write(payload, 0, payload.size)) {
                             closeSession(session, sendRst = true)
                             return@submit
                         }
@@ -631,7 +637,7 @@ class TunBridge(
                         if (sawClose) return@submit
                     }
 
-                    while (running.get() && session.state != TcpState.CLOSED && ws.isOpen) {
+                    while (running.get() && session.state != TcpState.CLOSED && channel.isOpen) {
                         val first = session.upstreamQueue.take()
                         if (first.isEmpty() && session.upstreamClosed.get()) break
                         if (!running.get() || session.state == TcpState.CLOSED) break
@@ -639,7 +645,7 @@ class TunBridge(
                         var taken = first.size
                         val second = session.upstreamQueue.poll()
                         if (second == null || (second.isEmpty() && session.upstreamClosed.get())) {
-                            if (!ws.sendPlaintext(first, 0, first.size)) {
+                            if (!channel.write(first, 0, first.size)) {
                                 closeSession(session, sendRst = true)
                                 break
                             }
@@ -662,7 +668,7 @@ class TunBridge(
                                 taken += next.size
                             }
                             val payload = batchBuf.toByteArray()
-                            if (!ws.sendPlaintext(payload, 0, payload.size)) {
+                            if (!channel.write(payload, 0, payload.size)) {
                                 closeSession(session, sendRst = true)
                                 break
                             }
@@ -672,18 +678,18 @@ class TunBridge(
                         session.lastActivityMs = System.currentTimeMillis()
                         maybeSendWindowUpdate(session)
                     }
-                    // Do NOT close ws on client TCP FIN — keep downstream open so HTTP 200 OK arrives!
+                    // Do NOT close channel on client TCP FIN — keep downstream open so HTTP 200 OK arrives!
                 } catch (_: InterruptedException) {
                 } catch (_: Exception) {
                     closeSession(session, sendRst = true)
                 }
             }
 
-            // Downstream reader: direct AMIR WS -> 1460-byte TCP segments -> paced /dev/tun drain
+            // Downstream reader: direct AMIR WS (or bypassed socket) -> 1460-byte TCP segments -> paced /dev/tun drain
             session.readerFuture = pool.submit {
                 try {
-                    while (running.get() && session.state != TcpState.CLOSED && ws.isOpen) {
-                        val data = ws.readPlaintext() ?: break
+                    while (running.get() && session.state != TcpState.CLOSED && channel.isOpen) {
+                        val data = channel.read() ?: break
                         if (data.isEmpty()) continue
                         session.lastActivityMs = System.currentTimeMillis()
 
@@ -722,7 +728,7 @@ class TunBridge(
                         closeSession(session, sendRst = true)
                     }
                 } finally {
-                    runCatching { ws.close() }
+                    runCatching { channel.close() }
                 }
             }
         } catch (_: Exception) {
@@ -884,8 +890,8 @@ class TunBridge(
         session.upstreamClosed.set(true)
         session.upstreamQueue.offer(ByteArray(0))
         synchronized(session.windowMonitor) { session.windowMonitor.notifyAll() }
-        runCatching { session.amirSession?.close() }
-        session.amirSession = null
+        runCatching { session.tunnelChannel?.close() }
+        session.tunnelChannel = null
         session.connectFuture?.cancel(true)
         session.readerFuture?.cancel(true)
         session.writerFuture?.cancel(true)

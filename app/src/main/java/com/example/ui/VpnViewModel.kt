@@ -8,6 +8,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BackupRestoreSummary
 import com.example.data.StoredSettings
 import com.example.data.VpnPrefsRepo
 import com.example.data.VpnStateStore
@@ -15,6 +16,7 @@ import com.example.model.AmirConfigCodec
 import com.example.model.AppColorTheme
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
+import com.example.model.CleanIpScanState
 import com.example.model.ConfigLatencyState
 import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
@@ -29,6 +31,7 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.util.UpdateChecker
+import com.example.vpn.CleanIpScanner
 import com.example.vpn.CloudflareDeployer
 import com.example.vpn.DeployPreset
 import com.example.vpn.DeployResult
@@ -39,7 +42,9 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -113,6 +118,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isTestingAllLatencies = MutableStateFlow(false)
     val isTestingAllLatencies: StateFlow<Boolean> = _isTestingAllLatencies.asStateFlow()
+
+    private val _isFindingFastest = MutableStateFlow(false)
+    val isFindingFastest: StateFlow<Boolean> = _isFindingFastest.asStateFlow()
+
+    private val _cleanIpScanState = MutableStateFlow(CleanIpScanState())
+    val cleanIpScanState: StateFlow<CleanIpScanState> = _cleanIpScanState.asStateFlow()
+    private var cleanIpScanJob: Job? = null
 
     private val _geoLocation = MutableStateFlow<GeoLocationInfo?>(null)
     val geoLocation: StateFlow<GeoLocationInfo?> = _geoLocation.asStateFlow()
@@ -407,13 +419,37 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setTunnelMode(mode: TunnelMode) {
-        viewModelScope.launch { repo.setTunnelMode(mode) }
+    fun setTunnelMode(mode: TunnelMode, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setTunnelMode(mode)
+            onSaved()
+        }
     }
 
     fun setAllowLan(allowLan: Boolean, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             repo.setAllowLan(allowLan)
+            onSaved()
+        }
+    }
+
+    fun setBypassIran(bypassIran: Boolean, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setBypassIran(bypassIran)
+            onSaved()
+        }
+    }
+
+    fun setAutoReconnect(autoReconnect: Boolean, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setAutoReconnect(autoReconnect)
+            onSaved()
+        }
+    }
+
+    fun setAutoFailover(autoFailover: Boolean, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setAutoFailover(autoFailover)
             onSaved()
         }
     }
@@ -432,8 +468,109 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setPerAppProxy(mode: PerAppMode, packages: Set<String>) {
-        viewModelScope.launch { repo.setPerAppProxy(mode, packages) }
+    fun setPerAppProxy(mode: PerAppMode, packages: Set<String>, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setPerAppProxy(mode, packages)
+            onSaved()
+        }
+    }
+
+    fun exportBackupJson(onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching { repo.exportBackupJson() }
+            }
+            onResult(res)
+        }
+    }
+
+    fun importBackupJson(rawJson: String, onResult: (Result<BackupRestoreSummary>) -> Unit) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                repo.importBackupJson(rawJson)
+            }
+            res.onSuccess { summary ->
+                _configLatencies.value = emptyMap()
+                VpnStateStore.log(
+                    LogLevel.SUCCESS,
+                    "BACKUP",
+                    "Restored ${summary.profileCount} configs & ${summary.subscriptionCount} groups"
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun startCleanIpScan() {
+        if (_cleanIpScanState.value.isScanning) return
+        val sni = settings.value.activeProfile?.workerHost?.takeIf { it.isNotBlank() } ?: "speed.cloudflare.com"
+        cleanIpScanJob?.cancel()
+        cleanIpScanJob = viewModelScope.launch {
+            _cleanIpScanState.value = CleanIpScanState(
+                isScanning = true,
+                testedCount = 0,
+                totalTarget = 36,
+                results = emptyList(),
+                error = null
+            )
+            try {
+                val results = CleanIpScanner.scanCleanIps(
+                    sniHost = sni,
+                    totalCandidates = 36,
+                    concurrency = 8,
+                    timeoutMs = 2_000
+                ) { tested, total, found ->
+                    _cleanIpScanState.value = CleanIpScanState(
+                        isScanning = true,
+                        testedCount = tested,
+                        totalTarget = total,
+                        results = found,
+                        error = null
+                    )
+                }
+                _cleanIpScanState.update {
+                    it.copy(
+                        isScanning = false,
+                        results = results
+                    )
+                }
+                VpnStateStore.log(
+                    LogLevel.SUCCESS,
+                    "SCAN",
+                    "Clean IP scan finished: ${results.size} reachable" +
+                        (results.firstOrNull()?.let { " (best: ${it.ip} @ ${it.latencyMs}ms)" }.orEmpty())
+                )
+            } catch (_: CancellationException) {
+                _cleanIpScanState.update { it.copy(isScanning = false) }
+            } catch (e: Exception) {
+                _cleanIpScanState.update {
+                    it.copy(isScanning = false, error = e.message ?: "Scan failed")
+                }
+            }
+        }
+    }
+
+    fun stopCleanIpScan() {
+        cleanIpScanJob?.cancel()
+        cleanIpScanJob = null
+        _cleanIpScanState.update { it.copy(isScanning = false) }
+    }
+
+    fun applyCleanIpToActive(cleanIp: String, onSaved: () -> Unit = {}) {
+        val active = settings.value.activeProfile ?: return
+        viewModelScope.launch {
+            repo.applyCleanIp(cleanIp, targetProfileIds = setOf(active.id))
+            VpnStateStore.log(LogLevel.INFO, "CLEANIP", "Applied Clean IP $cleanIp to ${active.name}")
+            onSaved()
+        }
+    }
+
+    fun applyCleanIpToAll(cleanIp: String, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.applyCleanIp(cleanIp, targetProfileIds = null)
+            VpnStateStore.log(LogLevel.INFO, "CLEANIP", "Applied Clean IP $cleanIp to all configs")
+            onSaved()
+        }
     }
 
     fun cycleTheme() {
@@ -541,9 +678,12 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun testAllConfigsRealDelay() {
-        val list = settings.value.profiles
-        if (list.isEmpty() || _isTestingAllLatencies.value) return
+    fun testAllConfigsRealDelay(
+        targetProfiles: List<VpnProfile>? = null,
+        onComplete: (sortedWorkingCount: Int) -> Unit = {}
+    ) {
+        val list = (targetProfiles ?: settings.value.profiles).ifEmpty { return }
+        if (_isTestingAllLatencies.value) return
         _isTestingAllLatencies.value = true
         _configLatencies.update { current ->
             current + list.associate { it.id to ConfigLatencyState.Testing }
@@ -587,8 +727,131 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }.awaitAll()
             }
+            val workingCount = sortProfilesByMeasuredLatency()
             _isTestingAllLatencies.value = false
+            onComplete(workingCount)
         }
+    }
+
+    private suspend fun sortProfilesByMeasuredLatency(): Int {
+        val currentProfiles = settings.value.profiles
+        if (currentProfiles.isEmpty()) return 0
+        val latencyMap = _configLatencies.value
+        val sorted = sortProfilesByLatency(currentProfiles, latencyMap)
+        repo.reorderProfiles(sorted.map { it.id })
+        return sorted.count { latencyMap[it.id] is ConfigLatencyState.Success }
+    }
+
+    fun removeFailedConfigs(
+        scopeProfileIds: Set<String>? = null,
+        onRemoved: (Int) -> Unit = {}
+    ) {
+        val latencyMap = _configLatencies.value
+        val failedIds = settings.value.profiles
+            .asSequence()
+            .filter { scopeProfileIds == null || it.id in scopeProfileIds }
+            .filter { latencyMap[it.id] is ConfigLatencyState.Failed }
+            .map { it.id }
+            .toSet()
+        if (failedIds.isEmpty()) {
+            onRemoved(0)
+            return
+        }
+        _configLatencies.update { current -> current - failedIds }
+        viewModelScope.launch {
+            repo.deleteProfiles(failedIds)
+            VpnStateStore.log(LogLevel.INFO, "CONFIG", "Removed ${failedIds.size} failed config(s)")
+            onRemoved(failedIds.size)
+        }
+    }
+
+    fun findAndSelectFastestConfig(
+        targetProfiles: List<VpnProfile>,
+        onResult: (VpnProfile?) -> Unit
+    ) {
+        if (targetProfiles.isEmpty() || _isFindingFastest.value) return
+        val cachedBest = targetProfiles
+            .mapNotNull { p ->
+                val state = _configLatencies.value[p.id] as? ConfigLatencyState.Success
+                if (state != null) p to state.latencyMs else null
+            }
+            .minByOrNull { it.second }
+            ?.first
+
+        if (cachedBest != null) {
+            viewModelScope.launch {
+                repo.setActiveProfile(cachedBest.id)
+                onResult(cachedBest)
+            }
+            return
+        }
+
+        _isFindingFastest.value = true
+        _isTestingAllLatencies.value = true
+        _configLatencies.update { current ->
+            current + targetProfiles.associate { it.id to ConfigLatencyState.Testing }
+        }
+        val upstream = settings.value.upstreamProxy
+        viewModelScope.launch {
+            val semaphore = Semaphore(4)
+            coroutineScope {
+                targetProfiles.map { profile ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            val result = TunnelDiagnostics.measureRealDelay(
+                                profile = profile,
+                                connectedSocksPort = null,
+                                upstreamProxy = upstream
+                            )
+                            result.fold(
+                                onSuccess = { res ->
+                                    _configLatencies.update {
+                                        it + (profile.id to ConfigLatencyState.Success(res.latencyMs))
+                                    }
+                                },
+                                onFailure = { err ->
+                                    _configLatencies.update {
+                                        it + (profile.id to ConfigLatencyState.Failed(err.message ?: "Failed"))
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }.awaitAll()
+            }
+            sortProfilesByMeasuredLatency()
+            val best = targetProfiles
+                .mapNotNull { p ->
+                    val state = _configLatencies.value[p.id] as? ConfigLatencyState.Success
+                    if (state != null) p to state.latencyMs else null
+                }
+                .minByOrNull { it.second }
+                ?.first
+            if (best != null) {
+                repo.setActiveProfile(best.id)
+            }
+            _isTestingAllLatencies.value = false
+            _isFindingFastest.value = false
+            onResult(best)
+        }
+    }
+
+    companion object {
+        fun sortProfilesByLatency(
+            profiles: List<VpnProfile>,
+            latencies: Map<String, ConfigLatencyState>
+        ): List<VpnProfile> = profiles.sortedWith(
+            compareBy<VpnProfile> { profile ->
+                when (latencies[profile.id]) {
+                    is ConfigLatencyState.Success -> 0
+                    ConfigLatencyState.Testing -> 1
+                    ConfigLatencyState.Idle, null -> 2
+                    is ConfigLatencyState.Failed -> 3
+                }
+            }.thenBy { profile ->
+                (latencies[profile.id] as? ConfigLatencyState.Success)?.latencyMs ?: Long.MAX_VALUE
+            }
+        )
     }
 
     fun testConnectionLocation() {
@@ -711,7 +974,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                 DeployPreset.AMIR2 -> {
                     if (curAuth.isEmpty() || curAuth.contains('-')) CloudflareDeployer.DEFAULT_AMIR2_SECRET else curAuth
                 }
-                DeployPreset.AMIR1, DeployPreset.HTTP_RELAY, DeployPreset.CUSTOM -> {
+                DeployPreset.AMIR1, DeployPreset.CUSTOM -> {
                     if (curAuth.isEmpty() || curAuth.all { it.isDigit() }) UUID.randomUUID().toString() else curAuth
                 }
             }

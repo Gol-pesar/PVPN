@@ -26,16 +26,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
@@ -102,6 +105,7 @@ fun ConfigsScreen(
     updatingSubscriptionId: String?,
     configLatencies: Map<String, ConfigLatencyState>,
     isTestingAllLatencies: Boolean,
+    isFindingFastest: Boolean,
     onSelectSubscriptionFilter: (String) -> Unit,
     onSelectProfile: (String) -> Unit,
     onSaveProfile: (VpnProfile) -> Unit,
@@ -110,7 +114,10 @@ fun ConfigsScreen(
     onRefreshSubscription: (SubscriptionGroup) -> Unit,
     onDeleteSubscription: (String, Boolean) -> Unit,
     onTestConfigLatency: (VpnProfile) -> Unit,
-    onTestAllLatencies: () -> Unit,
+    onTestAllLatencies: (List<VpnProfile>) -> Unit,
+    onConnectFastest: (List<VpnProfile>) -> Unit,
+    onRemoveFailedConfigs: (Set<String>) -> Unit,
+    onOpenCleanIpScanner: () -> Unit,
     onImportClipboard: (String) -> Unit,
     onOpenQrScanner: (String) -> Unit,
     onCopyProfileUri: (VpnProfile) -> Unit,
@@ -179,10 +186,10 @@ fun ConfigsScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
-                    if (profiles.isNotEmpty()) {
+                    if (filteredProfiles.isNotEmpty()) {
                         FilledTonalButton(
-                            onClick = onTestAllLatencies,
-                            enabled = !isTestingAllLatencies,
+                            onClick = { onTestAllLatencies(filteredProfiles) },
+                            enabled = !isTestingAllLatencies && !isFindingFastest,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .heightIn(min = 38.dp)
@@ -261,6 +268,93 @@ fun ConfigsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1
                         )
+                    }
+                }
+            }
+
+            // Smart Tools Strip: Connect to Fastest + Clean IP Scanner + Remove Dead Configs
+            if (filteredProfiles.isNotEmpty()) {
+                val failedCount = filteredProfiles.count { configLatencies[it.id] is ConfigLatencyState.Failed }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onConnectFastest(filteredProfiles) },
+                            enabled = !isFindingFastest && !isTestingAllLatencies,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .testTag("connect_fastest_button"),
+                            shape = RoundedCornerShape(11.dp)
+                        ) {
+                            if (isFindingFastest) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.findingFastestLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.connectFastestAction,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenCleanIpScanner,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .testTag("configs_clean_ip_scanner_button"),
+                            shape = RoundedCornerShape(11.dp)
+                        ) {
+                            Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = strings.cleanIpScannerAction,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (failedCount > 0) {
+                            OutlinedButton(
+                                onClick = { onRemoveFailedConfigs(filteredProfiles.map { it.id }.toSet()) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("remove_failed_configs_button"),
+                                shape = RoundedCornerShape(11.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.DeleteSweep,
+                                    contentDescription = strings.removeDeadConfigsAction,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text(
+                                    text = "$failedCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
                     }
                 }
             }

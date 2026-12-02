@@ -54,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,6 +91,7 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.ui.VpnViewModel
 import com.example.ui.components.Amir2ProxyPickerDialog
+import com.example.ui.components.CleanIpScannerDialog
 import com.example.ui.components.PerAppProxyDialog
 import com.example.ui.components.QrExportDialog
 import com.example.ui.components.QrScannerDialog
@@ -107,21 +109,46 @@ import com.example.ui.screens.SignupScreen
 import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.LeopardBackdrop
 import com.example.ui.theme.PalangTheme
+import com.example.vpn.PalangTileService
 import com.example.vpn.WorkerVpnService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private val autoConnectSignal = mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeTileIntent(intent)
         setContent {
-            PalangApp()
+            PalangApp(autoConnectTrigger = autoConnectSignal.intValue)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeTileIntent(intent)
+    }
+
+    private fun consumeTileIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(PalangTileService.EXTRA_AUTO_CONNECT, false) == true) {
+            intent.removeExtra(PalangTileService.EXTRA_AUTO_CONNECT)
+            autoConnectSignal.intValue += 1
         }
     }
 }
 
 @Composable
-private fun PalangApp(vm: VpnViewModel = viewModel()) {
+private fun PalangApp(
+    autoConnectTrigger: Int = 0,
+    vm: VpnViewModel = viewModel()
+) {
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -137,6 +164,8 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val realDelayError by vm.realDelayError.collectAsState()
     val configLatencies by vm.configLatencies.collectAsState()
     val isTestingAllLatencies by vm.isTestingAllLatencies.collectAsState()
+    val isFindingFastest by vm.isFindingFastest.collectAsState()
+    val cleanIpScanState by vm.cleanIpScanState.collectAsState()
     val geoLocation by vm.geoLocation.collectAsState()
     val isTestingGeo by vm.isTestingGeo.collectAsState()
     val geoError by vm.geoError.collectAsState()
@@ -169,12 +198,15 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     var qrImportSubId by remember { mutableStateOf("") }
     var batteryExempt by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
     var pendingConnectAfterNotif by remember { mutableStateOf(false) }
+    var pendingVpnModeForPerm by remember { mutableStateOf<TunnelMode?>(null) }
+    var pendingRestartAfterPerm by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
     var exportQrProfile by remember { mutableStateOf<VpnProfile?>(null) }
     var showPerAppDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showHomeAmir2Picker by remember { mutableStateOf(false) }
+    var showCleanIpScanner by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -187,8 +219,12 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val startServiceNow: () -> Unit = {
-        val intent = WorkerVpnService.createConnectIntent(context, settings.tunnelMode)
+    val startServiceWithMode: (TunnelMode, Boolean) -> Unit = { mode, isRestart ->
+        val intent = if (isRestart) {
+            WorkerVpnService.createRestartIntent(context, mode)
+        } else {
+            WorkerVpnService.createConnectIntent(context, mode)
+        }
         runCatching {
             ContextCompat.startForegroundService(context, intent)
         }.onFailure { err ->
@@ -201,23 +237,41 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val vpnPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val mode = pendingVpnModeForPerm ?: settings.tunnelMode
+        val restart = pendingRestartAfterPerm
+        pendingVpnModeForPerm = null
+        pendingRestartAfterPerm = false
         if (result.resultCode == Activity.RESULT_OK) {
-            startServiceNow()
+            startServiceWithMode(mode, restart)
         }
     }
 
-    val proceedToVpnConnect: () -> Unit = {
-        if (settings.tunnelMode == TunnelMode.VPN_AND_SOCKS5) {
+    val proceedToVpnConnect: (TunnelMode, Boolean) -> Unit = { mode, isRestart ->
+        if (mode == TunnelMode.VPN_AND_SOCKS5) {
             val prepare = runCatching { VpnService.prepare(context) }.getOrNull()
             if (prepare != null) {
+                pendingVpnModeForPerm = mode
+                pendingRestartAfterPerm = isRestart
                 runCatching { vpnPermLauncher.launch(prepare) }.onFailure { err ->
+                    pendingVpnModeForPerm = null
+                    pendingRestartAfterPerm = false
                     uiScope.launch { snackbar.showSnackbar(err.message ?: strings.statusError) }
                 }
             } else {
-                startServiceNow()
+                startServiceWithMode(mode, isRestart)
             }
         } else {
-            startServiceNow()
+            startServiceWithMode(mode, isRestart)
+        }
+    }
+
+    val restartVpnIfActive: (TunnelMode?) -> Unit = { overrideMode ->
+        if (vpnState is VpnState.Connected || vpnState is VpnState.Connecting) {
+            val targetMode = overrideMode ?: settings.tunnelMode
+            proceedToVpnConnect(targetMode, true)
+            uiScope.launch {
+                snackbar.showSnackbar(strings.vpnRestartingOnChangeToast)
+            }
         }
     }
 
@@ -226,7 +280,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     ) { _ ->
         if (pendingConnectAfterNotif) {
             pendingConnectAfterNotif = false
-            proceedToVpnConnect()
+            proceedToVpnConnect(settings.tunnelMode, false)
         }
     }
 
@@ -236,16 +290,77 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
         batteryExempt = isBatteryOptimizationIgnored(context)
     }
 
-    val onToggleConnect: () -> Unit = {
-        if (vpnState is VpnState.Connected || vpnState is VpnState.Connecting) {
-            runCatching {
-                context.startService(WorkerVpnService.createDisconnectIntent(context))
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        vm.exportBackupJson { res ->
+            uiScope.launch {
+                res.fold(
+                    onSuccess = { json ->
+                        val written = withContext(Dispatchers.IO) {
+                            runCatching {
+                                context.contentResolver.openOutputStream(uri)?.use { out ->
+                                    out.write(json.toByteArray(Charsets.UTF_8))
+                                    out.flush()
+                                } ?: error("Cannot open output stream")
+                            }
+                        }
+                        snackbar.showSnackbar(
+                            if (written.isSuccess) strings.settingsBackupExportedToast
+                            else "${strings.settingsBackupFailedToast}: ${written.exceptionOrNull()?.message.orEmpty()}"
+                        )
+                    },
+                    onFailure = { err ->
+                        snackbar.showSnackbar("${strings.settingsBackupFailedToast}: ${err.message.orEmpty()}")
+                    }
+                )
             }
-        } else if (settings.activeProfile == null) {
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        uiScope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("Cannot read backup file")
+                }
+            }
+            raw.fold(
+                onSuccess = { text ->
+                    vm.importBackupJson(text) { restoreRes ->
+                        uiScope.launch {
+                            restoreRes.fold(
+                                onSuccess = { summary ->
+                                    snackbar.showSnackbar(
+                                        "${strings.settingsBackupImportedToast} (${summary.profileCount})"
+                                    )
+                                    restartVpnIfActive(null)
+                                },
+                                onFailure = { err ->
+                                    snackbar.showSnackbar("${strings.settingsBackupFailedToast}: ${err.message.orEmpty()}")
+                                }
+                            )
+                        }
+                    }
+                },
+                onFailure = { err ->
+                    snackbar.showSnackbar("${strings.settingsBackupFailedToast}: ${err.message.orEmpty()}")
+                }
+            )
+        }
+    }
+
+    val startConnectFlow: () -> Unit = {
+        if (settings.activeProfile == null) {
             selectedTab = 1
             uiScope.launch { snackbar.showSnackbar(strings.noConfigBody) }
         } else {
-            // Sequence POST_NOTIFICATIONS before VpnService.prepare() so dialogs never collide on Android 13-16
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
                 PackageManager.PERMISSION_GRANTED
@@ -255,11 +370,28 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                     notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }.onFailure {
                     pendingConnectAfterNotif = false
-                    proceedToVpnConnect()
+                    proceedToVpnConnect(settings.tunnelMode, false)
                 }
             } else {
-                proceedToVpnConnect()
+                proceedToVpnConnect(settings.tunnelMode, false)
             }
+        }
+    }
+
+    val onToggleConnect: () -> Unit = {
+        if (vpnState is VpnState.Connected || vpnState is VpnState.Connecting) {
+            runCatching {
+                context.startService(WorkerVpnService.createDisconnectIntent(context))
+            }
+        } else {
+            startConnectFlow()
+        }
+    }
+
+    LaunchedEffect(autoConnectTrigger) {
+        if (autoConnectTrigger > 0 && vpnState !is VpnState.Connected && vpnState !is VpnState.Connecting) {
+            selectedTab = 0
+            startConnectFlow()
         }
     }
 
@@ -426,11 +558,11 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 updateDismissed = updateDismissed,
                                 onToggleConnect = onToggleConnect,
                                 onToggleUseCleanIp = { enabled ->
-                                    val wasConnected = vpnState is VpnState.Connected
                                     vm.setActiveProfileUseCleanIp(enabled) {
-                                        if (wasConnected) startServiceNow()
+                                        restartVpnIfActive(null)
                                     }
                                 },
+                                onOpenCleanIpScanner = { showCleanIpScanner = true },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
                                 onTestPing = { vm.testActiveProfileLatency() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
@@ -465,6 +597,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 updatingSubscriptionId = updatingSubscriptionId,
                                 configLatencies = configLatencies,
                                 isTestingAllLatencies = isTestingAllLatencies,
+                                isFindingFastest = isFindingFastest,
                                 onSelectSubscriptionFilter = { selectedSubFilter = it },
                                 onSelectProfile = { vm.selectProfile(it) },
                                 onSaveProfile = { vm.saveProfile(it) },
@@ -507,7 +640,41 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                     }
                                 },
                                 onTestConfigLatency = { vm.testConfigRealDelay(it) },
-                                onTestAllLatencies = { vm.testAllConfigsRealDelay() },
+                                onTestAllLatencies = { targetList ->
+                                    vm.testAllConfigsRealDelay(targetProfiles = targetList) { working ->
+                                        uiScope.launch {
+                                            if (working > 0) {
+                                                snackbar.showSnackbar(strings.sortedByLatencyToast)
+                                            }
+                                        }
+                                    }
+                                },
+                                onConnectFastest = { targetList ->
+                                    vm.findAndSelectFastestConfig(targetList) { best ->
+                                        if (best != null) {
+                                            selectedTab = 0
+                                            val isRunning = vpnState is VpnState.Connected || vpnState is VpnState.Connecting
+                                            proceedToVpnConnect(settings.tunnelMode, isRunning)
+                                            uiScope.launch {
+                                                snackbar.showSnackbar("${strings.fastestConnectedToast}: ${best.name}")
+                                            }
+                                        } else {
+                                            uiScope.launch {
+                                                snackbar.showSnackbar(strings.noWorkingConfigToast)
+                                            }
+                                        }
+                                    }
+                                },
+                                onRemoveFailedConfigs = { scopeIds ->
+                                    vm.removeFailedConfigs(scopeProfileIds = scopeIds) { removed ->
+                                        if (removed > 0) {
+                                            uiScope.launch {
+                                                snackbar.showSnackbar("${strings.removedDeadConfigsToast} ($removed)")
+                                            }
+                                        }
+                                    }
+                                },
+                                onOpenCleanIpScanner = { showCleanIpScanner = true },
                                 onImportClipboard = { targetSubId ->
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
@@ -575,36 +742,55 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 vpnState = vpnState,
                                 tunnelMode = settings.tunnelMode,
                                 allowLan = settings.allowLan,
+                                bypassIran = settings.bypassIran,
+                                autoReconnect = settings.autoReconnect,
+                                autoFailover = settings.autoFailover,
                                 upstreamProxy = settings.upstreamProxy,
                                 activeProfile = settings.activeProfile,
                                 perAppMode = settings.perAppMode,
                                 perAppCount = settings.perAppPackages.size,
                                 isCheckingUpdate = isCheckingUpdate,
                                 updateStatusMsg = updateStatusMsg,
-                                onSelectMode = { vm.setTunnelMode(it) },
+                                onSelectMode = { mode ->
+                                    vm.setTunnelMode(mode) {
+                                        restartVpnIfActive(mode)
+                                    }
+                                },
                                 onToggleAllowLan = { enabled ->
-                                    val wasConnected = vpnState is VpnState.Connected
                                     vm.setAllowLan(enabled) {
-                                        if (wasConnected) startServiceNow()
+                                        restartVpnIfActive(null)
+                                    }
+                                },
+                                onToggleBypassIran = { enabled ->
+                                    vm.setBypassIran(enabled) {
+                                        restartVpnIfActive(null)
+                                    }
+                                },
+                                onToggleAutoReconnect = { enabled ->
+                                    vm.setAutoReconnect(enabled) {
+                                        restartVpnIfActive(null)
+                                    }
+                                },
+                                onToggleAutoFailover = { enabled ->
+                                    vm.setAutoFailover(enabled) {
+                                        restartVpnIfActive(null)
                                     }
                                 },
                                 onToggleUpstreamProxy = { enabled ->
-                                    val wasConnected = vpnState is VpnState.Connected
                                     val hasValidEndpoint = settings.upstreamProxy.host.isNotBlank() &&
                                         settings.upstreamProxy.port in 1..65535
                                     vm.setUpstreamProxyEnabled(enabled) {
-                                        if (wasConnected && (!enabled || hasValidEndpoint)) {
-                                            startServiceNow()
+                                        if (!enabled || hasValidEndpoint) {
+                                            restartVpnIfActive(null)
                                         }
                                     }
                                 },
                                 onSaveUpstreamProxy = { config ->
-                                    val wasConnected = vpnState is VpnState.Connected
                                     vm.setUpstreamProxy(config) {
                                         uiScope.launch {
                                             snackbar.showSnackbar(strings.settingsUpstreamSavedToast)
                                         }
-                                        if (wasConnected) startServiceNow()
+                                        restartVpnIfActive(null)
                                     }
                                 },
                                 onInvalidUpstreamInput = {
@@ -612,15 +798,18 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                         snackbar.showSnackbar(strings.settingsUpstreamInvalidToast)
                                     }
                                 },
-                                onCopyHttpRelayWorker = {
-                                    val uuid = settings.activeProfile?.uuid.orEmpty()
-                                    val script = com.example.vpn.AmirHttpRelayWorker.generateScript(uuid)
-                                    copyToClipboard(context, script)
-                                    uiScope.launch {
-                                        snackbar.showSnackbar(strings.settingsUpstreamWorkerCopiedToast)
+                                onOpenPerAppDialog = { showPerAppDialog = true },
+                                onExportBackup = {
+                                    val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                    runCatching {
+                                        exportBackupLauncher.launch("palang-backup-$stamp.json")
                                     }
                                 },
-                                onOpenPerAppDialog = { showPerAppDialog = true },
+                                onImportBackup = {
+                                    runCatching {
+                                        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    }
+                                },
                                 onCheckUpdates = { vm.checkForUpdates(silent = false) },
                                 onCopyText = { text ->
                                     copyToClipboard(context, text)
@@ -651,6 +840,39 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                 )
             }
 
+            if (showCleanIpScanner) {
+                CleanIpScannerDialog(
+                    isDark = isDark,
+                    strings = strings,
+                    scanState = cleanIpScanState,
+                    hasActiveProfile = settings.activeProfile != null,
+                    hasAnyProfiles = settings.profiles.isNotEmpty(),
+                    onStartScan = { vm.startCleanIpScan() },
+                    onStopScan = { vm.stopCleanIpScan() },
+                    onApplyToActive = { ip ->
+                        vm.stopCleanIpScan()
+                        showCleanIpScanner = false
+                        vm.applyCleanIpToActive(ip) {
+                            uiScope.launch {
+                                snackbar.showSnackbar("${strings.cleanIpAppliedToast}: $ip")
+                            }
+                            restartVpnIfActive(null)
+                        }
+                    },
+                    onApplyToAll = { ip ->
+                        vm.stopCleanIpScan()
+                        showCleanIpScanner = false
+                        vm.applyCleanIpToAll(ip) {
+                            uiScope.launch {
+                                snackbar.showSnackbar("${strings.cleanIpAppliedToast}: $ip")
+                            }
+                            restartVpnIfActive(null)
+                        }
+                    },
+                    onDismiss = { showCleanIpScanner = false }
+                )
+            }
+
             if (showHomeAmir2Picker && settings.activeProfile != null) {
                 val active = settings.activeProfile!!
                 Amir2ProxyPickerDialog(
@@ -661,9 +883,8 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                     currentProxyIp = active.proxyIp,
                     onSelectProxy = { proxyIp, domain ->
                         showHomeAmir2Picker = false
-                        val wasConnected = vpnState is VpnState.Connected
                         vm.setActiveProfileProxyIp(proxyIp, domain) {
-                            if (wasConnected) startServiceNow()
+                            restartVpnIfActive(null)
                         }
                     },
                     onDismiss = { showHomeAmir2Picker = false }
@@ -705,8 +926,10 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                     initialSelected = settings.perAppPackages,
                     strings = strings,
                     onSave = { mode, pkgs ->
-                        vm.setPerAppProxy(mode, pkgs)
                         showPerAppDialog = false
+                        vm.setPerAppProxy(mode, pkgs) {
+                            restartVpnIfActive(null)
+                        }
                     },
                     onDismiss = { showPerAppDialog = false }
                 )

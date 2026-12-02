@@ -6,4 +6,5 @@
     <string name="vpn_notification_title_connecting">در حال اتصال به PNG...</string>
     <string name="vpn_notification_action_disconnect">قطع اتصال</string>
     <string name="vpn_service_session_name">PNG</string>
+    <string name="qs_tile_label">PNG VPN</string>
 </resources>

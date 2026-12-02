@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
@@ -106,6 +107,7 @@ fun HomeScreen(
     updateDismissed: Boolean,
     onToggleConnect: () -> Unit,
     onToggleUseCleanIp: (Boolean) -> Unit,
+    onOpenCleanIpScanner: () -> Unit,
     onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
     onTestGeoLocation: () -> Unit,
@@ -272,11 +274,38 @@ fun HomeScreen(
                             modifier = Modifier.testTag("home_clean_ip_switch")
                         )
                     }
-                    Text(
-                        text = strings.cleanIpSlowHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.cleanIpSlowHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        FilledTonalButton(
+                            onClick = onOpenCleanIpScanner,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .testTag("home_clean_ip_scanner_button"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Radar,
+                                contentDescription = strings.cleanIpScannerAction,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = strings.cleanIpScannerAction,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
                 }
             }
 

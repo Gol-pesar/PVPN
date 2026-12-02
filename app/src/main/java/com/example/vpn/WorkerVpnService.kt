@@ -7,11 +7,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.net.IpPrefix
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import java.net.InetAddress
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
@@ -25,6 +28,10 @@ import com.example.model.PerAppMode
 import com.example.model.TunnelMode
 import com.example.model.VpnProfile
 import com.example.model.VpnState
+import java.lang.ref.WeakReference
+import java.net.InetAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,15 +42,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.lang.ref.WeakReference
-import java.net.Socket
-import java.util.concurrent.atomic.AtomicReference
 
 class WorkerVpnService : VpnService() {
 
     companion object {
         const val ACTION_CONNECT = "com.example.vpn.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
+        const val ACTION_RESTART = "com.example.vpn.ACTION_RESTART"
         private const val EXTRA_MODE = "extra_mode"
         private const val CHANNEL_ID = "png_palang_vpn_channel"
         private const val NOTIFICATION_ID = 40446
@@ -52,7 +57,8 @@ class WorkerVpnService : VpnService() {
 
         /**
          * Protects an outbound socket when the VPN service is active so diagnostics
-         * (real-delay probes, GeoIP, AMIR2 proxy scans) bypass the TUN and never loop.
+         * (real-delay probes, GeoIP, AMIR2 proxy scans, Clean IP scans, bypassed domestic flows)
+         * bypass the TUN and never loop.
          */
         fun protectSocket(socket: Socket): Boolean {
             val svc = activeInstance.get()?.get() ?: return true
@@ -62,6 +68,12 @@ class WorkerVpnService : VpnService() {
         fun createConnectIntent(context: Context, mode: TunnelMode): Intent =
             Intent(context, WorkerVpnService::class.java).apply {
                 action = ACTION_CONNECT
+                putExtra(EXTRA_MODE, mode.id)
+            }
+
+        fun createRestartIntent(context: Context, mode: TunnelMode): Intent =
+            Intent(context, WorkerVpnService::class.java).apply {
+                action = ACTION_RESTART
                 putExtra(EXTRA_MODE, mode.id)
             }
 
@@ -83,22 +95,52 @@ class WorkerVpnService : VpnService() {
     private var rustEngineActive: Boolean = false
     private var telemetryJob: Job? = null
     private var startJob: Job? = null
+    private var networkReconnectJob: Job? = null
+
+    private var connectivityManager: ConnectivityManager? = null
+    private var activeNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var lastObservedPhysicalNet: Network? = null
+    @Volatile private var currentMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5
+    @Volatile private var autoReconnectEnabled: Boolean = true
+    @Volatile private var userRequestedDisconnect: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         activeInstance.set(WeakReference(this))
         prefsRepo = VpnPrefsRepo(applicationContext)
+        connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         createNotificationChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_DISCONNECT -> {
+                userRequestedDisconnect = true
                 stopVpn("Disconnected by user")
                 return START_NOT_STICKY
             }
+            ACTION_RESTART -> {
+                userRequestedDisconnect = false
+                val mode = TunnelMode.fromId(intent.getStringExtra(EXTRA_MODE))
+                currentMode = mode
+                promoteForeground(
+                    title = getString(R.string.vpn_notification_title_connecting),
+                    detail = "PalaNG • Restarting..."
+                )
+                startJob?.cancel()
+                startJob = serviceScope.launch {
+                    lifecycleMutex.withLock {
+                        teardown()
+                        delay(180L)
+                        startVpnLocked(mode, isRestart = true)
+                    }
+                }
+                return START_STICKY
+            }
             ACTION_CONNECT, null -> {
+                userRequestedDisconnect = false
                 val mode = TunnelMode.fromId(intent?.getStringExtra(EXTRA_MODE))
+                currentMode = mode
                 promoteForeground(
                     title = getString(R.string.vpn_notification_title_connecting),
                     detail = "PalaNG • AMIR"
@@ -106,7 +148,7 @@ class WorkerVpnService : VpnService() {
                 startJob?.cancel()
                 startJob = serviceScope.launch {
                     lifecycleMutex.withLock {
-                        startVpnLocked(mode)
+                        startVpnLocked(mode, isRestart = false)
                     }
                 }
                 return START_STICKY
@@ -116,6 +158,7 @@ class WorkerVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        userRequestedDisconnect = true
         stopVpn("VPN permission revoked")
         super.onRevoke()
     }
@@ -125,38 +168,95 @@ class WorkerVpnService : VpnService() {
         if (current === this) {
             activeInstance.set(null)
         }
+        unregisterNetworkMonitor()
         teardown()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private suspend fun startVpnLocked(mode: TunnelMode) {
+    private fun publishState(state: VpnState) {
+        VpnStateStore.setState(state)
+        PalangTileService.requestTileSync(applicationContext)
+    }
+
+    private suspend fun startVpnLocked(mode: TunnelMode, isRestart: Boolean) {
         teardown()
 
         val settings = prefsRepo.getCurrentSettings()
-        val profile = settings.activeProfile
-        if (profile == null) {
+        autoReconnectEnabled = settings.autoReconnect
+        val activeProfile = settings.activeProfile
+        if (activeProfile == null) {
             val msg = "No AMIR config found. Please add or import a config."
             VpnStateStore.log(LogLevel.WARN, "VPN", msg)
-            VpnStateStore.setState(VpnState.Error(msg))
+            publishState(VpnState.Error(msg))
             stopForegroundCompat()
             stopSelf()
             return
         }
 
-        VpnStateStore.setState(VpnState.Connecting(profile.name, mode))
-
-        val upstream = settings.upstreamProxy
-        val requiresKotlinUpstreamFeatures = upstream.isUsable &&
-            (upstream.httpRelayMode || upstream.allowInsecureTls)
-        if (RustCoreBridge.isAvailable && !requiresKotlinUpstreamFeatures) {
-            startNativeRustVpn(profile, settings, mode)
-            return
+        val candidates: List<VpnProfile> = if (settings.autoFailover && settings.profiles.size > 1) {
+            listOf(activeProfile) + settings.profiles.filter { it.id != activeProfile.id }
+        } else {
+            listOf(activeProfile)
         }
 
+        if (isRestart) {
+            VpnStateStore.log(LogLevel.INFO, "VPN", "Restarting tunnel with updated settings...")
+        }
+
+        var lastError = "Handshake failed"
+        for ((idx, candidate) in candidates.withIndex()) {
+            if (userRequestedDisconnect) return
+            if (idx > 0) {
+                VpnStateStore.log(
+                    LogLevel.WARN,
+                    "FAILOVER",
+                    "Auto-failover trying next config: ${candidate.name} (${idx + 1}/${candidates.size})"
+                )
+            }
+            publishState(VpnState.Connecting(candidate.name, mode))
+
+            val useRust = RustCoreBridge.isAvailable && !settings.bypassIran
+            val connected = if (useRust) {
+                tryStartNativeRustVpn(candidate, settings, mode)
+            } else {
+                tryStartKotlinVpn(candidate, settings, mode)
+            }
+
+            if (connected.isSuccess) {
+                if (candidate.id != activeProfile.id) {
+                    runCatching { prefsRepo.setActiveProfile(candidate.id) }
+                    VpnStateStore.log(LogLevel.SUCCESS, "FAILOVER", "Switched active config to ${candidate.name}")
+                }
+                if (settings.autoReconnect) {
+                    registerNetworkMonitor()
+                } else {
+                    unregisterNetworkMonitor()
+                }
+                return
+            } else {
+                lastError = connected.exceptionOrNull()?.message ?: lastError
+                teardown()
+            }
+        }
+
+        VpnStateStore.log(LogLevel.ERROR, "VPN", lastError)
+        publishState(VpnState.Error(lastError))
+        unregisterNetworkMonitor()
+        stopForegroundCompat()
+        stopSelf()
+    }
+
+    private suspend fun tryStartKotlinVpn(
+        profile: VpnProfile,
+        settings: StoredSettings,
+        mode: TunnelMode
+    ): Result<Unit> {
         val protoTag = profile.protocol.displayName
+        val upstream = settings.upstreamProxy
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
-        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag) -> ${profile.workerHost}$upstreamNote")
+        val bypassNote = if (settings.bypassIran) " [Bypass .ir]" else ""
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag) -> ${profile.workerHost}$upstreamNote$bypassNote")
 
         val dialer = DirectAmirDialer(
             socketProtector = { sock -> protect(sock) },
@@ -174,17 +274,20 @@ class WorkerVpnService : VpnService() {
             onFailure = { err ->
                 val reason = err.message ?: "$protoTag handshake failed"
                 VpnStateStore.log(LogLevel.ERROR, protoTag, reason)
-                teardown()
-                VpnStateStore.setState(VpnState.Error(reason))
-                stopForegroundCompat()
-                stopSelf()
-                return
+                return Result.failure(IllegalStateException(reason))
             }
         )
 
-        try {
+        return try {
             dialer.startPool(profile)
-            val socks = Socks5ProxyServer(profile, dialer, serviceScope, allowLan = settings.allowLan)
+            val socks = Socks5ProxyServer(
+                profile = profile,
+                dialer = dialer,
+                scope = serviceScope,
+                allowLan = settings.allowLan,
+                bypassIran = settings.bypassIran,
+                socketProtector = { sock -> protect(sock) }
+            )
             socks.start()
             socksServer = socks
 
@@ -192,7 +295,11 @@ class WorkerVpnService : VpnService() {
                 listenPort = VpnProfile.DEFAULT_HTTP_PORT,
                 allowLan = settings.allowLan,
                 openChannel = { host, port ->
-                    DirectAmirTunnelChannel(dialer.openTunnel(profile, host, port))
+                    if (settings.bypassIran && IranBypassRules.shouldBypassHost(host)) {
+                        DirectSocketTunnelChannel.open(host, port, socketProtector = { s -> protect(s) })
+                    } else {
+                        DirectAmirTunnelChannel(dialer.openTunnel(profile, host, port))
+                    }
                 }
             )
             http.start()
@@ -202,18 +309,26 @@ class WorkerVpnService : VpnService() {
                 val pfd = establishTun(settings)
                     ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
                 tunPfd = pfd
-                val bridge = TunBridge(pfd, profile, dialer, udpProtector = { ds -> protect(ds) }, scope = serviceScope)
+                val bridge = TunBridge(
+                    tunFd = pfd,
+                    profile = profile,
+                    dialer = dialer,
+                    udpProtector = { ds -> protect(ds) },
+                    bypassIran = settings.bypassIran,
+                    socketProtector = { sock -> protect(sock) },
+                    scope = serviceScope
+                )
                 bridge.start()
                 tunBridge = bridge
             }
 
             VpnStateStore.resetSessionCounters()
-            VpnStateStore.setState(
+            publishState(
                 VpnState.Connected(
                     profileName = profile.name,
                     mode = mode,
                     socksEndpoint = socks.listenEndpoint,
-                    routeLabel = routeLabel
+                    routeLabel = if (settings.bypassIran) "$routeLabel • IR Direct" else routeLabel
                 )
             )
             promoteForeground(
@@ -221,21 +336,19 @@ class WorkerVpnService : VpnService() {
                 detail = "${profile.name} • $routeLabel"
             )
             startTelemetry()
+            Result.success(Unit)
         } catch (e: Exception) {
             val msg = e.message ?: "Failed to establish VPN"
             VpnStateStore.log(LogLevel.ERROR, "VPN", msg)
-            teardown()
-            VpnStateStore.setState(VpnState.Error(msg))
-            stopForegroundCompat()
-            stopSelf()
+            Result.failure(IllegalStateException(msg))
         }
     }
 
-    private fun startNativeRustVpn(
+    private fun tryStartNativeRustVpn(
         profile: VpnProfile,
         settings: StoredSettings,
         mode: TunnelMode
-    ) {
+    ): Result<Unit> {
         val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
         val protoTag = profile.protocol.displayName
         val upstream = settings.upstreamProxy
@@ -290,17 +403,13 @@ class WorkerVpnService : VpnService() {
         if (pingMs < 0L) {
             val reason = "Rust $protoTag handshake failed"
             VpnStateStore.log(LogLevel.ERROR, "RUST", reason)
-            teardown()
-            VpnStateStore.setState(VpnState.Error(reason))
-            stopForegroundCompat()
-            stopSelf()
-            return
+            return Result.failure(IllegalStateException(reason))
         }
 
         VpnStateStore.updatePing(pingMs, routeLabel)
         VpnStateStore.log(LogLevel.SUCCESS, "RUST", "$protoTag ACK OK in ${pingMs}ms via $routeLabel")
 
-        try {
+        return try {
             val tunFdForRust = if (mode == TunnelMode.VPN_AND_SOCKS5) {
                 val pfd = establishTun(settings)
                     ?: throw IllegalStateException("VpnService.Builder.establish() returned null")
@@ -338,7 +447,11 @@ class WorkerVpnService : VpnService() {
                 listenPort = VpnProfile.DEFAULT_HTTP_PORT,
                 allowLan = settings.allowLan,
                 openChannel = { host, port ->
-                    LocalSocks5TunnelChannel.open(profile.socksPort, host, port)
+                    if (settings.bypassIran && IranBypassRules.shouldBypassHost(host)) {
+                        DirectSocketTunnelChannel.open(host, port, socketProtector = { s -> protect(s) })
+                    } else {
+                        LocalSocks5TunnelChannel.open(profile.socksPort, host, port)
+                    }
                 }
             )
             http.start()
@@ -347,7 +460,7 @@ class WorkerVpnService : VpnService() {
             val bindHost = if (settings.allowLan) "0.0.0.0" else "127.0.0.1"
             rustEngineActive = true
             VpnStateStore.resetSessionCounters()
-            VpnStateStore.setState(
+            publishState(
                 VpnState.Connected(
                     profileName = profile.name,
                     mode = mode,
@@ -366,19 +479,73 @@ class WorkerVpnService : VpnService() {
                     if (mode == TunnelMode.VPN_AND_SOCKS5) " + Encrypted DNS TUN active" else " active"
             )
             startTelemetry()
+            Result.success(Unit)
         } catch (e: Throwable) {
             val msg = e.message ?: "Failed to start Rust VPN core"
             VpnStateStore.log(LogLevel.ERROR, "RUST", msg)
-            teardown()
-            VpnStateStore.setState(VpnState.Error(msg))
-            stopForegroundCompat()
-            stopSelf()
+            Result.failure(IllegalStateException(msg))
+        }
+    }
+
+    private fun registerNetworkMonitor() {
+        val cm = connectivityManager ?: return
+        if (activeNetworkCallback != null) return
+
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull()
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
+                val previous = lastObservedPhysicalNet
+                lastObservedPhysicalNet = network
+                if (previous != null && previous != network && autoReconnectEnabled && !userRequestedDisconnect) {
+                    scheduleAutoReconnect("Network switched (Wi-Fi/Cellular)")
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (lastObservedPhysicalNet == network) {
+                    lastObservedPhysicalNet = null
+                }
+            }
+        }
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            activeNetworkCallback = callback
+        }
+    }
+
+    private fun unregisterNetworkMonitor() {
+        networkReconnectJob?.cancel()
+        networkReconnectJob = null
+        activeNetworkCallback?.let { cb ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(cb) }
+        }
+        activeNetworkCallback = null
+        lastObservedPhysicalNet = null
+    }
+
+    private fun scheduleAutoReconnect(reason: String) {
+        networkReconnectJob?.cancel()
+        networkReconnectJob = serviceScope.launch {
+            delay(1_200L)
+            if (userRequestedDisconnect || !autoReconnectEnabled) return@launch
+            val state = VpnStateStore.state.value
+            if (state !is VpnState.Connected && state !is VpnState.Error) return@launch
+            VpnStateStore.log(LogLevel.INFO, "NET", "$reason -> Auto-reconnecting tunnel...")
+            lifecycleMutex.withLock {
+                if (!userRequestedDisconnect && autoReconnectEnabled) {
+                    startVpnLocked(currentMode, isRestart = true)
+                }
+            }
         }
     }
 
     private fun establishTun(settings: StoredSettings): ParcelFileDescriptor? {
-        // Explicit public DNS routed through the encrypted AMIR/AMIR2 tunnel prevents
-        // ISP DNS poisoning (10.10.34.x) and eliminates Chrome's Local Network Access prompt.
         val builder = Builder()
             .setSession(getString(R.string.vpn_service_session_name))
             .setMtu(TunBridge.TUN_MTU)
@@ -388,7 +555,6 @@ class WorkerVpnService : VpnService() {
             .addDnsServer("8.8.4.4")
             .setBlocking(true)
 
-        // Guarantee PNG always bypasses itself while applying Per-App Proxy rules
         when (settings.perAppMode) {
             PerAppMode.ONLY_SELECTED -> {
                 val allowed = settings.perAppPackages.filter { it.isNotBlank() && it != packageName }
@@ -413,7 +579,7 @@ class WorkerVpnService : VpnService() {
             }
         }
 
-        if (settings.allowLan && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        if ((settings.allowLan || settings.bypassIran) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             runCatching { builder.excludeRoute(IpPrefix(InetAddress.getByName("192.168.0.0"), 16)) }
             runCatching { builder.excludeRoute(IpPrefix(InetAddress.getByName("172.16.0.0"), 12)) }
         }
@@ -448,8 +614,9 @@ class WorkerVpnService : VpnService() {
 
     private fun stopVpn(reason: String) {
         startJob?.cancel()
+        unregisterNetworkMonitor()
         teardown()
-        VpnStateStore.setState(VpnState.Disconnected)
+        publishState(VpnState.Disconnected)
         VpnStateStore.log(LogLevel.INFO, "VPN", reason)
         stopForegroundCompat()
         stopSelf()

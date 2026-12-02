@@ -1,242 +1,270 @@
 package com.example.ui.i18n
 
+import androidx.compose.runtime.Immutable
 import com.example.model.AppColorTheme
 import com.example.model.AppLang
 
-data class AppStrings(
-    val brandTitle: String,
-    val brandSubtitle: String,
-    val navHome: String,
-    val navConfigs: String,
-    val navSignup: String,
-    val navSettings: String,
-    val navLogs: String,
-    val statusDisconnected: String,
-    val statusConnecting: String,
-    val statusConnected: String,
-    val statusError: String,
-    val connectAction: String,
-    val disconnectAction: String,
-    val cancelConnectAction: String,
-    val tapToConnect: String,
-    val tapToDisconnect: String,
-    val connectingHint: String,
-    val modeFullVpn: String,
-    val modeSocksOnly: String,
-    val downloadLabel: String,
-    val uploadLabel: String,
-    val pingLabel: String,
-    val testPingAction: String,
-    val testingPing: String,
-    val realDelayLabel: String,
-    val testRealDelayAction: String,
-    val testAllRealDelayAction: String,
-    val testingDelay: String,
-    val delayFailed: String,
-    val leopardSleeping: String,
-    val leopardSitting: String,
-    val leopardConnecting: String,
-    val leopardRunning: String,
-    val cleanIpToggleTitle: String,
-    val cleanIpSlowHint: String,
-    val geoLocationTitle: String,
-    val geoTesting: String,
-    val geoTapToTest: String,
-    val geoFailed: String,
-    val geoTestButtonDesc: String,
-    val geoCachedTag: String,
-    val geoPrimaryLabel: String,
-    val geoCloudflareLabel: String,
-    val geoArrowDesc: String,
-    val geoUnavailable: String,
-    val protocolLabel: String,
-    val protocolName: String,
-    val protocolAmir2Name: String,
-    val protocolSelectorTitle: String,
-    val secretHint: String,
-    val proxyDomainHint: String,
-    val proxyIpHint: String,
-    val pickProxyIpAction: String,
-    val amir2ProxyPickerTitle: String,
-    val amir2ScanDomainAction: String,
-    val amir2ScanningIps: String,
-    val amir2TestingLatency: String,
-    val amir2NoProxyDirect: String,
-    val amir2NoIpsFound: String,
-    val amir2SelectCountryHint: String,
-    val amir2SelectIpHint: String,
-    val amir2BackToCountries: String,
-    val amir2ActiveProxyLabel: String,
-    val amir2IpsCountLabel: String,
-    val amir2TimeoutLabel: String,
-    val colorThemeButtonDesc: String,
-    val colorThemeDialogTitle: String,
-    val appearanceModeTitle: String,
-    val colorPaletteTitle: String,
-    val themeModeSystem: String,
-    val themeModeLight: String,
-    val themeModeDark: String,
-    val themePumpkinName: String,
-    val themeEmeraldName: String,
-    val themeCobaltName: String,
-    val themeCrimsonName: String,
-    val themeAmethystName: String,
-    val closeAction: String,
-    val themeSystemDesc: String,
-    val themeDarkDesc: String,
-    val themeLightDesc: String,
-    val activeTunnelsLabel: String,
-    val activeConfigLabel: String,
-    val openConfigsAction: String,
-    val telegramProxyAction: String,
-    val socksEndpointLabel: String,
-    val batteryTitle: String,
-    val batteryBody: String,
-    val batteryButton: String,
-    val configsTitle: String,
-    val addManualAction: String,
-    val importClipboardAction: String,
-    val scanQrAction: String,
-    val noConfigTitle: String,
-    val noConfigBody: String,
-    val copyLinkAction: String,
-    val shareQrAction: String,
-    val editAction: String,
-    val deleteAction: String,
-    val profileNameHint: String,
-    val uuidHint: String,
-    val workerUrlHint: String,
-    val cleanIpHint: String,
-    val useCleanIpLabel: String,
-    val socksPortHint: String,
-    val saveAction: String,
-    val cancelAction: String,
-    val perAppTitle: String,
-    val perAppSelfBypassHint: String,
-    val perAppAll: String,
-    val perAppBypass: String,
-    val perAppOnly: String,
-    val searchAppsHint: String,
-    val qrExportTitle: String,
-    val qrScannerTitle: String,
-    val qrPickFromGallery: String,
-    val updateBannerTitle: String,
-    val updateDownloadAction: String,
-    val updateCheckAction: String,
-    val updateChecking: String,
-    val updateUpToDate: String,
-    val logsTitle: String,
-    val clearLogsAction: String,
-    val noLogsYet: String,
-    val copiedToast: String,
-    val importedToast: String,
-    val invalidConfigToast: String,
-    val telegramNotFoundToast: String,
-    val signupTitle: String,
-    val signupBadge: String,
-    val signupNewAccountNotice: String,
-    val signupNoticeTitle: String,
-    val signupNoticeAcknowledge: String,
-    val signupStep1Title: String,
-    val signupStep1Hint: String,
-    val signupOpenInAppBrowser: String,
-    val signupOpenExternalBrowser: String,
-    val signupWebTitle: String,
-    val signupWebHint: String,
-    val signupWebDonePaste: String,
-    val signupWebClearSession: String,
-    val signupStep2Title: String,
-    val signupTokenLabel: String,
-    val signupTokenPlaceholder: String,
-    val signupPasteToken: String,
-    val signupVerifyAction: String,
-    val signupVerifying: String,
-    val signupVerifiedStatus: String,
-    val signupAccountId: String,
-    val signupAccountName: String,
-    val signupStep3Title: String,
-    val signupProtocolLabel: String,
-    val signupPresetAmir1: String,
-    val signupPresetAmir2: String,
-    val signupPresetHttpRelay: String,
-    val signupPresetCustom: String,
-    val signupWorkerNameLabel: String,
-    val signupWorkerUrlLabel: String,
-    val signupUuidLabel: String,
-    val signupUuidHint: String,
-    val signupGenerateUuidDesc: String,
-    val signupSecretLabel: String,
-    val signupSecretHint: String,
-    val signupProxyIpLabel: String,
-    val signupAzureLabel: String,
-    val signupAzureSearchHint: String,
-    val signupCustomAzureLabel: String,
-    val signupDeployAction: String,
-    val signupDeploying: String,
-    val signupStageVerifying: String,
-    val signupStageFetching: String,
-    val signupStageSubdomain: String,
-    val signupStageDeploying: String,
-    val signupStageEnabling: String,
-    val signupSuccessTitle: String,
-    val signupWorkerLinkLabel: String,
-    val signupPlacementLabel: String,
-    val signupConfigKeyLabel: String,
-    val signupQrLabel: String,
-    val signupAddAndActivateAction: String,
-    val signupImportedAndActiveToast: String,
-    val signupTokenPastedToast: String,
-    val signupNoTokenInClipboardToast: String,
-    val signupSavedInSubscriptionLabel: String,
-    val signupGoConnectAction: String,
-    val signupViewConfigsAction: String,
-    val settingsTitle: String,
-    val settingsTunnelModeTitle: String,
-    val settingsTunnelModeHint: String,
-    val settingsDisconnectToSwitchMode: String,
-    val settingsAllowLanTitle: String,
-    val settingsAllowLanSubtitle: String,
-    val settingsAllowLanAddressLabel: String,
-    val settingsLocalProxiesLabel: String,
-    val settingsUpstreamTitle: String,
-    val settingsUpstreamSubtitle: String,
-    val settingsUpstreamTypeLabel: String,
-    val settingsUpstreamHostHint: String,
-    val settingsUpstreamPortHint: String,
-    val settingsUpstreamAuthOptional: String,
-    val settingsUpstreamUserHint: String,
-    val settingsUpstreamPassHint: String,
-    val settingsUpstreamSaveApply: String,
-    val settingsUpstreamSavedToast: String,
-    val settingsUpstreamInvalidToast: String,
-    val settingsUpstreamPresetMasterRelay: String,
-    val settingsUpstreamHttpRelayTitle: String,
-    val settingsUpstreamHttpRelaySubtitle: String,
-    val settingsUpstreamInsecureTlsTitle: String,
-    val settingsUpstreamInsecureTlsSubtitle: String,
-    val settingsUpstreamWorkerHint: String,
-    val settingsUpstreamCopyWorkerAction: String,
-    val settingsUpstreamWorkerCopiedToast: String,
-    val settingsRoutingSection: String,
-    val settingsAppSection: String,
-    val subAllLabel: String,
-    val subUncategorizedLabel: String,
-    val subNewAction: String,
-    val subDialogCreateTitle: String,
-    val subDialogEditTitle: String,
-    val subNameHint: String,
-    val subUrlHint: String,
-    val subUrlOptionalHint: String,
-    val subCategoryLabel: String,
-    val subUpdateAction: String,
-    val subUpdating: String,
-    val subUpdatedToast: String,
-    val subUpdateFailedToast: String,
-    val subDeleteTitle: String,
-    val subDeleteOnlyGroup: String,
-    val subDeleteWithConfigs: String,
+@Immutable
+interface AppStrings {
+    val brandTitle: String
+    val brandSubtitle: String
+    val navHome: String
+    val navConfigs: String
+    val navSignup: String
+    val navSettings: String
+    val navLogs: String
+    val statusDisconnected: String
+    val statusConnecting: String
+    val statusConnected: String
+    val statusError: String
+    val connectAction: String
+    val disconnectAction: String
+    val cancelConnectAction: String
+    val tapToConnect: String
+    val tapToDisconnect: String
+    val connectingHint: String
+    val modeFullVpn: String
+    val modeSocksOnly: String
+    val downloadLabel: String
+    val uploadLabel: String
+    val pingLabel: String
+    val testPingAction: String
+    val testingPing: String
+    val realDelayLabel: String
+    val testRealDelayAction: String
+    val testAllRealDelayAction: String
+    val testingDelay: String
+    val delayFailed: String
+    val leopardSleeping: String
+    val leopardSitting: String
+    val leopardConnecting: String
+    val leopardRunning: String
+    val cleanIpToggleTitle: String
+    val cleanIpSlowHint: String
+    val geoLocationTitle: String
+    val geoTesting: String
+    val geoTapToTest: String
+    val geoFailed: String
+    val geoTestButtonDesc: String
+    val geoCachedTag: String
+    val geoPrimaryLabel: String
+    val geoCloudflareLabel: String
+    val geoArrowDesc: String
+    val geoUnavailable: String
+    val protocolLabel: String
+    val protocolName: String
+    val protocolAmir2Name: String
+    val protocolSelectorTitle: String
+    val secretHint: String
+    val proxyDomainHint: String
+    val proxyIpHint: String
+    val pickProxyIpAction: String
+    val amir2ProxyPickerTitle: String
+    val amir2ScanDomainAction: String
+    val amir2ScanningIps: String
+    val amir2TestingLatency: String
+    val amir2NoProxyDirect: String
+    val amir2NoIpsFound: String
+    val amir2SelectCountryHint: String
+    val amir2SelectIpHint: String
+    val amir2BackToCountries: String
+    val amir2ActiveProxyLabel: String
+    val amir2IpsCountLabel: String
+    val amir2TimeoutLabel: String
+    val colorThemeButtonDesc: String
+    val colorThemeDialogTitle: String
+    val appearanceModeTitle: String
+    val colorPaletteTitle: String
+    val themeModeSystem: String
+    val themeModeLight: String
+    val themeModeDark: String
+    val themePumpkinName: String
+    val themeEmeraldName: String
+    val themeCobaltName: String
+    val themeCrimsonName: String
+    val themeAmethystName: String
+    val closeAction: String
+    val themeSystemDesc: String
+    val themeDarkDesc: String
+    val themeLightDesc: String
+    val activeTunnelsLabel: String
+    val activeConfigLabel: String
+    val openConfigsAction: String
+    val telegramProxyAction: String
+    val socksEndpointLabel: String
+    val batteryTitle: String
+    val batteryBody: String
+    val batteryButton: String
+    val configsTitle: String
+    val addManualAction: String
+    val importClipboardAction: String
+    val scanQrAction: String
+    val noConfigTitle: String
+    val noConfigBody: String
+    val copyLinkAction: String
+    val shareQrAction: String
+    val editAction: String
+    val deleteAction: String
+    val profileNameHint: String
+    val uuidHint: String
+    val workerUrlHint: String
+    val cleanIpHint: String
+    val useCleanIpLabel: String
+    val socksPortHint: String
+    val saveAction: String
+    val cancelAction: String
+    val perAppTitle: String
+    val perAppSelfBypassHint: String
+    val perAppAll: String
+    val perAppBypass: String
+    val perAppOnly: String
+    val searchAppsHint: String
+    val qrExportTitle: String
+    val qrScannerTitle: String
+    val qrPickFromGallery: String
+    val updateBannerTitle: String
+    val updateDownloadAction: String
+    val updateCheckAction: String
+    val updateChecking: String
+    val updateUpToDate: String
+    val logsTitle: String
+    val clearLogsAction: String
+    val noLogsYet: String
+    val copiedToast: String
+    val importedToast: String
+    val invalidConfigToast: String
+    val telegramNotFoundToast: String
+    val signupTitle: String
+    val signupBadge: String
+    val signupNewAccountNotice: String
+    val signupNoticeTitle: String
+    val signupNoticeAcknowledge: String
+    val signupStep1Title: String
+    val signupStep1Hint: String
+    val signupOpenInAppBrowser: String
+    val signupOpenExternalBrowser: String
+    val signupWebTitle: String
+    val signupWebHint: String
+    val signupWebDonePaste: String
+    val signupWebClearSession: String
+    val signupStep2Title: String
+    val signupTokenLabel: String
+    val signupTokenPlaceholder: String
+    val signupPasteToken: String
+    val signupVerifyAction: String
+    val signupVerifying: String
+    val signupVerifiedStatus: String
+    val signupAccountId: String
+    val signupAccountName: String
+    val signupStep3Title: String
+    val signupProtocolLabel: String
+    val signupPresetAmir1: String
+    val signupPresetAmir2: String
+    val signupPresetCustom: String
+    val signupWorkerNameLabel: String
+    val signupWorkerUrlLabel: String
+    val signupUuidLabel: String
+    val signupUuidHint: String
+    val signupGenerateUuidDesc: String
+    val signupSecretLabel: String
+    val signupSecretHint: String
+    val signupProxyIpLabel: String
+    val signupAzureLabel: String
+    val signupAzureSearchHint: String
+    val signupCustomAzureLabel: String
+    val signupDeployAction: String
+    val signupDeploying: String
+    val signupStageVerifying: String
+    val signupStageFetching: String
+    val signupStageSubdomain: String
+    val signupStageDeploying: String
+    val signupStageEnabling: String
+    val signupSuccessTitle: String
+    val signupWorkerLinkLabel: String
+    val signupPlacementLabel: String
+    val signupConfigKeyLabel: String
+    val signupQrLabel: String
+    val signupAddAndActivateAction: String
+    val signupImportedAndActiveToast: String
+    val signupTokenPastedToast: String
+    val signupNoTokenInClipboardToast: String
+    val signupSavedInSubscriptionLabel: String
+    val signupGoConnectAction: String
+    val signupViewConfigsAction: String
+    val settingsTitle: String
+    val settingsTunnelModeTitle: String
+    val settingsTunnelModeHint: String
+    val settingsDisconnectToSwitchMode: String
+    val settingsAllowLanTitle: String
+    val settingsAllowLanSubtitle: String
+    val settingsAllowLanAddressLabel: String
+    val settingsLocalProxiesLabel: String
+    val settingsUpstreamTitle: String
+    val settingsUpstreamSubtitle: String
+    val settingsUpstreamTypeLabel: String
+    val settingsUpstreamHostHint: String
+    val settingsUpstreamPortHint: String
+    val settingsUpstreamAuthOptional: String
+    val settingsUpstreamUserHint: String
+    val settingsUpstreamPassHint: String
+    val settingsUpstreamSaveApply: String
+    val settingsUpstreamSavedToast: String
+    val settingsUpstreamInvalidToast: String
+    val settingsRoutingSection: String
+    val settingsAppSection: String
+    val subAllLabel: String
+    val subUncategorizedLabel: String
+    val subNewAction: String
+    val subDialogCreateTitle: String
+    val subDialogEditTitle: String
+    val subNameHint: String
+    val subUrlHint: String
+    val subUrlOptionalHint: String
+    val subCategoryLabel: String
+    val subUpdateAction: String
+    val subUpdating: String
+    val subUpdatedToast: String
+    val subUpdateFailedToast: String
+    val subDeleteTitle: String
+    val subDeleteOnlyGroup: String
+    val subDeleteWithConfigs: String
     val subEmptyCategory: String
-) {
+    val connectFastestAction: String
+    val findingFastestLabel: String
+    val fastestConnectedToast: String
+    val noWorkingConfigToast: String
+    val removeDeadConfigsAction: String
+    val removedDeadConfigsToast: String
+    val sortedByLatencyToast: String
+    val cleanIpScannerAction: String
+    val cleanIpScannerTitle: String
+    val cleanIpScannerSubtitle: String
+    val cleanIpScannerStart: String
+    val cleanIpScannerStop: String
+    val cleanIpScannerScanning: String
+    val cleanIpScannerNoResults: String
+    val cleanIpApplyActive: String
+    val cleanIpApplyAll: String
+    val cleanIpAppliedToast: String
+    val settingsBypassIranTitle: String
+    val settingsBypassIranSubtitle: String
+    val perAppPresetIranApps: String
+    val perAppPresetIranApplied: String
+    val perAppPresetIranNoneFound: String
+    val settingsReliabilitySection: String
+    val settingsAutoReconnectTitle: String
+    val settingsAutoReconnectSubtitle: String
+    val settingsAutoFailoverTitle: String
+    val settingsAutoFailoverSubtitle: String
+    val settingsBackupTitle: String
+    val settingsBackupSubtitle: String
+    val settingsBackupExport: String
+    val settingsBackupImport: String
+    val settingsBackupExportedToast: String
+    val settingsBackupImportedToast: String
+    val settingsBackupFailedToast: String
+    val vpnRestartingOnChangeToast: String
+
     fun colorThemeName(theme: AppColorTheme): String = when (theme) {
         AppColorTheme.PUMPKIN -> themePumpkinName
         AppColorTheme.EMERALD -> themeEmeraldName
@@ -247,473 +275,530 @@ data class AppStrings(
 }
 
 fun stringsFor(lang: AppLang): AppStrings = when (lang) {
-    AppLang.FA -> AppStrings(
-        brandTitle = "PalaNG",
-        brandSubtitle = "ALAAN",
-        navHome = "اتصال",
-        navConfigs = "کانفیگ‌ها",
-        navSignup = "ثبت‌نام",
-        navSettings = "تنظیمات",
-        navLogs = "گزارش‌ها",
-        statusDisconnected = "قطع است",
-        statusConnecting = "در حال اتصال...",
-        statusConnected = "متصل و ایمن",
-        statusError = "خطای اتصال",
-        connectAction = "اتصال",
-        disconnectAction = "قطع",
-        cancelConnectAction = "لغو",
-        tapToConnect = "آماده اتصال امن • پروتکل AMIR / AMIR2",
-        tapToDisconnect = "تونل رمزنگاری‌شده فعال است",
-        connectingHint = "بررسی Handshake پروتکل...",
-        modeFullVpn = "VPN کامل + SOCKS5",
-        modeSocksOnly = "فقط SOCKS5 محلی",
-        downloadLabel = "دانلود",
-        uploadLabel = "آپلود",
-        pingLabel = "تأخیر واقعی",
-        testPingAction = "تست تأخیر",
-        testingPing = "در حال تست...",
-        realDelayLabel = "تأخیر واقعی",
-        testRealDelayAction = "تست تأخیر",
-        testAllRealDelayAction = "تست تأخیر واقعی کانفیگ‌ها",
-        testingDelay = "در حال تست...",
-        delayFailed = "ناموفق",
-        leopardSleeping = "اینترنت قطع • پلنگ در حال چرت زدن",
-        leopardSitting = "اینترنت متصل • پلنگ آماده حرکت",
-        leopardConnecting = "پلنگ آماده خیز...",
-        leopardRunning = "در حال دویدن",
-        cleanIpToggleTitle = "استفاده از آی‌پی تمیز (Clean IP)",
-        cleanIpSlowHint = "در صورت کند بودن، خاموش و روشن کردن این گزینه را تست کنید!",
-        geoLocationTitle = "موقعیت مکانی اتصال",
-        geoTesting = "در حال تشخیص کشور...",
-        geoTapToTest = "برای تست موقعیت آیکون کره را لمس کنید",
-        geoFailed = "خطا در تشخیص موقعیت مکانی",
-        geoTestButtonDesc = "تست موقعیت مکانی اتصال",
-        geoCachedTag = "کش",
-        geoPrimaryLabel = "آی‌پی اول",
-        geoCloudflareLabel = "Cloudflare Trace",
-        geoArrowDesc = "مسیر از آی‌پی اول به آی‌پی دوم",
-        geoUnavailable = "در دسترس نیست",
-        protocolLabel = "پروتکل",
-        protocolName = "AMIR",
-        protocolAmir2Name = "AMIR2",
-        protocolSelectorTitle = "نوع پروتکل",
-        secretHint = "کلید رمز (Secret)",
-        proxyDomainHint = "دامنه دریافت Proxy IP (DoH)",
-        proxyIpHint = "آی‌پی پروکسی خروجی (اختیاری)",
-        pickProxyIpAction = "انتخاب کشور و Proxy IP",
-        amir2ProxyPickerTitle = "انتخاب Proxy IP پروتکل AMIR2",
-        amir2ScanDomainAction = "اسکن کشورها و آی‌پی‌ها",
-        amir2ScanningIps = "در حال دریافت آی‌پی‌ها از DoH و تشخیص کشورها...",
-        amir2TestingLatency = "در حال تست سرعت TCP پورت ۴۴۳...",
-        amir2NoProxyDirect = "بدون Proxy IP (اتصال مستقیم Worker)",
-        amir2NoIpsFound = "آی‌پی معتبری برای این دامنه پیدا نشد.",
-        amir2SelectCountryHint = "کشور مورد نظر را برای تست سرعت آی‌پی‌ها انتخاب کنید:",
-        amir2SelectIpHint = "سریع‌ترین آی‌پی را انتخاب کنید:",
-        amir2BackToCountries = "بازگشت به لیست کشورها",
-        amir2ActiveProxyLabel = "Proxy IP فعال",
-        amir2IpsCountLabel = "آی‌پی",
-        amir2TimeoutLabel = "تایم‌اوت",
-        colorThemeButtonDesc = "انتخاب تم رنگی",
-        colorThemeDialogTitle = "ظاهر و تم رنگی برنامه",
-        appearanceModeTitle = "حالت نمایش",
-        colorPaletteTitle = "تم رنگی",
-        themeModeSystem = "خودکار سیستم",
-        themeModeLight = "روشن",
-        themeModeDark = "تاریک",
-        themePumpkinName = "زرد کدوحلوایی",
-        themeEmeraldName = "سبز زمردی",
-        themeCobaltName = "آبی یاقوتی",
-        themeCrimsonName = "قرمز یاقوتی",
-        themeAmethystName = "بنفش سلطنتی",
-        closeAction = "بستن",
-        themeSystemDesc = "تم مطابق تنظیمات سیستم",
-        themeDarkDesc = "حالت تاریک",
-        themeLightDesc = "حالت روشن",
-        activeTunnelsLabel = "تونل فعال",
-        activeConfigLabel = "کانفیگ فعال",
-        openConfigsAction = "تغییر",
-        telegramProxyAction = "اتصال مستقیم پروکسی تلگرام",
-        socksEndpointLabel = "پروکسی SOCKS5 محلی",
-        batteryTitle = "معافیت بهینه‌سازی باتری",
-        batteryBody = "برای جلوگیری از قطع شدن تونل در پس‌زمینه، اجازه فعالیت بدون محدودیت باتری را فعال کنید.",
-        batteryButton = "فعال‌سازی مجوز پس‌زمینه",
-        configsTitle = "کانفیگ‌های AMIR و AMIR2",
-        addManualAction = "افزودن دستی",
-        importClipboardAction = "ایمپورت کلیپ‌بورد",
-        scanQrAction = "اسکن کد QR",
-        noConfigTitle = "کانفیگی ثبت نشده است",
-        noConfigBody = "یک کانفیگ پروتکل AMIR یا AMIR2 (لینک amir:// یا amir2://) اضافه، اسکن یا از کلیپ‌بورد ایمپورت کنید.",
-        copyLinkAction = "کپی لینک",
-        shareQrAction = "کد QR",
-        editAction = "ویرایش",
-        deleteAction = "حذف",
-        profileNameHint = "نام کانفیگ",
-        uuidHint = "شناسه UUID",
-        workerUrlHint = "آدرس Worker (wss://...)",
-        cleanIpHint = "آی‌پی‌های تمیز (با ویرگول جدا کنید)",
-        useCleanIpLabel = "استفاده از Clean IP",
-        socksPortHint = "پورت SOCKS5 محلی",
-        saveAction = "ذخیره",
-        cancelAction = "انصراف",
-        perAppTitle = "پروکسی هوشمند برنامه‌ها",
-        perAppSelfBypassHint = "برنامه PNG به صورت خودکار برای جلوگیری از لوپ بای‌پس می‌شود.",
-        perAppAll = "همه برنامه‌ها",
-        perAppBypass = "بای‌پس انتخابی",
-        perAppOnly = "فقط انتخابی",
-        searchAppsHint = "جستجوی برنامه...",
-        qrExportTitle = "اشتراک‌گذاری QR",
-        qrScannerTitle = "اسکن کانفیگ QR",
-        qrPickFromGallery = "انتخاب تصویر از گالری",
-        updateBannerTitle = "نسخه جدید موجود است",
-        updateDownloadAction = "دانلود نسخه جدید",
-        updateCheckAction = "بررسی به‌روزرسانی",
-        updateChecking = "در حال بررسی...",
-        updateUpToDate = "نسخه شما به‌روز است",
-        logsTitle = "گزارش زنده هسته AMIR",
-        clearLogsAction = "پاک کردن",
-        noLogsYet = "هنوز گزارشی ثبت نشده است.",
-        copiedToast = "لینک کانفیگ کپی شد",
-        importedToast = "کانفیگ با موفقیت اضافه شد",
-        invalidConfigToast = "کانفیگ معتبر amir:// یا amir2:// یافت نشد",
-        telegramNotFoundToast = "تلگرام نصب نیست؛ آدرس پروکسی کپی شد",
-        signupTitle = "ساخت و دیپلوی ورکر کلودفلر",
-        signupBadge = "آماده دیپلوی • AZURE PLACEMENT",
-        signupNewAccountNotice = "بهتر است از اکانت جدید CloudFlare استفاده کنید!",
-        signupNoticeTitle = "توجه",
-        signupNoticeAcknowledge = "متوجه شدم",
-        signupStep1Title = "۱. ورود به Cloudflare و ساخت Token",
-        signupStep1Hint = "همینجا درون برنامه وارد کلودفلر شوید و توکن PalaNG-Deployer-Token را بسازید و کپی کنید.",
-        signupOpenInAppBrowser = "ورود و ساخت Token درون برنامه",
-        signupOpenExternalBrowser = "باز کردن در مرورگر",
-        signupWebTitle = "ورود به Cloudflare",
-        signupWebHint = "پس از ساخت توکن، روی Copy بزنید و دکمه پایین را لمس کنید.",
-        signupWebDonePaste = "توکن را کپی کردم • ادامه",
-        signupWebClearSession = "اکانت جدید (پاک کردن نشست)",
-        signupStep2Title = "۲. ثبت و تایید Token",
-        signupTokenLabel = "API Token کلودفلر",
-        signupTokenPlaceholder = "توکن را وارد یا پیست کنید",
-        signupPasteToken = "پیست از کلیپ‌بورد",
-        signupVerifyAction = "تایید Token و اتصال",
-        signupVerifying = "در حال تایید توکن...",
-        signupVerifiedStatus = "متصل شد",
-        signupAccountId = "Account ID",
-        signupAccountName = "نام اکانت",
-        signupStep3Title = "۳. تنظیمات ورکر و مکان Microsoft Azure",
-        signupProtocolLabel = "پروتکل / ورکر",
-        signupPresetAmir1 = "AMIR1 (UUID)",
-        signupPresetAmir2 = "AMIR2 (رمز)",
-        signupPresetHttpRelay = "HTTP-Relay (MasterHttpRelay)",
-        signupPresetCustom = "لینک دلخواه",
-        signupWorkerNameLabel = "نام ورکر",
-        signupWorkerUrlLabel = "لینک فایل ورکر در GitHub",
-        signupUuidLabel = "UUID (برای AMIR1)",
-        signupUuidHint = "برای AMIR1 یک UUID وارد کنید (خالی بماند خودکار ساخته می‌شود).",
-        signupGenerateUuidDesc = "تولید خودکار UUID",
-        signupSecretLabel = "رمز یک تا چند رقمی (برای AMIR2)",
-        signupSecretHint = "برای AMIR2 رمز یک تا چند رقمی وارد کنید (فقط SECRET_DEFAULT تغییر می‌کند).",
-        signupProxyIpLabel = "Proxy IP (اختیاری برای AMIR2)",
-        signupAzureLabel = "مکان Microsoft Azure",
-        signupAzureSearchHint = "جستجوی کشور یا منطقه Azure...",
-        signupCustomAzureLabel = "منطقه Azure دلخواه (اختیاری)",
-        signupDeployAction = "ساخت و دیپلوی ورکر + Key و QR",
-        signupDeploying = "در حال دیپلوی...",
-        signupStageVerifying = "در حال تایید Token کلودفلر...",
-        signupStageFetching = "در حال دریافت کد ورکر از گیت‌هاب...",
-        signupStageSubdomain = "در حال بررسی زیردامنه workers.dev...",
-        signupStageDeploying = "در حال آپلود ورکر با مکان Azure...",
-        signupStageEnabling = "در حال فعال‌سازی لینک ورکر...",
-        signupSuccessTitle = "ورکر با موفقیت دیپلوی شد",
-        signupWorkerLinkLabel = "لینک ورکر",
-        signupPlacementLabel = "مکان (Placement)",
-        signupConfigKeyLabel = "کانفیگ (Key)",
-        signupQrLabel = "کد QR کانفیگ",
-        signupAddAndActivateAction = "افزودن خودکار و اتصال",
-        signupImportedAndActiveToast = "کانفیگ اضافه و فعال شد؛ آماده اتصال!",
-        signupTokenPastedToast = "توکن از کلیپ‌بورد جای‌گذاری شد",
-        signupNoTokenInClipboardToast = "متن معتبری در کلیپ‌بورد یافت نشد",
-        signupSavedInSubscriptionLabel = "ذخیره خودکار در اشتراک جدید",
-        signupGoConnectAction = "رفتن به اتصال",
-        signupViewConfigsAction = "کانفیگ‌ها",
-        settingsTitle = "تنظیمات",
-        settingsTunnelModeTitle = "حالت اتصال (Tunnel Mode)",
-        settingsTunnelModeHint = "انتخاب بین تونل کامل سیستم (VPN + SOCKS5) یا فقط پروکسی محلی SOCKS5",
-        settingsDisconnectToSwitchMode = "برای تغییر حالت، ابتدا اتصال را قطع کنید.",
-        settingsAllowLanTitle = "Allow Connections from the LAN",
-        settingsAllowLanSubtitle = "اجازه اتصال دستگاه‌های دیگر شبکه محلی (Wi-Fi / Hotspot) به پروکسی‌های SOCKS5 و HTTP گوشی (0.0.0.0)",
-        settingsAllowLanAddressLabel = "آدرس اشتراک شبکه محلی",
-        settingsLocalProxiesLabel = "پورت‌های پروکسی محلی فعال",
-        settingsUpstreamTitle = "پروکسی بالادست (Upstream Proxy)",
-        settingsUpstreamSubtitle = "مشابه سایفون: عبور اتصال تونل از یک پروکسی HTTP یا SOCKS5 بالادست",
-        settingsUpstreamTypeLabel = "نوع پروکسی",
-        settingsUpstreamHostHint = "آدرس سرور یا IP",
-        settingsUpstreamPortHint = "پورت",
-        settingsUpstreamAuthOptional = "احراز هویت (اختیاری)",
-        settingsUpstreamUserHint = "نام کاربری",
-        settingsUpstreamPassHint = "رمز عبور",
-        settingsUpstreamSaveApply = "ذخیره و اعمال پروکسی بالادست",
-        settingsUpstreamSavedToast = "تنظیمات پروکسی بالادست ذخیره شد",
-        settingsUpstreamInvalidToast = "آدرس سرور یا پورت معتبر نیست (۱ تا ۶۵۵۳۵)",
-        settingsUpstreamPresetMasterRelay = "تنظیم خودکار MasterHttpRelayVPN",
-        settingsUpstreamHttpRelayTitle = "حالت HTTP-Relay (سازگار با MasterHttpRelayVPN)",
-        settingsUpstreamHttpRelaySubtitle = "ارسال تونل با درخواست‌های کوتاه HTTP POST به جای WebSocket (سازگار با Google Apps Script)",
-        settingsUpstreamInsecureTlsTitle = "پذیرش گواهی MITM / محلی پروکسی",
-        settingsUpstreamInsecureTlsSubtitle = "برای پروکسی‌های MITM مانند MasterHttpRelayVPN (گواهی ca.crt) فعال کنید",
-        settingsUpstreamWorkerHint = "برای حالت HTTP-Relay، ورکر خود را با نسخه ترکیبی (WebSocket + Durable Object) از تب ثبت‌نام دیپلوی کنید یا کد آن را کپی نمایید.",
-        settingsUpstreamCopyWorkerAction = "کپی کد ورکر HTTP-Relay",
-        settingsUpstreamWorkerCopiedToast = "کد ورکر HTTP-Relay در کلیپ‌بورد کپی شد",
-        settingsRoutingSection = "مسیریابی و شبکه",
-        settingsAppSection = "برنامه و به‌روزرسانی",
-        subAllLabel = "همه",
-        subUncategorizedLabel = "دستی",
-        subNewAction = "دسته جدید",
-        subDialogCreateTitle = "ایجاد دسته‌بندی (Subscription)",
-        subDialogEditTitle = "ویرایش دسته‌بندی",
-        subNameHint = "نام دسته / اشتراک",
-        subUrlHint = "لینک اشتراک HTTPS (اختیاری)",
-        subUrlOptionalHint = "برای دسته‌بندی دستی خالی بگذارید؛ با وارد کردن لینک HTTPS، کانفیگ‌ها دریافت می‌شوند.",
-        subCategoryLabel = "دسته‌بندی (Subscription)",
-        subUpdateAction = "بروزرسانی اشتراک",
-        subUpdating = "در حال دریافت اشتراک...",
-        subUpdatedToast = "اشتراک بروزرسانی شد",
-        subUpdateFailedToast = "خطا در دریافت اشتراک",
-        subDeleteTitle = "حذف دسته‌بندی",
-        subDeleteOnlyGroup = "فقط حذف دسته (حفظ کانفیگ‌ها)",
-        subDeleteWithConfigs = "حذف دسته همراه با کانفیگ‌ها",
-        subEmptyCategory = "در این دسته‌بندی هنوز کانفیگی وجود ندارد."
-    )
+    AppLang.FA -> FaStrings
+    AppLang.EN -> EnStrings
+}
 
-    AppLang.EN -> AppStrings(
-        brandTitle = "PalaNG",
-        brandSubtitle = "ALAAN",
-        navHome = "Connect",
-        navConfigs = "Configs",
-        navSignup = "Signup",
-        navSettings = "Settings",
-        navLogs = "Logs",
-        statusDisconnected = "Disconnected",
-        statusConnecting = "Connecting...",
-        statusConnected = "Connected & Secure",
-        statusError = "Connection Error",
-        connectAction = "Connect",
-        disconnectAction = "Disconnect",
-        cancelConnectAction = "Cancel",
-        tapToConnect = "Ready • AMIR / AMIR2 Protocol",
-        tapToDisconnect = "Encrypted tunnel is active",
-        connectingHint = "Verifying protocol handshake...",
-        modeFullVpn = "System VPN + SOCKS5",
-        modeSocksOnly = "SOCKS5 Proxy Only",
-        downloadLabel = "Download",
-        uploadLabel = "Upload",
-        pingLabel = "Real Delay",
-        testPingAction = "Test Delay",
-        testingPing = "Testing...",
-        realDelayLabel = "Real Delay",
-        testRealDelayAction = "Test Delay",
-        testAllRealDelayAction = "Test All Real Delays",
-        testingDelay = "Testing...",
-        delayFailed = "Failed",
-        leopardSleeping = "Offline • Leopard is napping",
-        leopardSitting = "Online • Leopard is ready",
-        leopardConnecting = "Crouching to sprint...",
-        leopardRunning = "Running",
-        cleanIpToggleTitle = "Use Clean IP",
-        cleanIpSlowHint = "If the connection feels slow, try toggling this option on or off!",
-        geoLocationTitle = "Connection Location",
-        geoTesting = "Detecting country...",
-        geoTapToTest = "Tap globe to check country",
-        geoFailed = "Location check failed",
-        geoTestButtonDesc = "Test connection location",
-        geoCachedTag = "Cached",
-        geoPrimaryLabel = "Primary IP",
-        geoCloudflareLabel = "Cloudflare Trace",
-        geoArrowDesc = "Route from Primary IP to Cloudflare Trace IP",
-        geoUnavailable = "Unavailable",
-        protocolLabel = "Protocol",
-        protocolName = "AMIR",
-        protocolAmir2Name = "AMIR2",
-        protocolSelectorTitle = "Protocol Version",
-        secretHint = "Secret Key",
-        proxyDomainHint = "Proxy IP Domain (DoH)",
-        proxyIpHint = "Selected Proxy IP (Optional)",
-        pickProxyIpAction = "Pick Country & Proxy IP",
-        amir2ProxyPickerTitle = "AMIR2 Proxy IP Selector",
-        amir2ScanDomainAction = "Scan Countries & IPs",
-        amir2ScanningIps = "Fetching IPs via DoH and detecting countries...",
-        amir2TestingLatency = "Testing TCP:443 latency...",
-        amir2NoProxyDirect = "No Proxy IP (Direct Worker Dial)",
-        amir2NoIpsFound = "No valid IPv4 addresses found for this domain.",
-        amir2SelectCountryHint = "Select a country to benchmark its Proxy IPs:",
-        amir2SelectIpHint = "Select the fastest Proxy IP:",
-        amir2BackToCountries = "Back to Countries",
-        amir2ActiveProxyLabel = "Active Proxy IP",
-        amir2IpsCountLabel = "IPs",
-        amir2TimeoutLabel = "timeout",
-        colorThemeButtonDesc = "Choose color theme",
-        colorThemeDialogTitle = "Appearance & Color Theme",
-        appearanceModeTitle = "Display Mode",
-        colorPaletteTitle = "Color Theme",
-        themeModeSystem = "System Auto",
-        themeModeLight = "Light",
-        themeModeDark = "Dark",
-        themePumpkinName = "Pumpkin Gold",
-        themeEmeraldName = "Emerald Cyber",
-        themeCobaltName = "Royal Cobalt",
-        themeCrimsonName = "Crimson Ruby",
-        themeAmethystName = "Amethyst Violet",
-        closeAction = "Close",
-        themeSystemDesc = "Follow system theme",
-        themeDarkDesc = "Dark theme",
-        themeLightDesc = "Light theme",
-        activeTunnelsLabel = "Active Flows",
-        activeConfigLabel = "Active Config",
-        openConfigsAction = "Change",
-        telegramProxyAction = "Connect Telegram SOCKS5",
-        socksEndpointLabel = "Local SOCKS5 Proxy",
-        batteryTitle = "Battery Optimization Exemption",
-        batteryBody = "Disable battery optimization so Android does not kill the VPN core in the background.",
-        batteryButton = "Allow Unrestricted Background",
-        configsTitle = "AMIR & AMIR2 Configs",
-        addManualAction = "Add Manual",
-        importClipboardAction = "Paste Clipboard",
-        scanQrAction = "Scan QR Code",
-        noConfigTitle = "No Config Found",
-        noConfigBody = "Add an AMIR or AMIR2 config manually, scan a QR code, or paste an amir:// or amir2:// link.",
-        copyLinkAction = "Copy Link",
-        shareQrAction = "QR Code",
-        editAction = "Edit",
-        deleteAction = "Delete",
-        profileNameHint = "Config Name",
-        uuidHint = "UUID",
-        workerUrlHint = "Worker URL (wss://...)",
-        cleanIpHint = "Clean IPs (comma-separated)",
-        useCleanIpLabel = "Prefer Clean IPs",
-        socksPortHint = "Local SOCKS5 Port",
-        saveAction = "Save",
-        cancelAction = "Cancel",
-        perAppTitle = "Per-App Proxy",
-        perAppSelfBypassHint = "PNG automatically bypasses itself to prevent tunnel routing loops.",
-        perAppAll = "All Apps",
-        perAppBypass = "Bypass Selected",
-        perAppOnly = "Only Selected",
-        searchAppsHint = "Search apps...",
-        qrExportTitle = "Share QR",
-        qrScannerTitle = "Scan QR Config",
-        qrPickFromGallery = "Pick Image from Gallery",
-        updateBannerTitle = "New Update Available",
-        updateDownloadAction = "Download Update",
-        updateCheckAction = "Check for Updates",
-        updateChecking = "Checking...",
-        updateUpToDate = "You are up to date",
-        logsTitle = "Live AMIR Engine Logs",
-        clearLogsAction = "Clear",
-        noLogsYet = "No logs recorded yet.",
-        copiedToast = "Config link copied",
-        importedToast = "Config imported",
-        invalidConfigToast = "No valid amir:// or amir2:// config found",
-        telegramNotFoundToast = "Telegram not found; proxy copied",
-        signupTitle = "Cloudflare Worker Deployer",
-        signupBadge = "READY • AZURE PLACEMENT",
-        signupNewAccountNotice = "It is better to use a new Cloudflare account!",
-        signupNoticeTitle = "Notice",
-        signupNoticeAcknowledge = "Got it",
-        signupStep1Title = "1. Cloudflare Login & Create Token",
-        signupStep1Hint = "Sign in to Cloudflare inside the app, create PalaNG-Deployer-Token, and copy it.",
-        signupOpenInAppBrowser = "Open Cloudflare In-App",
-        signupOpenExternalBrowser = "Open in Browser",
-        signupWebTitle = "Cloudflare Login",
-        signupWebHint = "After creating your token, tap Copy and then tap the button below.",
-        signupWebDonePaste = "Token Copied • Continue",
-        signupWebClearSession = "New Account (Clear Session)",
-        signupStep2Title = "2. Verify & Register Token",
-        signupTokenLabel = "Cloudflare API Token",
-        signupTokenPlaceholder = "Paste API Token",
-        signupPasteToken = "Paste from Clipboard",
-        signupVerifyAction = "Verify Token & Load Account",
-        signupVerifying = "Verifying token...",
-        signupVerifiedStatus = "Verified",
-        signupAccountId = "Account ID",
-        signupAccountName = "Account Name",
-        signupStep3Title = "3. Worker Setup & Microsoft Azure Region",
-        signupProtocolLabel = "Protocol / Worker",
-        signupPresetAmir1 = "AMIR1 (UUID)",
-        signupPresetAmir2 = "AMIR2 (Secret)",
-        signupPresetHttpRelay = "HTTP-Relay (MasterHttpRelay)",
-        signupPresetCustom = "Custom URL",
-        signupWorkerNameLabel = "Worker Name",
-        signupWorkerUrlLabel = "GitHub Worker URL",
-        signupUuidLabel = "UUID (for AMIR1)",
-        signupUuidHint = "Enter a valid UUID for AMIR1 (blank generates one automatically).",
-        signupGenerateUuidDesc = "Generate random UUID",
-        signupSecretLabel = "1+ digit Secret (for AMIR2)",
-        signupSecretHint = "Enter a secret for AMIR2 (only SECRET_DEFAULT is updated).",
-        signupProxyIpLabel = "Proxy IP (optional for AMIR2)",
-        signupAzureLabel = "Microsoft Azure Location",
-        signupAzureSearchHint = "Search Azure country or region...",
-        signupCustomAzureLabel = "Custom Azure Region (optional)",
-        signupDeployAction = "Deploy Worker + Key & QR",
-        signupDeploying = "Deploying...",
-        signupStageVerifying = "Verifying Cloudflare Token...",
-        signupStageFetching = "Fetching worker script from GitHub...",
-        signupStageSubdomain = "Preparing workers.dev subdomain...",
-        signupStageDeploying = "Uploading worker with Azure placement...",
-        signupStageEnabling = "Enabling workers.dev route...",
-        signupSuccessTitle = "Worker Deployed Successfully",
-        signupWorkerLinkLabel = "Worker URL",
-        signupPlacementLabel = "Placement",
-        signupConfigKeyLabel = "Config Key",
-        signupQrLabel = "Config QR Code",
-        signupAddAndActivateAction = "Add & Activate Config",
-        signupImportedAndActiveToast = "Config added & activated — ready to connect!",
-        signupTokenPastedToast = "Token pasted from clipboard",
-        signupNoTokenInClipboardToast = "Clipboard is empty",
-        signupSavedInSubscriptionLabel = "Auto-saved in new subscription",
-        signupGoConnectAction = "Go to Connect",
-        signupViewConfigsAction = "Configs",
-        settingsTitle = "Settings",
-        settingsTunnelModeTitle = "Connection Mode",
-        settingsTunnelModeHint = "Choose between full system VPN + SOCKS5 or local SOCKS5 proxy only.",
-        settingsDisconnectToSwitchMode = "Disconnect first to switch connection mode.",
-        settingsAllowLanTitle = "Allow Connections from the LAN",
-        settingsAllowLanSubtitle = "Allow other devices on your local Wi-Fi / Hotspot network to connect via SOCKS5 & HTTP proxies (0.0.0.0).",
-        settingsAllowLanAddressLabel = "LAN Proxy Addresses",
-        settingsLocalProxiesLabel = "Local Proxy Endpoints",
-        settingsUpstreamTitle = "Upstream Proxy",
-        settingsUpstreamSubtitle = "Psiphon-style: route PalaNG's tunnel connection through an upstream HTTP or SOCKS5 proxy.",
-        settingsUpstreamTypeLabel = "Proxy Type",
-        settingsUpstreamHostHint = "Host or IP",
-        settingsUpstreamPortHint = "Port",
-        settingsUpstreamAuthOptional = "Authentication (Optional)",
-        settingsUpstreamUserHint = "Username",
-        settingsUpstreamPassHint = "Password",
-        settingsUpstreamSaveApply = "Save & Apply Upstream Proxy",
-        settingsUpstreamSavedToast = "Upstream proxy settings saved",
-        settingsUpstreamInvalidToast = "Invalid proxy host or port (1–65535)",
-        settingsUpstreamPresetMasterRelay = "Quick Preset: MasterHttpRelayVPN",
-        settingsUpstreamHttpRelayTitle = "HTTP-Relay Mode (MasterHttpRelayVPN)",
-        settingsUpstreamHttpRelaySubtitle = "Tunnels via stateless HTTP POST chunks instead of WebSocket (works over Google Apps Script).",
-        settingsUpstreamInsecureTlsTitle = "Accept Upstream MITM / Local CA",
-        settingsUpstreamInsecureTlsSubtitle = "Enable for TLS-intercepting proxies like MasterHttpRelayVPN (ca.crt).",
-        settingsUpstreamWorkerHint = "HTTP-Relay requires the Hybrid Worker (WebSocket + Durable Object). Deploy it in the Signup tab or copy its script below.",
-        settingsUpstreamCopyWorkerAction = "Copy HTTP-Relay Worker Script",
-        settingsUpstreamWorkerCopiedToast = "HTTP-Relay Worker script copied",
-        settingsRoutingSection = "Network & Routing",
-        settingsAppSection = "App & Updates",
-        subAllLabel = "All",
-        subUncategorizedLabel = "Manual",
-        subNewAction = "New Group",
-        subDialogCreateTitle = "New Subscription / Group",
-        subDialogEditTitle = "Edit Subscription / Group",
-        subNameHint = "Subscription / Group Name",
-        subUrlHint = "HTTPS Subscription URL (Optional)",
-        subUrlOptionalHint = "Leave blank for a local category, or enter an HTTPS link to fetch configs.",
-        subCategoryLabel = "Subscription / Category",
-        subUpdateAction = "Update Subscription",
-        subUpdating = "Updating subscription...",
-        subUpdatedToast = "Subscription updated",
-        subUpdateFailedToast = "Failed to fetch subscription",
-        subDeleteTitle = "Delete Group",
-        subDeleteOnlyGroup = "Delete group only (keep configs)",
-        subDeleteWithConfigs = "Delete group and its configs",
-        subEmptyCategory = "No configs in this category yet."
-    )
+@Immutable
+private object FaStrings : AppStrings {
+    override val brandTitle = "PalaNG"
+    override val brandSubtitle = "ALAAN"
+    override val navHome = "اتصال"
+    override val navConfigs = "کانفیگ‌ها"
+    override val navSignup = "ثبت‌نام"
+    override val navSettings = "تنظیمات"
+    override val navLogs = "گزارش‌ها"
+    override val statusDisconnected = "قطع است"
+    override val statusConnecting = "در حال اتصال..."
+    override val statusConnected = "متصل و ایمن"
+    override val statusError = "خطای اتصال"
+    override val connectAction = "اتصال"
+    override val disconnectAction = "قطع"
+    override val cancelConnectAction = "لغو"
+    override val tapToConnect = "آماده اتصال امن • پروتکل AMIR / AMIR2"
+    override val tapToDisconnect = "تونل رمزنگاری‌شده فعال است"
+    override val connectingHint = "بررسی Handshake پروتکل..."
+    override val modeFullVpn = "VPN کامل + SOCKS5"
+    override val modeSocksOnly = "فقط SOCKS5 محلی"
+    override val downloadLabel = "دانلود"
+    override val uploadLabel = "آپلود"
+    override val pingLabel = "تأخیر واقعی"
+    override val testPingAction = "تست تأخیر"
+    override val testingPing = "در حال تست..."
+    override val realDelayLabel = "تأخیر واقعی"
+    override val testRealDelayAction = "تست تأخیر"
+    override val testAllRealDelayAction = "تست تأخیر واقعی کانفیگ‌ها"
+    override val testingDelay = "در حال تست..."
+    override val delayFailed = "ناموفق"
+    override val leopardSleeping = "اینترنت قطع • پلنگ در حال چرت زدن"
+    override val leopardSitting = "اینترنت متصل • پلنگ آماده حرکت"
+    override val leopardConnecting = "پلنگ آماده خیز..."
+    override val leopardRunning = "در حال دویدن"
+    override val cleanIpToggleTitle = "استفاده از آی‌پی تمیز (Clean IP)"
+    override val cleanIpSlowHint = "در صورت کند بودن، خاموش و روشن کردن این گزینه را تست کنید!"
+    override val geoLocationTitle = "موقعیت مکانی اتصال"
+    override val geoTesting = "در حال تشخیص کشور..."
+    override val geoTapToTest = "برای تست موقعیت آیکون کره را لمس کنید"
+    override val geoFailed = "خطا در تشخیص موقعیت مکانی"
+    override val geoTestButtonDesc = "تست موقعیت مکانی اتصال"
+    override val geoCachedTag = "کش"
+    override val geoPrimaryLabel = "آی‌پی اول"
+    override val geoCloudflareLabel = "Cloudflare Trace"
+    override val geoArrowDesc = "مسیر از آی‌پی اول به آی‌پی دوم"
+    override val geoUnavailable = "در دسترس نیست"
+    override val protocolLabel = "پروتکل"
+    override val protocolName = "AMIR"
+    override val protocolAmir2Name = "AMIR2"
+    override val protocolSelectorTitle = "نوع پروتکل"
+    override val secretHint = "کلید رمز (Secret)"
+    override val proxyDomainHint = "دامنه دریافت Proxy IP (DoH)"
+    override val proxyIpHint = "آی‌پی پروکسی خروجی (اختیاری)"
+    override val pickProxyIpAction = "انتخاب کشور و Proxy IP"
+    override val amir2ProxyPickerTitle = "انتخاب Proxy IP پروتکل AMIR2"
+    override val amir2ScanDomainAction = "اسکن کشورها و آی‌پی‌ها"
+    override val amir2ScanningIps = "در حال دریافت آی‌پی‌ها از DoH و تشخیص کشورها..."
+    override val amir2TestingLatency = "در حال تست سرعت TCP پورت ۴۴۳..."
+    override val amir2NoProxyDirect = "بدون Proxy IP (اتصال مستقیم Worker)"
+    override val amir2NoIpsFound = "آی‌پی معتبری برای این دامنه پیدا نشد."
+    override val amir2SelectCountryHint = "کشور مورد نظر را برای تست سرعت آی‌پی‌ها انتخاب کنید:"
+    override val amir2SelectIpHint = "سریع‌ترین آی‌پی را انتخاب کنید:"
+    override val amir2BackToCountries = "بازگشت به لیست کشورها"
+    override val amir2ActiveProxyLabel = "Proxy IP فعال"
+    override val amir2IpsCountLabel = "آی‌پی"
+    override val amir2TimeoutLabel = "تایم‌اوت"
+    override val colorThemeButtonDesc = "انتخاب تم رنگی"
+    override val colorThemeDialogTitle = "ظاهر و تم رنگی برنامه"
+    override val appearanceModeTitle = "حالت نمایش"
+    override val colorPaletteTitle = "تم رنگی"
+    override val themeModeSystem = "خودکار سیستم"
+    override val themeModeLight = "روشن"
+    override val themeModeDark = "تاریک"
+    override val themePumpkinName = "زرد کدوحلوایی"
+    override val themeEmeraldName = "سبز زمردی"
+    override val themeCobaltName = "آبی یاقوتی"
+    override val themeCrimsonName = "قرمز یاقوتی"
+    override val themeAmethystName = "بنفش سلطنتی"
+    override val closeAction = "بستن"
+    override val themeSystemDesc = "تم مطابق تنظیمات سیستم"
+    override val themeDarkDesc = "حالت تاریک"
+    override val themeLightDesc = "حالت روشن"
+    override val activeTunnelsLabel = "تونل فعال"
+    override val activeConfigLabel = "کانفیگ فعال"
+    override val openConfigsAction = "تغییر"
+    override val telegramProxyAction = "اتصال مستقیم پروکسی تلگرام"
+    override val socksEndpointLabel = "پروکسی SOCKS5 محلی"
+    override val batteryTitle = "معافیت بهینه‌سازی باتری"
+    override val batteryBody = "برای جلوگیری از قطع شدن تونل در پس‌زمینه، اجازه فعالیت بدون محدودیت باتری را فعال کنید."
+    override val batteryButton = "فعال‌سازی مجوز پس‌زمینه"
+    override val configsTitle = "کانفیگ‌های AMIR و AMIR2"
+    override val addManualAction = "افزودن دستی"
+    override val importClipboardAction = "ایمپورت کلیپ‌بورد"
+    override val scanQrAction = "اسکن کد QR"
+    override val noConfigTitle = "کانفیگی ثبت نشده است"
+    override val noConfigBody = "یک کانفیگ پروتکل AMIR یا AMIR2 (لینک amir:// یا amir2://) اضافه، اسکن یا از کلیپ‌بورد ایمپورت کنید."
+    override val copyLinkAction = "کپی لینک"
+    override val shareQrAction = "کد QR"
+    override val editAction = "ویرایش"
+    override val deleteAction = "حذف"
+    override val profileNameHint = "نام کانفیگ"
+    override val uuidHint = "شناسه UUID"
+    override val workerUrlHint = "آدرس Worker (wss://...)"
+    override val cleanIpHint = "آی‌پی‌های تمیز (با ویرگول جدا کنید)"
+    override val useCleanIpLabel = "استفاده از Clean IP"
+    override val socksPortHint = "پورت SOCKS5 محلی"
+    override val saveAction = "ذخیره"
+    override val cancelAction = "انصراف"
+    override val perAppTitle = "پروکسی هوشمند برنامه‌ها"
+    override val perAppSelfBypassHint = "برنامه PNG به صورت خودکار برای جلوگیری از لوپ بای‌پس می‌شود."
+    override val perAppAll = "همه برنامه‌ها"
+    override val perAppBypass = "بای‌پس انتخابی"
+    override val perAppOnly = "فقط انتخابی"
+    override val searchAppsHint = "جستجوی برنامه..."
+    override val qrExportTitle = "اشتراک‌گذاری QR"
+    override val qrScannerTitle = "اسکن کانفیگ QR"
+    override val qrPickFromGallery = "انتخاب تصویر از گالری"
+    override val updateBannerTitle = "نسخه جدید موجود است"
+    override val updateDownloadAction = "دانلود نسخه جدید"
+    override val updateCheckAction = "بررسی به‌روزرسانی"
+    override val updateChecking = "در حال بررسی..."
+    override val updateUpToDate = "نسخه شما به‌روز است"
+    override val logsTitle = "گزارش زنده هسته AMIR"
+    override val clearLogsAction = "پاک کردن"
+    override val noLogsYet = "هنوز گزارشی ثبت نشده است."
+    override val copiedToast = "لینک کانفیگ کپی شد"
+    override val importedToast = "کانفیگ با موفقیت اضافه شد"
+    override val invalidConfigToast = "کانفیگ معتبر amir:// یا amir2:// یافت نشد"
+    override val telegramNotFoundToast = "تلگرام نصب نیست؛ آدرس پروکسی کپی شد"
+    override val signupTitle = "ساخت و دیپلوی ورکر کلودفلر"
+    override val signupBadge = "آماده دیپلوی • AZURE PLACEMENT"
+    override val signupNewAccountNotice = "بهتر است از اکانت جدید CloudFlare استفاده کنید!"
+    override val signupNoticeTitle = "توجه"
+    override val signupNoticeAcknowledge = "متوجه شدم"
+    override val signupStep1Title = "۱. ورود به Cloudflare و ساخت Token"
+    override val signupStep1Hint = "همینجا درون برنامه وارد کلودفلر شوید و توکن PalaNG-Deployer-Token را بسازید و کپی کنید."
+    override val signupOpenInAppBrowser = "ورود و ساخت Token درون برنامه"
+    override val signupOpenExternalBrowser = "باز کردن در مرورگر"
+    override val signupWebTitle = "ورود به Cloudflare"
+    override val signupWebHint = "پس از ساخت توکن، روی Copy بزنید و دکمه پایین را لمس کنید."
+    override val signupWebDonePaste = "توکن را کپی کردم • ادامه"
+    override val signupWebClearSession = "اکانت جدید (پاک کردن نشست)"
+    override val signupStep2Title = "۲. ثبت و تایید Token"
+    override val signupTokenLabel = "API Token کلودفلر"
+    override val signupTokenPlaceholder = "توکن را وارد یا پیست کنید"
+    override val signupPasteToken = "پیست از کلیپ‌بورد"
+    override val signupVerifyAction = "تایید Token و اتصال"
+    override val signupVerifying = "در حال تایید توکن..."
+    override val signupVerifiedStatus = "متصل شد"
+    override val signupAccountId = "Account ID"
+    override val signupAccountName = "نام اکانت"
+    override val signupStep3Title = "۳. تنظیمات ورکر و مکان Microsoft Azure"
+    override val signupProtocolLabel = "پروتکل / ورکر"
+    override val signupPresetAmir1 = "AMIR1 (UUID)"
+    override val signupPresetAmir2 = "AMIR2 (رمز)"
+    override val signupPresetCustom = "لینک دلخواه"
+    override val signupWorkerNameLabel = "نام ورکر"
+    override val signupWorkerUrlLabel = "لینک فایل ورکر در GitHub"
+    override val signupUuidLabel = "UUID (برای AMIR1)"
+    override val signupUuidHint = "برای AMIR1 یک UUID وارد کنید (خالی بماند خودکار ساخته می‌شود)."
+    override val signupGenerateUuidDesc = "تولید خودکار UUID"
+    override val signupSecretLabel = "رمز یک تا چند رقمی (برای AMIR2)"
+    override val signupSecretHint = "برای AMIR2 رمز یک تا چند رقمی وارد کنید (فقط SECRET_DEFAULT تغییر می‌کند)."
+    override val signupProxyIpLabel = "Proxy IP (اختیاری برای AMIR2)"
+    override val signupAzureLabel = "مکان Microsoft Azure"
+    override val signupAzureSearchHint = "جستجوی کشور یا منطقه Azure..."
+    override val signupCustomAzureLabel = "منطقه Azure دلخواه (اختیاری)"
+    override val signupDeployAction = "ساخت و دیپلوی ورکر + Key و QR"
+    override val signupDeploying = "در حال دیپلوی..."
+    override val signupStageVerifying = "در حال تایید Token کلودفلر..."
+    override val signupStageFetching = "در حال دریافت کد ورکر از گیت‌هاب..."
+    override val signupStageSubdomain = "در حال بررسی زیردامنه workers.dev..."
+    override val signupStageDeploying = "در حال آپلود ورکر با مکان Azure..."
+    override val signupStageEnabling = "در حال فعال‌سازی لینک ورکر..."
+    override val signupSuccessTitle = "ورکر با موفقیت دیپلوی شد"
+    override val signupWorkerLinkLabel = "لینک ورکر"
+    override val signupPlacementLabel = "مکان (Placement)"
+    override val signupConfigKeyLabel = "کانفیگ (Key)"
+    override val signupQrLabel = "کد QR کانفیگ"
+    override val signupAddAndActivateAction = "افزودن خودکار و اتصال"
+    override val signupImportedAndActiveToast = "کانفیگ اضافه و فعال شد؛ آماده اتصال!"
+    override val signupTokenPastedToast = "توکن از کلیپ‌بورد جای‌گذاری شد"
+    override val signupNoTokenInClipboardToast = "متن معتبری در کلیپ‌بورد یافت نشد"
+    override val signupSavedInSubscriptionLabel = "ذخیره خودکار در اشتراک جدید"
+    override val signupGoConnectAction = "رفتن به اتصال"
+    override val signupViewConfigsAction = "کانفیگ‌ها"
+    override val settingsTitle = "تنظیمات"
+    override val settingsTunnelModeTitle = "حالت اتصال (Tunnel Mode)"
+    override val settingsTunnelModeHint = "انتخاب بین تونل کامل سیستم (VPN + SOCKS5) یا فقط پروکسی محلی SOCKS5"
+    override val settingsDisconnectToSwitchMode = "برای تغییر حالت، ابتدا اتصال را قطع کنید."
+    override val settingsAllowLanTitle = "Allow Connections from the LAN"
+    override val settingsAllowLanSubtitle = "اجازه اتصال دستگاه‌های دیگر شبکه محلی (Wi-Fi / Hotspot) به پروکسی‌های SOCKS5 و HTTP گوشی (0.0.0.0)"
+    override val settingsAllowLanAddressLabel = "آدرس اشتراک شبکه محلی"
+    override val settingsLocalProxiesLabel = "پورت‌های پروکسی محلی فعال"
+    override val settingsUpstreamTitle = "پروکسی بالادست (Upstream Proxy)"
+    override val settingsUpstreamSubtitle = "مشابه سایفون: عبور اتصال تونل از یک پروکسی HTTP یا SOCKS5 بالادست"
+    override val settingsUpstreamTypeLabel = "نوع پروکسی"
+    override val settingsUpstreamHostHint = "آدرس سرور یا IP"
+    override val settingsUpstreamPortHint = "پورت"
+    override val settingsUpstreamAuthOptional = "احراز هویت (اختیاری)"
+    override val settingsUpstreamUserHint = "نام کاربری"
+    override val settingsUpstreamPassHint = "رمز عبور"
+    override val settingsUpstreamSaveApply = "ذخیره و اعمال پروکسی بالادست"
+    override val settingsUpstreamSavedToast = "تنظیمات پروکسی بالادست ذخیره شد"
+    override val settingsUpstreamInvalidToast = "آدرس سرور یا پورت معتبر نیست (۱ تا ۶۵۵۳۵)"
+    override val settingsRoutingSection = "مسیریابی و شبکه"
+    override val settingsAppSection = "برنامه و به‌روزرسانی"
+    override val subAllLabel = "همه"
+    override val subUncategorizedLabel = "دستی"
+    override val subNewAction = "دسته جدید"
+    override val subDialogCreateTitle = "ایجاد دسته‌بندی (Subscription)"
+    override val subDialogEditTitle = "ویرایش دسته‌بندی"
+    override val subNameHint = "نام دسته / اشتراک"
+    override val subUrlHint = "لینک اشتراک HTTPS (اختیاری)"
+    override val subUrlOptionalHint = "برای دسته‌بندی دستی خالی بگذارید؛ با وارد کردن لینک HTTPS، کانفیگ‌ها دریافت می‌شوند."
+    override val subCategoryLabel = "دسته‌بندی (Subscription)"
+    override val subUpdateAction = "بروزرسانی اشتراک"
+    override val subUpdating = "در حال دریافت اشتراک..."
+    override val subUpdatedToast = "اشتراک بروزرسانی شد"
+    override val subUpdateFailedToast = "خطا در دریافت اشتراک"
+    override val subDeleteTitle = "حذف دسته‌بندی"
+    override val subDeleteOnlyGroup = "فقط حذف دسته (حفظ کانفیگ‌ها)"
+    override val subDeleteWithConfigs = "حذف دسته همراه با کانفیگ‌ها"
+    override val subEmptyCategory = "در این دسته‌بندی هنوز کانفیگی وجود ندارد."
+    override val connectFastestAction = "اتصال به سریع‌ترین"
+    override val findingFastestLabel = "یافتن سریع‌ترین..."
+    override val fastestConnectedToast = "اتصال به سریع‌ترین کانفیگ"
+    override val noWorkingConfigToast = "کانفیگ فعالی با پاسخ سالم یافت نشد"
+    override val removeDeadConfigsAction = "حذف ازکارافتاده‌ها"
+    override val removedDeadConfigsToast = "کانفیگ‌های ازکارافتاده حذف شدند"
+    override val sortedByLatencyToast = "کانفیگ‌ها بر اساس کمترین پینگ مرتب شدند"
+    override val cleanIpScannerAction = "اسکن آی‌پی تمیز"
+    override val cleanIpScannerTitle = "اسکنر آی‌پی تمیز کلودفلر"
+    override val cleanIpScannerSubtitle = "تست تاخیر واقعی TLS روی رنج‌های کلودفلر برای اینترنت فعلی شما"
+    override val cleanIpScannerStart = "شروع اسکن سریع"
+    override val cleanIpScannerStop = "توقف"
+    override val cleanIpScannerScanning = "در حال اسکن..."
+    override val cleanIpScannerNoResults = "برای یافتن سریع‌ترین آی‌پی تمیز، دکمه شروع اسکن را بزنید."
+    override val cleanIpApplyActive = "اعمال روی فعال"
+    override val cleanIpApplyAll = "اعمال روی همه"
+    override val cleanIpAppliedToast = "آی‌پی تمیز اعمال شد"
+    override val settingsBypassIranTitle = "بایپس سایت‌ها و دامنه‌های ایرانی (.ir)"
+    override val settingsBypassIranSubtitle = "ترافیک دامنه‌های .ir و سرویس‌های داخلی مستقیماً بدون عبور از تونل ارسال می‌شود"
+    override val perAppPresetIranApps = "انتخاب خودکار اپ‌های ایرانی و بانکی"
+    override val perAppPresetIranApplied = "اپ ایرانی/بانکی برای بایپس انتخاب شد"
+    override val perAppPresetIranNoneFound = "اپ ایرانی شناخته‌شده‌ای روی گوشی یافت نشد"
+    override val settingsReliabilitySection = "پایداری و اتصال هوشمند"
+    override val settingsAutoReconnectTitle = "اتصال مجدد خودکار هنگام تغییر شبکه"
+    override val settingsAutoReconnectSubtitle = "با جابه‌جایی بین Wi-Fi و دیتای موبایل، تونل به‌صورت خودکار دوباره وصل می‌شود"
+    override val settingsAutoFailoverTitle = "جابه‌جایی خودکار هنگام قطعی (Failover)"
+    override val settingsAutoFailoverSubtitle = "در صورت خطای کانفیگ فعال، به‌صورت خودکار به کانفیگ سالم بعدی متصل می‌شود"
+    override val settingsBackupTitle = "پشتیبان‌گیری و بازیابی (Backup)"
+    override val settingsBackupSubtitle = "ذخیره یا بازگردانی تمام کانفیگ‌ها، دسته‌بندی‌ها و تنظیمات در فایل JSON"
+    override val settingsBackupExport = "خروجی فایل بکاپ"
+    override val settingsBackupImport = "بازیابی از فایل"
+    override val settingsBackupExportedToast = "فایل پشتیبان با موفقیت ذخیره شد"
+    override val settingsBackupImportedToast = "پشتیبان با موفقیت بازیابی شد"
+    override val settingsBackupFailedToast = "خطا در پردازش فایل پشتیبان"
+    override val vpnRestartingOnChangeToast = "تنظیمات اعمال شد • در حال راه‌اندازی مجدد VPN..."
+}
+
+@Immutable
+private object EnStrings : AppStrings {
+    override val brandTitle = "PalaNG"
+    override val brandSubtitle = "ALAAN"
+    override val navHome = "Connect"
+    override val navConfigs = "Configs"
+    override val navSignup = "Signup"
+    override val navSettings = "Settings"
+    override val navLogs = "Logs"
+    override val statusDisconnected = "Disconnected"
+    override val statusConnecting = "Connecting..."
+    override val statusConnected = "Connected & Secure"
+    override val statusError = "Connection Error"
+    override val connectAction = "Connect"
+    override val disconnectAction = "Disconnect"
+    override val cancelConnectAction = "Cancel"
+    override val tapToConnect = "Ready • AMIR / AMIR2 Protocol"
+    override val tapToDisconnect = "Encrypted tunnel is active"
+    override val connectingHint = "Verifying protocol handshake..."
+    override val modeFullVpn = "System VPN + SOCKS5"
+    override val modeSocksOnly = "SOCKS5 Proxy Only"
+    override val downloadLabel = "Download"
+    override val uploadLabel = "Upload"
+    override val pingLabel = "Real Delay"
+    override val testPingAction = "Test Delay"
+    override val testingPing = "Testing..."
+    override val realDelayLabel = "Real Delay"
+    override val testRealDelayAction = "Test Delay"
+    override val testAllRealDelayAction = "Test All Real Delays"
+    override val testingDelay = "Testing..."
+    override val delayFailed = "Failed"
+    override val leopardSleeping = "Offline • Leopard is napping"
+    override val leopardSitting = "Online • Leopard is ready"
+    override val leopardConnecting = "Crouching to sprint..."
+    override val leopardRunning = "Running"
+    override val cleanIpToggleTitle = "Use Clean IP"
+    override val cleanIpSlowHint = "If the connection feels slow, try toggling this option on or off!"
+    override val geoLocationTitle = "Connection Location"
+    override val geoTesting = "Detecting country..."
+    override val geoTapToTest = "Tap globe to check country"
+    override val geoFailed = "Location check failed"
+    override val geoTestButtonDesc = "Test connection location"
+    override val geoCachedTag = "Cached"
+    override val geoPrimaryLabel = "Primary IP"
+    override val geoCloudflareLabel = "Cloudflare Trace"
+    override val geoArrowDesc = "Route from Primary IP to Cloudflare Trace IP"
+    override val geoUnavailable = "Unavailable"
+    override val protocolLabel = "Protocol"
+    override val protocolName = "AMIR"
+    override val protocolAmir2Name = "AMIR2"
+    override val protocolSelectorTitle = "Protocol Version"
+    override val secretHint = "Secret Key"
+    override val proxyDomainHint = "Proxy IP Domain (DoH)"
+    override val proxyIpHint = "Selected Proxy IP (Optional)"
+    override val pickProxyIpAction = "Pick Country & Proxy IP"
+    override val amir2ProxyPickerTitle = "AMIR2 Proxy IP Selector"
+    override val amir2ScanDomainAction = "Scan Countries & IPs"
+    override val amir2ScanningIps = "Fetching IPs via DoH and detecting countries..."
+    override val amir2TestingLatency = "Testing TCP:443 latency..."
+    override val amir2NoProxyDirect = "No Proxy IP (Direct Worker Dial)"
+    override val amir2NoIpsFound = "No valid IPv4 addresses found for this domain."
+    override val amir2SelectCountryHint = "Select a country to benchmark its Proxy IPs:"
+    override val amir2SelectIpHint = "Select the fastest Proxy IP:"
+    override val amir2BackToCountries = "Back to Countries"
+    override val amir2ActiveProxyLabel = "Active Proxy IP"
+    override val amir2IpsCountLabel = "IPs"
+    override val amir2TimeoutLabel = "timeout"
+    override val colorThemeButtonDesc = "Choose color theme"
+    override val colorThemeDialogTitle = "Appearance & Color Theme"
+    override val appearanceModeTitle = "Display Mode"
+    override val colorPaletteTitle = "Color Theme"
+    override val themeModeSystem = "System Auto"
+    override val themeModeLight = "Light"
+    override val themeModeDark = "Dark"
+    override val themePumpkinName = "Pumpkin Gold"
+    override val themeEmeraldName = "Emerald Cyber"
+    override val themeCobaltName = "Royal Cobalt"
+    override val themeCrimsonName = "Crimson Ruby"
+    override val themeAmethystName = "Amethyst Violet"
+    override val closeAction = "Close"
+    override val themeSystemDesc = "Follow system theme"
+    override val themeDarkDesc = "Dark theme"
+    override val themeLightDesc = "Light theme"
+    override val activeTunnelsLabel = "Active Flows"
+    override val activeConfigLabel = "Active Config"
+    override val openConfigsAction = "Change"
+    override val telegramProxyAction = "Connect Telegram SOCKS5"
+    override val socksEndpointLabel = "Local SOCKS5 Proxy"
+    override val batteryTitle = "Battery Optimization Exemption"
+    override val batteryBody = "Disable battery optimization so Android does not kill the VPN core in the background."
+    override val batteryButton = "Allow Unrestricted Background"
+    override val configsTitle = "AMIR & AMIR2 Configs"
+    override val addManualAction = "Add Manual"
+    override val importClipboardAction = "Paste Clipboard"
+    override val scanQrAction = "Scan QR Code"
+    override val noConfigTitle = "No Config Found"
+    override val noConfigBody = "Add an AMIR or AMIR2 config manually, scan a QR code, or paste an amir:// or amir2:// link."
+    override val copyLinkAction = "Copy Link"
+    override val shareQrAction = "QR Code"
+    override val editAction = "Edit"
+    override val deleteAction = "Delete"
+    override val profileNameHint = "Config Name"
+    override val uuidHint = "UUID"
+    override val workerUrlHint = "Worker URL (wss://...)"
+    override val cleanIpHint = "Clean IPs (comma-separated)"
+    override val useCleanIpLabel = "Prefer Clean IPs"
+    override val socksPortHint = "Local SOCKS5 Port"
+    override val saveAction = "Save"
+    override val cancelAction = "Cancel"
+    override val perAppTitle = "Per-App Proxy"
+    override val perAppSelfBypassHint = "PNG automatically bypasses itself to prevent tunnel routing loops."
+    override val perAppAll = "All Apps"
+    override val perAppBypass = "Bypass Selected"
+    override val perAppOnly = "Only Selected"
+    override val searchAppsHint = "Search apps..."
+    override val qrExportTitle = "Share QR"
+    override val qrScannerTitle = "Scan QR Config"
+    override val qrPickFromGallery = "Pick Image from Gallery"
+    override val updateBannerTitle = "New Update Available"
+    override val updateDownloadAction = "Download Update"
+    override val updateCheckAction = "Check for Updates"
+    override val updateChecking = "Checking..."
+    override val updateUpToDate = "You are up to date"
+    override val logsTitle = "Live AMIR Engine Logs"
+    override val clearLogsAction = "Clear"
+    override val noLogsYet = "No logs recorded yet."
+    override val copiedToast = "Config link copied"
+    override val importedToast = "Config imported"
+    override val invalidConfigToast = "No valid amir:// or amir2:// config found"
+    override val telegramNotFoundToast = "Telegram not found; proxy copied"
+    override val signupTitle = "Cloudflare Worker Deployer"
+    override val signupBadge = "READY • AZURE PLACEMENT"
+    override val signupNewAccountNotice = "It is better to use a new Cloudflare account!"
+    override val signupNoticeTitle = "Notice"
+    override val signupNoticeAcknowledge = "Got it"
+    override val signupStep1Title = "1. Cloudflare Login & Create Token"
+    override val signupStep1Hint = "Sign in to Cloudflare inside the app, create PalaNG-Deployer-Token, and copy it."
+    override val signupOpenInAppBrowser = "Open Cloudflare In-App"
+    override val signupOpenExternalBrowser = "Open in Browser"
+    override val signupWebTitle = "Cloudflare Login"
+    override val signupWebHint = "After creating your token, tap Copy and then tap the button below."
+    override val signupWebDonePaste = "Token Copied • Continue"
+    override val signupWebClearSession = "New Account (Clear Session)"
+    override val signupStep2Title = "2. Verify & Register Token"
+    override val signupTokenLabel = "Cloudflare API Token"
+    override val signupTokenPlaceholder = "Paste API Token"
+    override val signupPasteToken = "Paste from Clipboard"
+    override val signupVerifyAction = "Verify Token & Load Account"
+    override val signupVerifying = "Verifying token..."
+    override val signupVerifiedStatus = "Verified"
+    override val signupAccountId = "Account ID"
+    override val signupAccountName = "Account Name"
+    override val signupStep3Title = "3. Worker Setup & Microsoft Azure Region"
+    override val signupProtocolLabel = "Protocol / Worker"
+    override val signupPresetAmir1 = "AMIR1 (UUID)"
+    override val signupPresetAmir2 = "AMIR2 (Secret)"
+    override val signupPresetCustom = "Custom URL"
+    override val signupWorkerNameLabel = "Worker Name"
+    override val signupWorkerUrlLabel = "GitHub Worker URL"
+    override val signupUuidLabel = "UUID (for AMIR1)"
+    override val signupUuidHint = "Enter a valid UUID for AMIR1 (blank generates one automatically)."
+    override val signupGenerateUuidDesc = "Generate random UUID"
+    override val signupSecretLabel = "1+ digit Secret (for AMIR2)"
+    override val signupSecretHint = "Enter a secret for AMIR2 (only SECRET_DEFAULT is updated)."
+    override val signupProxyIpLabel = "Proxy IP (optional for AMIR2)"
+    override val signupAzureLabel = "Microsoft Azure Location"
+    override val signupAzureSearchHint = "Search Azure country or region..."
+    override val signupCustomAzureLabel = "Custom Azure Region (optional)"
+    override val signupDeployAction = "Deploy Worker + Key & QR"
+    override val signupDeploying = "Deploying..."
+    override val signupStageVerifying = "Verifying Cloudflare Token..."
+    override val signupStageFetching = "Fetching worker script from GitHub..."
+    override val signupStageSubdomain = "Preparing workers.dev subdomain..."
+    override val signupStageDeploying = "Uploading worker with Azure placement..."
+    override val signupStageEnabling = "Enabling workers.dev route..."
+    override val signupSuccessTitle = "Worker Deployed Successfully"
+    override val signupWorkerLinkLabel = "Worker URL"
+    override val signupPlacementLabel = "Placement"
+    override val signupConfigKeyLabel = "Config Key"
+    override val signupQrLabel = "Config QR Code"
+    override val signupAddAndActivateAction = "Add & Activate Config"
+    override val signupImportedAndActiveToast = "Config added & activated — ready to connect!"
+    override val signupTokenPastedToast = "Token pasted from clipboard"
+    override val signupNoTokenInClipboardToast = "Clipboard is empty"
+    override val signupSavedInSubscriptionLabel = "Auto-saved in new subscription"
+    override val signupGoConnectAction = "Go to Connect"
+    override val signupViewConfigsAction = "Configs"
+    override val settingsTitle = "Settings"
+    override val settingsTunnelModeTitle = "Connection Mode"
+    override val settingsTunnelModeHint = "Choose between full system VPN + SOCKS5 or local SOCKS5 proxy only."
+    override val settingsDisconnectToSwitchMode = "Disconnect first to switch connection mode."
+    override val settingsAllowLanTitle = "Allow Connections from the LAN"
+    override val settingsAllowLanSubtitle = "Allow other devices on your local Wi-Fi / Hotspot network to connect via SOCKS5 & HTTP proxies (0.0.0.0)."
+    override val settingsAllowLanAddressLabel = "LAN Proxy Addresses"
+    override val settingsLocalProxiesLabel = "Local Proxy Endpoints"
+    override val settingsUpstreamTitle = "Upstream Proxy"
+    override val settingsUpstreamSubtitle = "Psiphon-style: route PalaNG's tunnel connection through an upstream HTTP or SOCKS5 proxy."
+    override val settingsUpstreamTypeLabel = "Proxy Type"
+    override val settingsUpstreamHostHint = "Host or IP"
+    override val settingsUpstreamPortHint = "Port"
+    override val settingsUpstreamAuthOptional = "Authentication (Optional)"
+    override val settingsUpstreamUserHint = "Username"
+    override val settingsUpstreamPassHint = "Password"
+    override val settingsUpstreamSaveApply = "Save & Apply Upstream Proxy"
+    override val settingsUpstreamSavedToast = "Upstream proxy settings saved"
+    override val settingsUpstreamInvalidToast = "Invalid proxy host or port (1–65535)"
+    override val settingsRoutingSection = "Network & Routing"
+    override val settingsAppSection = "App & Updates"
+    override val subAllLabel = "All"
+    override val subUncategorizedLabel = "Manual"
+    override val subNewAction = "New Group"
+    override val subDialogCreateTitle = "New Subscription / Group"
+    override val subDialogEditTitle = "Edit Subscription / Group"
+    override val subNameHint = "Subscription / Group Name"
+    override val subUrlHint = "HTTPS Subscription URL (Optional)"
+    override val subUrlOptionalHint = "Leave blank for a local category, or enter an HTTPS link to fetch configs."
+    override val subCategoryLabel = "Subscription / Category"
+    override val subUpdateAction = "Update Subscription"
+    override val subUpdating = "Updating subscription..."
+    override val subUpdatedToast = "Subscription updated"
+    override val subUpdateFailedToast = "Failed to fetch subscription"
+    override val subDeleteTitle = "Delete Group"
+    override val subDeleteOnlyGroup = "Delete group only (keep configs)"
+    override val subDeleteWithConfigs = "Delete group and its configs"
+    override val subEmptyCategory = "No configs in this category yet."
+    override val connectFastestAction = "Fastest"
+    override val findingFastestLabel = "Finding fastest..."
+    override val fastestConnectedToast = "Connecting to fastest config"
+    override val noWorkingConfigToast = "No working config responded"
+    override val removeDeadConfigsAction = "Remove Failed"
+    override val removedDeadConfigsToast = "Removed failed configs"
+    override val sortedByLatencyToast = "Sorted configs by lowest delay"
+    override val cleanIpScannerAction = "Scan Clean IP"
+    override val cleanIpScannerTitle = "Cloudflare Clean IP Scanner"
+    override val cleanIpScannerSubtitle = "Benchmarks real TLS handshake latency across Cloudflare edge ranges on your current ISP"
+    override val cleanIpScannerStart = "Start Quick Scan"
+    override val cleanIpScannerStop = "Stop"
+    override val cleanIpScannerScanning = "Scanning..."
+    override val cleanIpScannerNoResults = "Tap Start Quick Scan to discover the fastest Clean IPs."
+    override val cleanIpApplyActive = "Apply Active"
+    override val cleanIpApplyAll = "Apply All"
+    override val cleanIpAppliedToast = "Clean IP applied"
+    override val settingsBypassIranTitle = "Bypass Iranian Domains (.ir)"
+    override val settingsBypassIranSubtitle = "Route .ir domains and major domestic services directly without passing through the tunnel"
+    override val perAppPresetIranApps = "Auto-Select Iranian & Banking Apps"
+    override val perAppPresetIranApplied = "Iranian/banking apps selected for bypass"
+    override val perAppPresetIranNoneFound = "No known Iranian/banking apps detected"
+    override val settingsReliabilitySection = "Reliability & Smart Connect"
+    override val settingsAutoReconnectTitle = "Auto-Reconnect on Network Switch"
+    override val settingsAutoReconnectSubtitle = "Automatically re-establish the tunnel when switching between Wi-Fi and Mobile Data"
+    override val settingsAutoFailoverTitle = "Auto-Failover to Next Config"
+    override val settingsAutoFailoverSubtitle = "If the active config fails to connect, automatically try the next available config"
+    override val settingsBackupTitle = "Backup & Restore (JSON)"
+    override val settingsBackupSubtitle = "Export or restore all configs, subscriptions, and preferences in a single JSON file"
+    override val settingsBackupExport = "Export Backup"
+    override val settingsBackupImport = "Restore Backup"
+    override val settingsBackupExportedToast = "Backup saved successfully"
+    override val settingsBackupImportedToast = "Backup restored successfully"
+    override val settingsBackupFailedToast = "Backup operation failed"
+    override val vpnRestartingOnChangeToast = "Settings updated • Restarting VPN..."
 }

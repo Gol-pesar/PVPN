@@ -19,17 +19,25 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Lan
+import androidx.compose.material.icons.filled.PublicOff
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -58,6 +66,9 @@ fun SettingsScreen(
     vpnState: VpnState,
     tunnelMode: TunnelMode,
     allowLan: Boolean,
+    bypassIran: Boolean,
+    autoReconnect: Boolean,
+    autoFailover: Boolean,
     upstreamProxy: UpstreamProxyConfig,
     activeProfile: VpnProfile?,
     perAppMode: PerAppMode,
@@ -66,16 +77,18 @@ fun SettingsScreen(
     updateStatusMsg: String?,
     onSelectMode: (TunnelMode) -> Unit,
     onToggleAllowLan: (Boolean) -> Unit,
+    onToggleBypassIran: (Boolean) -> Unit,
+    onToggleAutoReconnect: (Boolean) -> Unit,
+    onToggleAutoFailover: (Boolean) -> Unit,
     onToggleUpstreamProxy: (Boolean) -> Unit,
     onSaveUpstreamProxy: (UpstreamProxyConfig) -> Unit,
     onInvalidUpstreamInput: () -> Unit,
-    onCopyHttpRelayWorker: () -> Unit,
     onOpenPerAppDialog: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
     onCheckUpdates: () -> Unit,
     onCopyText: (String) -> Unit
 ) {
-    val isConnected = vpnState is VpnState.Connected
-    val isConnecting = vpnState is VpnState.Connecting
     val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
     val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
     val socksPort = activeProfile?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT
@@ -114,7 +127,7 @@ fun SettingsScreen(
                 )
             }
 
-            // Tunnel Mode Selector Card (Moved here from HomeScreen)
+            // Tunnel Mode Selector Card (always interactive — changing auto-restarts active VPN)
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -157,8 +170,11 @@ fun SettingsScreen(
                         ) {
                             FilterChip(
                                 selected = tunnelMode == TunnelMode.VPN_AND_SOCKS5,
-                                enabled = !isConnected && !isConnecting,
-                                onClick = { onSelectMode(TunnelMode.VPN_AND_SOCKS5) },
+                                onClick = {
+                                    if (tunnelMode != TunnelMode.VPN_AND_SOCKS5) {
+                                        onSelectMode(TunnelMode.VPN_AND_SOCKS5)
+                                    }
+                                },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Filled.Shield,
@@ -180,8 +196,11 @@ fun SettingsScreen(
                             )
                             FilterChip(
                                 selected = tunnelMode == TunnelMode.SOCKS5_ONLY,
-                                enabled = !isConnected && !isConnecting,
-                                onClick = { onSelectMode(TunnelMode.SOCKS5_ONLY) },
+                                onClick = {
+                                    if (tunnelMode != TunnelMode.SOCKS5_ONLY) {
+                                        onSelectMode(TunnelMode.SOCKS5_ONLY)
+                                    }
+                                },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Filled.Router,
@@ -202,14 +221,59 @@ fun SettingsScreen(
                                     .testTag("mode_socks_button")
                             )
                         }
+                    }
+                }
+            }
 
-                        if (isConnected || isConnecting) {
-                            Text(
-                                text = strings.settingsDisconnectToSwitchMode,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
+            // Smart Bypass Iranian Domains (.ir) Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardBg),
+                    border = BorderStroke(1.dp, cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PublicOff,
+                                    contentDescription = strings.settingsBypassIranTitle,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                                Text(
+                                    text = strings.settingsBypassIranTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = bypassIran,
+                                onCheckedChange = onToggleBypassIran,
+                                modifier = Modifier.testTag("settings_bypass_iran_switch")
                             )
                         }
+                        Text(
+                            text = strings.settingsBypassIranSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -333,8 +397,7 @@ fun SettingsScreen(
                     cardBorder = cardBorder,
                     onToggleEnabled = onToggleUpstreamProxy,
                     onSave = onSaveUpstreamProxy,
-                    onInvalid = onInvalidUpstreamInput,
-                    onCopyHttpRelayWorker = onCopyHttpRelayWorker
+                    onInvalid = onInvalidUpstreamInput
                 )
             }
 
@@ -383,7 +446,115 @@ fun SettingsScreen(
                 }
             }
 
-            // Section label: App & Updates
+            // Section label: Reliability & Smart Connect
+            item {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = strings.settingsReliabilitySection,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+
+            // Reliability Card: Auto-Reconnect + Auto-Failover
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardBg),
+                    border = BorderStroke(1.dp, cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Auto-Reconnect
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Autorenew,
+                                        contentDescription = strings.settingsAutoReconnectTitle,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    Text(
+                                        text = strings.settingsAutoReconnectTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Switch(
+                                    checked = autoReconnect,
+                                    onCheckedChange = onToggleAutoReconnect,
+                                    modifier = Modifier.testTag("settings_auto_reconnect_switch")
+                                )
+                            }
+                            Text(
+                                text = strings.settingsAutoReconnectSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+
+                        // Auto-Failover
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SwapHoriz,
+                                        contentDescription = strings.settingsAutoFailoverTitle,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    Text(
+                                        text = strings.settingsAutoFailoverTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Switch(
+                                    checked = autoFailover,
+                                    onCheckedChange = onToggleAutoFailover,
+                                    modifier = Modifier.testTag("settings_auto_failover_switch")
+                                )
+                            }
+                            Text(
+                                text = strings.settingsAutoFailoverSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Section label: App, Backup & Updates
             item {
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -392,6 +563,77 @@ fun SettingsScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.secondary
                 )
+            }
+
+            // Backup & Restore JSON Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardBg),
+                    border = BorderStroke(1.dp, cardBorder)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Backup,
+                                contentDescription = strings.settingsBackupTitle,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                            Text(
+                                text = strings.settingsBackupTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = strings.settingsBackupSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = onExportBackup,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .testTag("settings_export_backup_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(strings.settingsBackupExport, style = MaterialTheme.typography.labelMedium)
+                            }
+                            OutlinedButton(
+                                onClick = onImportBackup,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .testTag("settings_import_backup_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(strings.settingsBackupImport, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
             }
 
             // GitHub Releases Update Card

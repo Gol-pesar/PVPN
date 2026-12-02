@@ -33,6 +33,9 @@ data class StoredSettings(
     val activeProfileId: String = "",
     val tunnelMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5,
     val allowLan: Boolean = false,
+    val bypassIran: Boolean = false,
+    val autoReconnect: Boolean = true,
+    val autoFailover: Boolean = false,
     val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
@@ -44,6 +47,11 @@ data class StoredSettings(
         get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.firstOrNull()
 }
 
+data class BackupRestoreSummary(
+    val profileCount: Int,
+    val subscriptionCount: Int
+)
+
 class VpnPrefsRepo(private val context: Context) {
 
     private object Keys {
@@ -52,14 +60,15 @@ class VpnPrefsRepo(private val context: Context) {
         val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
         val TUNNEL_MODE = stringPreferencesKey("tunnel_mode")
         val ALLOW_LAN = booleanPreferencesKey("allow_lan")
+        val BYPASS_IRAN = booleanPreferencesKey("bypass_iran")
+        val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
+        val AUTO_FAILOVER = booleanPreferencesKey("auto_failover")
         val UPSTREAM_ENABLED = booleanPreferencesKey("upstream_enabled")
         val UPSTREAM_TYPE = stringPreferencesKey("upstream_type")
         val UPSTREAM_HOST = stringPreferencesKey("upstream_host")
         val UPSTREAM_PORT = intPreferencesKey("upstream_port")
         val UPSTREAM_USERNAME = stringPreferencesKey("upstream_username")
         val UPSTREAM_PASSWORD = stringPreferencesKey("upstream_password")
-        val UPSTREAM_HTTP_RELAY = booleanPreferencesKey("upstream_http_relay")
-        val UPSTREAM_ALLOW_INSECURE_TLS = booleanPreferencesKey("upstream_allow_insecure_tls")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -228,6 +237,52 @@ class VpnPrefsRepo(private val context: Context) {
         }
     }
 
+    suspend fun deleteProfiles(profileIds: Set<String>) {
+        if (profileIds.isEmpty()) return
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val remaining = current.profiles.filterNot { it.id in profileIds }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(remaining)
+            if (current.activeProfileId in profileIds || remaining.none { it.id == current.activeProfileId }) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = remaining.firstOrNull()?.id.orEmpty()
+            }
+        }
+    }
+
+    suspend fun reorderProfiles(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val byId = current.profiles.associateBy { it.id }
+            val ordered = ArrayList<VpnProfile>(current.profiles.size)
+            val seen = HashSet<String>(current.profiles.size)
+            for (id in orderedIds) {
+                val p = byId[id] ?: continue
+                if (seen.add(id)) ordered.add(p)
+            }
+            for (p in current.profiles) {
+                if (seen.add(p.id)) ordered.add(p)
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(ordered)
+        }
+    }
+
+    suspend fun applyCleanIp(cleanIp: String, targetProfileIds: Set<String>?) {
+        val trimmed = cleanIp.trim()
+        if (trimmed.isEmpty()) return
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val updated = current.profiles.map { p ->
+                if (targetProfileIds == null || p.id in targetProfileIds) {
+                    p.copy(cleanIp = trimmed, useCleanIp = true)
+                } else {
+                    p
+                }
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(updated)
+        }
+    }
+
     suspend fun setActiveProfile(profileId: String) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.ACTIVE_PROFILE_ID] = profileId
@@ -246,6 +301,60 @@ class VpnPrefsRepo(private val context: Context) {
         }
     }
 
+    suspend fun setBypassIran(bypassIran: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.BYPASS_IRAN] = bypassIran
+        }
+    }
+
+    suspend fun setAutoReconnect(autoReconnect: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.AUTO_RECONNECT] = autoReconnect
+        }
+    }
+
+    suspend fun setAutoFailover(autoFailover: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.AUTO_FAILOVER] = autoFailover
+        }
+    }
+
+    suspend fun exportBackupJson(): String {
+        val current = getCurrentSettings()
+        return encodeBackup(current)
+    }
+
+    suspend fun importBackupJson(rawJson: String): Result<BackupRestoreSummary> {
+        val decoded = decodeBackup(rawJson).getOrElse { return Result.failure(it) }
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(decoded.profiles)
+            prefs[Keys.SUBSCRIPTIONS_JSON] = encodeSubscriptions(decoded.subscriptions)
+            prefs[Keys.ACTIVE_PROFILE_ID] = decoded.activeProfileId
+            prefs[Keys.TUNNEL_MODE] = decoded.tunnelMode.id
+            prefs[Keys.ALLOW_LAN] = decoded.allowLan
+            prefs[Keys.BYPASS_IRAN] = decoded.bypassIran
+            prefs[Keys.AUTO_RECONNECT] = decoded.autoReconnect
+            prefs[Keys.AUTO_FAILOVER] = decoded.autoFailover
+            prefs[Keys.UPSTREAM_ENABLED] = decoded.upstreamProxy.enabled
+            prefs[Keys.UPSTREAM_TYPE] = decoded.upstreamProxy.type.id
+            prefs[Keys.UPSTREAM_HOST] = decoded.upstreamProxy.host.trim()
+            prefs[Keys.UPSTREAM_PORT] = decoded.upstreamProxy.port.coerceIn(1, 65535)
+            prefs[Keys.UPSTREAM_USERNAME] = decoded.upstreamProxy.username
+            prefs[Keys.UPSTREAM_PASSWORD] = decoded.upstreamProxy.password
+            prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
+            prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
+            prefs[Keys.THEME_PREF] = decoded.themePref.id
+            prefs[Keys.COLOR_THEME] = decoded.colorTheme.id
+            prefs[Keys.LANG] = decoded.lang.id
+        }
+        return Result.success(
+            BackupRestoreSummary(
+                profileCount = decoded.profiles.size,
+                subscriptionCount = decoded.subscriptions.size
+            )
+        )
+    }
+
     suspend fun setUpstreamProxy(config: UpstreamProxyConfig) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.UPSTREAM_ENABLED] = config.enabled
@@ -254,8 +363,6 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.UPSTREAM_PORT] = config.port.coerceIn(1, 65535)
             prefs[Keys.UPSTREAM_USERNAME] = config.username
             prefs[Keys.UPSTREAM_PASSWORD] = config.password
-            prefs[Keys.UPSTREAM_HTTP_RELAY] = config.httpRelayMode
-            prefs[Keys.UPSTREAM_ALLOW_INSECURE_TLS] = config.allowInsecureTls
         }
     }
 
@@ -415,9 +522,7 @@ class VpnPrefsRepo(private val context: Context) {
             host = prefs[Keys.UPSTREAM_HOST].orEmpty().trim(),
             port = (prefs[Keys.UPSTREAM_PORT] ?: defaultUpstreamPort).coerceIn(1, 65535),
             username = prefs[Keys.UPSTREAM_USERNAME].orEmpty(),
-            password = prefs[Keys.UPSTREAM_PASSWORD].orEmpty(),
-            httpRelayMode = prefs[Keys.UPSTREAM_HTTP_RELAY] ?: false,
-            allowInsecureTls = prefs[Keys.UPSTREAM_ALLOW_INSECURE_TLS] ?: false
+            password = prefs[Keys.UPSTREAM_PASSWORD].orEmpty()
         )
         return StoredSettings(
             profiles = profiles,
@@ -425,6 +530,9 @@ class VpnPrefsRepo(private val context: Context) {
             activeProfileId = activeId,
             tunnelMode = TunnelMode.fromId(prefs[Keys.TUNNEL_MODE]),
             allowLan = prefs[Keys.ALLOW_LAN] ?: false,
+            bypassIran = prefs[Keys.BYPASS_IRAN] ?: false,
+            autoReconnect = prefs[Keys.AUTO_RECONNECT] ?: true,
+            autoFailover = prefs[Keys.AUTO_FAILOVER] ?: false,
             upstreamProxy = upstreamConfig,
             perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
             perAppPackages = pkgSet,
@@ -434,102 +542,196 @@ class VpnPrefsRepo(private val context: Context) {
         )
     }
 
-    private fun encodeSubscriptions(subscriptions: List<SubscriptionGroup>): String {
-        val arr = JSONArray()
-        for (s in subscriptions) {
-            arr.put(
+    companion object {
+        private const val BACKUP_FORMAT_VERSION = 1
+
+        fun encodeBackup(settings: StoredSettings): String {
+            val root = JSONObject()
+            root.put("app", "PalaNG")
+            root.put("version", BACKUP_FORMAT_VERSION)
+            root.put("exportedAtMs", System.currentTimeMillis())
+            root.put("activeProfileId", settings.activeProfileId)
+            root.put("tunnelMode", settings.tunnelMode.id)
+            root.put("allowLan", settings.allowLan)
+            root.put("bypassIran", settings.bypassIran)
+            root.put("autoReconnect", settings.autoReconnect)
+            root.put("autoFailover", settings.autoFailover)
+            root.put("perAppMode", settings.perAppMode.id)
+            root.put("perAppPackages", JSONArray(settings.perAppPackages.sorted()))
+            root.put("themePref", settings.themePref.id)
+            root.put("colorTheme", settings.colorTheme.id)
+            root.put("lang", settings.lang.id)
+            root.put(
+                "upstreamProxy",
                 JSONObject().apply {
-                    put("id", s.id)
-                    put("name", s.name)
-                    put("url", s.url)
-                    put("lastUpdatedMs", s.lastUpdatedMs)
+                    put("enabled", settings.upstreamProxy.enabled)
+                    put("type", settings.upstreamProxy.type.id)
+                    put("host", settings.upstreamProxy.host)
+                    put("port", settings.upstreamProxy.port)
+                    put("username", settings.upstreamProxy.username)
+                    put("password", settings.upstreamProxy.password)
                 }
             )
+            root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
+            root.put("profiles", JSONArray(encodeProfiles(settings.profiles)))
+            return root.toString(2)
         }
-        return arr.toString()
-    }
 
-    private fun decodeSubscriptions(raw: String?): List<SubscriptionGroup> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").trim()
-                    val name = obj.optString("name").trim()
-                    if (id.isEmpty() || name.isEmpty()) continue
-                    add(
-                        SubscriptionGroup(
-                            id = id,
-                            name = name,
-                            url = obj.optString("url").trim(),
-                            lastUpdatedMs = obj.optLong("lastUpdatedMs", 0L)
-                        )
-                    )
+        fun decodeBackup(rawJson: String): Result<StoredSettings> = runCatching {
+            val trimmed = rawJson.trim()
+            require(trimmed.startsWith("{")) { "Invalid backup file format" }
+            val root = JSONObject(trimmed)
+            val profilesArr = root.optJSONArray("profiles")
+                ?: throw IllegalArgumentException("Backup file does not contain profiles")
+            val profiles = decodeProfiles(profilesArr.toString())
+            val subscriptions = root.optJSONArray("subscriptions")
+                ?.let { decodeSubscriptions(it.toString()) }
+                ?: emptyList()
+            val storedActiveId = root.optString("activeProfileId").trim()
+            val activeId = if (profiles.any { it.id == storedActiveId }) {
+                storedActiveId
+            } else {
+                profiles.firstOrNull()?.id.orEmpty()
+            }
+            val pkgSet = buildSet {
+                root.optJSONArray("perAppPackages")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
                 }
             }
-        }.getOrDefault(emptyList())
-    }
-
-    private fun encodeProfiles(profiles: List<VpnProfile>): String {
-        val arr = JSONArray()
-        for (p in profiles) {
-            arr.put(
-                JSONObject().apply {
-                    put("id", p.id)
-                    put("name", p.name)
-                    put("uuid", p.uuid)
-                    put("workerHost", p.workerHost)
-                    put("workerUrl", p.workerUrl)
-                    put("cleanIp", p.cleanIp)
-                    put("useCleanIp", p.useCleanIp)
-                    put("socksPort", p.socksPort)
-                    put("subprotocol", p.subprotocol)
-                    put("dnsServer", p.dnsServer)
-                    put("protocol", p.protocol.id)
-                    put("proxyIp", p.proxyIp)
-                    put("proxyDomain", p.proxyDomain)
-                    put("subscriptionId", p.subscriptionId)
-                }
+            val upObj = root.optJSONObject("upstreamProxy")
+            val upType = UpstreamProxyType.fromId(upObj?.optString("type"))
+            val defaultUpPort = if (upType == UpstreamProxyType.SOCKS5) {
+                UpstreamProxyConfig.DEFAULT_SOCKS_UPSTREAM_PORT
+            } else {
+                UpstreamProxyConfig.DEFAULT_HTTP_UPSTREAM_PORT
+            }
+            val upstream = UpstreamProxyConfig(
+                enabled = upObj?.optBoolean("enabled", false) ?: false,
+                type = upType,
+                host = upObj?.optString("host").orEmpty().trim(),
+                port = (upObj?.optInt("port", defaultUpPort) ?: defaultUpPort).coerceIn(1, 65535),
+                username = upObj?.optString("username").orEmpty(),
+                password = upObj?.optString("password").orEmpty()
+            )
+            StoredSettings(
+                profiles = profiles,
+                subscriptions = subscriptions,
+                activeProfileId = activeId,
+                tunnelMode = TunnelMode.fromId(root.optString("tunnelMode")),
+                allowLan = root.optBoolean("allowLan", false),
+                bypassIran = root.optBoolean("bypassIran", false),
+                autoReconnect = root.optBoolean("autoReconnect", true),
+                autoFailover = root.optBoolean("autoFailover", false),
+                upstreamProxy = upstream,
+                perAppMode = PerAppMode.fromId(root.optString("perAppMode")),
+                perAppPackages = pkgSet,
+                themePref = ThemePref.fromId(root.optString("themePref")),
+                colorTheme = AppColorTheme.fromId(root.optString("colorTheme")),
+                lang = AppLang.fromId(root.optString("lang"))
             )
         }
-        return arr.toString()
+
+        private fun encodeSubscriptions(subscriptions: List<SubscriptionGroup>): String {
+            val arr = JSONArray()
+            for (s in subscriptions) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", s.id)
+                        put("name", s.name)
+                        put("url", s.url)
+                        put("lastUpdatedMs", s.lastUpdatedMs)
+                    }
+                )
+            }
+            return arr.toString()
+        }
+
+        private fun decodeSubscriptions(raw: String?): List<SubscriptionGroup> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        val name = obj.optString("name").trim()
+                        if (id.isEmpty() || name.isEmpty()) continue
+                        add(
+                            SubscriptionGroup(
+                                id = id,
+                                name = name,
+                                url = obj.optString("url").trim(),
+                                lastUpdatedMs = obj.optLong("lastUpdatedMs", 0L)
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+        private fun encodeProfiles(profiles: List<VpnProfile>): String {
+            val arr = JSONArray()
+            for (p in profiles) {
+                arr.put(
+                    JSONObject().apply {
+                        put("id", p.id)
+                        put("name", p.name)
+                        put("uuid", p.uuid)
+                        put("workerHost", p.workerHost)
+                        put("workerUrl", p.workerUrl)
+                        put("cleanIp", p.cleanIp)
+                        put("useCleanIp", p.useCleanIp)
+                        put("socksPort", p.socksPort)
+                        put("subprotocol", p.subprotocol)
+                        put("dnsServer", p.dnsServer)
+                        put("protocol", p.protocol.id)
+                        put("proxyIp", p.proxyIp)
+                        put("proxyDomain", p.proxyDomain)
+                        put("subscriptionId", p.subscriptionId)
+                    }
+                )
+            }
+            return arr.toString()
+        }
+
+        private fun decodeProfiles(raw: String): List<VpnProfile> {
+            return runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
+                        if (id == VpnProfile.LEGACY_DEFAULT_ID) continue
+                        val host = obj.optString("workerHost").trim()
+                        val url = obj.optString("workerUrl").trim()
+                        val uuid = obj.optString("uuid").trim()
+                        if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
+                        val protocol = AmirProtocolType.fromId(obj.optString("protocol"))
+                        add(
+                            VpnProfile(
+                                id = id,
+                                name = obj.optString("name").ifBlank { "${protocol.displayName} Config" },
+                                uuid = uuid,
+                                workerHost = host.ifEmpty { com.example.model.AmirConfigCodec.extractHost(url) },
+                                workerUrl = url.ifEmpty { "wss://$host/" },
+                                cleanIp = obj.optString("cleanIp").trim(),
+                                useCleanIp = obj.optBoolean("useCleanIp", true),
+                                socksPort = obj.optInt("socksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535),
+                                subprotocol = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO },
+                                dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS },
+                                protocol = protocol,
+                                proxyIp = obj.optString("proxyIp").trim(),
+                                proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
+                                subscriptionId = obj.optString("subscriptionId").trim()
+                            )
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
     }
 
-    private fun decodeProfiles(raw: String): List<VpnProfile> {
-        return runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
-                    if (id == VpnProfile.LEGACY_DEFAULT_ID) continue
-                    val host = obj.optString("workerHost").trim()
-                    val url = obj.optString("workerUrl").trim()
-                    val uuid = obj.optString("uuid").trim()
-                    if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
-                    val protocol = AmirProtocolType.fromId(obj.optString("protocol"))
-                    add(
-                        VpnProfile(
-                            id = id,
-                            name = obj.optString("name").ifBlank { "${protocol.displayName} Config" },
-                            uuid = uuid,
-                            workerHost = host.ifEmpty { com.example.model.AmirConfigCodec.extractHost(url) },
-                            workerUrl = url.ifEmpty { "wss://$host/" },
-                            cleanIp = obj.optString("cleanIp").trim(),
-                            useCleanIp = obj.optBoolean("useCleanIp", true),
-                            socksPort = obj.optInt("socksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535),
-                            subprotocol = obj.optString("subprotocol").ifBlank { VpnProfile.DEFAULT_SUBPROTO },
-                            dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS },
-                            protocol = protocol,
-                            proxyIp = obj.optString("proxyIp").trim(),
-                            proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
-                            subscriptionId = obj.optString("subscriptionId").trim()
-                        )
-                    )
-                }
-            }
-        }.getOrDefault(emptyList())
-    }
 }

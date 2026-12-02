@@ -28,7 +28,9 @@ class Socks5ProxyServer(
     private val profile: VpnProfile,
     private val dialer: DirectAmirDialer,
     @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope,
-    private val allowLan: Boolean = false
+    private val allowLan: Boolean = false,
+    private val bypassIran: Boolean = false,
+    private val socketProtector: (Socket) -> Boolean = { WorkerVpnService.protectSocket(it) }
 ) {
     companion object {
         private const val HANDSHAKE_TIMEOUT_MS = 3_000
@@ -123,7 +125,7 @@ class Socks5ProxyServer(
     }
 
     private fun handleClient(socket: Socket, pool: ExecutorService) {
-        var session: AmirTunnelSession? = null
+        var channel: ProxyTunnelChannel? = null
         try {
             socket.tcpNoDelay = true
             socket.keepAlive = true
@@ -136,45 +138,48 @@ class Socks5ProxyServer(
             socket.soTimeout = 0
 
             val (host, port) = target
-            val activeSession = dialer.openTunnel(profile, host, port)
-            session = activeSession
+            val activeChannel: ProxyTunnelChannel = if (bypassIran && IranBypassRules.shouldBypassHost(host)) {
+                DirectSocketTunnelChannel.open(host, port, socketProtector)
+            } else {
+                DirectAmirTunnelChannel(dialer.openTunnel(profile, host, port))
+            }
+            channel = activeChannel
 
             rawOut.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
             rawOut.flush()
 
             val downDone = CountDownLatch(1)
 
-            // Upstream: local TCP -> AMIR WebSocket (64 KB frames; never closes WS on client TCP FIN)
+            // Upstream: local TCP -> AMIR WebSocket or Direct bypassed socket
             val upFuture = pool.submit {
                 val buf = ByteArray(AmirProtocol.CHUNK_SIZE)
                 try {
-                    while (running.get() && activeSession.isOpen) {
+                    while (running.get() && activeChannel.isOpen) {
                         val n = rawIn.read(buf, 0, buf.size)
                         if (n <= 0) {
-                            // Client TCP half-closed (FIN) — keep WS open so server's HTTP 200 OK arrives!
                             break
                         }
-                        if (!activeSession.sendPlaintext(buf, 0, n)) {
-                            activeSession.close()
+                        if (!activeChannel.write(buf, 0, n)) {
+                            activeChannel.close()
                             break
                         }
                     }
                 } catch (_: IOException) {
-                    activeSession.close()
+                    activeChannel.close()
                 }
             }
 
-            // Downstream: AMIR WebSocket -> local TCP (hybrid flush: 0ms interactive + batched bulk)
+            // Downstream: AMIR WebSocket or Direct socket -> local TCP
             pool.execute {
                 var pendingFlush = 0
                 val flushThreshold = AmirProtocol.MAX_CHUNK / 2
                 try {
-                    while (running.get() && activeSession.isOpen) {
-                        val data = activeSession.readPlaintext() ?: break
+                    while (running.get() && activeChannel.isOpen) {
+                        val data = activeChannel.read() ?: break
                         if (data.isEmpty()) continue
                         rawOut.write(data)
                         pendingFlush += data.size
-                        if (pendingFlush >= flushThreshold || !activeSession.hasBufferedInput()) {
+                        if (pendingFlush >= flushThreshold || !activeChannel.hasBufferedInput()) {
                             rawOut.flush()
                             pendingFlush = 0
                         }
@@ -183,7 +188,7 @@ class Socks5ProxyServer(
                 } finally {
                     runCatching { rawOut.flush() }
                     runCatching { socket.shutdownOutput() }
-                    activeSession.close()
+                    activeChannel.close()
                     downDone.countDown()
                 }
             }
@@ -192,7 +197,7 @@ class Socks5ProxyServer(
             upFuture.cancel(true)
         } catch (_: Exception) {
         } finally {
-            session?.close()
+            channel?.close()
             runCatching { socket.close() }
         }
     }

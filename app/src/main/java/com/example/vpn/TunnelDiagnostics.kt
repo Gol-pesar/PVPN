@@ -333,7 +333,7 @@ object TunnelDiagnostics {
     }
 
     private fun measureHttps204OverSession(
-        session: AmirTunnelSession,
+        session: DirectAmirSession,
         targetHost: String,
         targetPort: Int,
         path: String,

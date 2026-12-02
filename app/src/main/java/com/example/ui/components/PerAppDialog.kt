@@ -18,12 +18,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +33,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.example.model.PerAppMode
 import com.example.ui.i18n.AppStrings
+import com.example.vpn.IranBypassRules
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -70,6 +75,7 @@ fun PerAppProxyDialog(
     var search by remember { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<InstalledAppRow>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var presetFeedback by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) {
@@ -164,6 +170,49 @@ fun PerAppProxyDialog(
                             )
                         },
                         modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // 1-tap preset: Auto-select installed Iranian banking & local apps for bypass
+                FilledTonalButton(
+                    onClick = {
+                        val detected = apps
+                            .filter { IranBypassRules.isIranianApp(it.packageName, it.label) }
+                            .map { it.packageName }
+                            .toSet()
+                        if (detected.isNotEmpty()) {
+                            mode = PerAppMode.BYPASS_SELECTED
+                            selected = selected + detected
+                            presetFeedback = "${detected.size} ${strings.perAppPresetIranApplied}"
+                        } else {
+                            presetFeedback = strings.perAppPresetIranNoneFound
+                        }
+                    },
+                    enabled = !loading,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .testTag("per_app_iran_preset_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountBalance,
+                        contentDescription = null,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.perAppPresetIranApps,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+
+                if (!presetFeedback.isNullOrBlank()) {
+                    Text(
+                        text = presetFeedback!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
 
