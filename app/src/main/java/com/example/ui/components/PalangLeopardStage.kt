@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,10 +24,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.VpnState
 import com.example.ui.i18n.AppStrings
 import com.example.util.MoonPhaseCalculator
@@ -411,9 +414,8 @@ fun PalangLeopardStage(
 ) {
     val desiredMood = resolveLeopardMood(isInternetAvailable, vpnState)
     val targetRunRate = leopardCyclesPerSecondForPing(pingMs)
-    val surfaceColor = MaterialTheme.colorScheme.surface
     val targetLineColor = when (desiredMood) {
-        LeopardMood.SLEEPING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+        LeopardMood.SLEEPING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
         LeopardMood.SITTING -> MaterialTheme.colorScheme.secondary
         LeopardMood.RUNNING -> accentColor
     }
@@ -421,6 +423,22 @@ fun PalangLeopardStage(
         LeopardMood.SLEEPING -> strings.leopardSleeping
         LeopardMood.SITTING -> strings.leopardSitting
         LeopardMood.RUNNING -> strings.leopardRunning
+    }
+
+    // Decode the 5 transparent photorealistic Persian leopard rig parts ONCE (zero per-frame allocations)
+    val res = LocalContext.current.resources
+    val realParts = remember(res) {
+        val opts = BitmapFactory.Options().apply { inScaled = false }
+        val head = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_head, opts)
+        val torso = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_torso, opts)
+        val tail = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_tail, opts)
+        val hind = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_hind, opts)
+        val fore = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_fore, opts)
+        if (head != null && torso != null && tail != null && hind != null && fore != null) {
+            RealLeopardParts(head = head, torso = torso, tail = tail, hindLeg = hind, foreLeg = fore)
+        } else {
+            null
+        }
     }
 
     val driver = remember {
@@ -452,11 +470,11 @@ fun PalangLeopardStage(
         }
     }
 
-    // Single zero-recomposition GPU Canvas rendering sky (Sun/Real Moon), ground, shadows, & leopard
+    // Single zero-recomposition GPU Canvas rendering sky (Sun/Real Moon), ground, shadows, & real leopard
     Canvas(
         modifier = modifier
             .fillMaxWidth()
-            .height(98.dp)
+            .height(116.dp)
             .padding(horizontal = 4.dp)
             .semantics { contentDescription = accessibilityLabel }
             .testTag("palang_leopard_stage")
@@ -466,9 +484,9 @@ fun PalangLeopardStage(
 
         val m = driver.motion
         val lineColor = driver.currentColor()
-        val u = minOf(size.width / 260f, size.height / 96f)
-        val groundY = size.height - 9.5f * u
-        val fineStroke = (1.55f * u).coerceIn(1.7f, 3.6f)
+        val u = minOf(size.width / 230f, size.height / 84f)
+        val groundY = size.height - 9.0f * u
+        val fineStroke = (1.45f * u).coerceIn(1.5f, 3.2f)
 
         val sleepW = m.sleepWeight
         val sitW = m.sitWeight
@@ -529,9 +547,10 @@ fun PalangLeopardStage(
         val shadowBaseW = (sleepW * 74f + sitW * 52f + runW * 82f) * u
         val shadowLiftFactor = (1f - runBuoyancyDp / 8f).coerceIn(0.75f, 1f)
         val shadowW = shadowBaseW * (0.92f + 0.08f * shadowLiftFactor)
-        val shadowH = (3.0f + sleepW * 1.2f) * u * shadowLiftFactor
+        val shadowH = (3.4f + sleepW * 1.4f) * u * shadowLiftFactor
+        val shadowBaseColor = if (driver.isDark) Color.Black else Color(0xFF1F160E)
         drawOval(
-            color = lineColor.copy(alpha = (0.11f + sleepW * 0.04f) * shadowLiftFactor),
+            color = shadowBaseColor.copy(alpha = ((if (driver.isDark) 0.36f else 0.18f) + sleepW * 0.06f) * shadowLiftFactor),
             topLeft = Offset(leopardCenterX - shadowW * 0.5f, groundY - shadowH * 0.42f),
             size = Size(shadowW, shadowH)
         )
@@ -605,9 +624,9 @@ fun PalangLeopardStage(
                     else -> 1f
                 }.coerceIn(0f, 1f) * 0.80f * sleepW
                 if (alpha > 0.015f) {
-                    val zSize = (4.4f + progress * 4.6f) * u
-                    val zx = leopardCenterX + (36f + progress * 17f + sin(progress * 5f + idx) * 2.4f) * u
-                    val zy = groundY - (34f + progress * 32f) * u
+                    val zSize = (4.0f + progress * 4.2f) * u
+                    val zx = leopardCenterX + (31f + progress * 15f + sin(progress * 5f + idx) * 2.2f) * u
+                    val zy = groundY - (22f + progress * 28f) * u
                     zPath.reset()
                     zPath.moveTo(zx, zy)
                     zPath.lineTo(zx + zSize, zy)
@@ -617,7 +636,7 @@ fun PalangLeopardStage(
                         path = zPath,
                         color = lineColor.copy(alpha = alpha),
                         style = Stroke(
-                            width = fineStroke * 0.92f,
+                            width = fineStroke * 0.90f,
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round
                         )
@@ -626,19 +645,19 @@ fun PalangLeopardStage(
             }
         }
 
-        // 6. Unified Articulated Vector Persian Leopard (60/120fps continuous kinematics, zero sprite swaps!)
-        val pose = LeopardSkeletonRenderer.evaluatePose(m, driver.vectorRig)
-        with(LeopardSkeletonRenderer) {
-            drawLeopard(
-                pose = pose,
-                rig = driver.vectorRig,
-                anchorX = leopardCenterX,
-                groundY = groundY,
-                u = u,
-                lineColor = lineColor,
-                surfaceColor = surfaceColor,
-                isDark = driver.isDark
-            )
+        // 6. Real Photorealistic Persian Leopard (60/120fps GPU mesh-deformed rig, zero sprite swaps!)
+        if (realParts != null) {
+            val pose = LeopardSkeletonRenderer.evaluatePose(m, driver.vectorRig)
+            with(LeopardSkeletonRenderer) {
+                drawRealLeopard(
+                    pose = pose,
+                    rig = driver.vectorRig,
+                    parts = realParts,
+                    anchorX = leopardCenterX,
+                    groundY = groundY,
+                    u = u
+                )
+            }
         }
     }
 }

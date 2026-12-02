@@ -1,15 +1,19 @@
 package com.example.ui.components
 
+import android.graphics.Bitmap
+import android.graphics.LightingColorFilter
+import android.graphics.Paint
+import android.graphics.RectF
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.nativeCanvas
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -18,12 +22,24 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Mutable pose state representing every joint of a single unified Persian leopard
+ * Decoded transparent RGBA real photorealistic Persian leopard rig parts
+ * loaded once per composition from `res/drawable/img_leopard_part_*.png`.
+ */
+internal class RealLeopardParts(
+    val head: Bitmap,
+    val torso: Bitmap,
+    val tail: Bitmap,
+    val hindLeg: Bitmap,
+    val foreLeg: Bitmap
+)
+
+/**
+ * Mutable pose state representing every anatomical joint of a single unified Persian leopard
  * in normalized stage units (`u`), with origin at `(anchorX, groundY)` (+X right, -Y up).
  *
- * Because `SLEEPING`, `SITTING`, `RUNNING`, and every transition frame evaluate into this
- * exact same skeleton, the leopard's proportions, head, tail, and rosette markings remain
- * 100% identical across all states with infinite 60/120fps temporal smoothness.
+ * `SLEEPING`, `SITTING`, `RUNNING`, and every transition frame evaluate into this exact same
+ * skeleton, deforming the real photorealistic leopard's torso, 4 legs, tail, and head smoothly
+ * on the GPU via `drawBitmapMesh` at native 60/120fps with zero sprite swaps.
  */
 internal class MutableLeopardPose {
     // Spine chain (pelvis -> lumbar waist -> deep chest -> neck base -> skull)
@@ -34,7 +50,7 @@ internal class MutableLeopardPose {
     var headX = 0f; var headY = 0f
     var headAngleDeg = 0f
 
-    // Expression & subtle anatomical posture weights
+    // Expression & anatomical posture weights
     var eyeOpen01 = 1f
     var earFlatten01 = 0f
     var torsoDepthScale = 1f
@@ -102,8 +118,8 @@ internal class MutableLeopardPose {
 }
 
 /**
- * Reusable pre-allocated scratch buffers and [Path] instances owned by [LeopardStageDriver]
- * so every 60/120fps draw call allocates zero heap objects.
+ * Reusable pre-allocated mesh vertex buffers, paints, and rects owned by [LeopardStageDriver]
+ * so every 60/120fps GPU mesh draw allocates ZERO heap objects.
  */
 internal class LeopardVectorRig {
     val poseOut = MutableLeopardPose()
@@ -111,57 +127,51 @@ internal class LeopardVectorRig {
     val poseMid = MutableLeopardPose()
     val poseB = MutableLeopardPose()
 
-    val bodyPath = Path()
-    val limbPath = Path()
-    val tailPath = Path()
-    val headPath = Path()
-    val earPath = Path()
-    val eyePath = Path()
+    // Pre-allocated vertex grids for nativeCanvas.drawBitmapMesh (2 floats per vertex: x, y)
+    val torsoVerts = FloatArray((TORSO_COLS + 1) * (TORSO_ROWS + 1) * 2)
+    val tailVerts = FloatArray((TAIL_COLS + 1) * (TAIL_ROWS + 1) * 2)
+    val legVerts = FloatArray((LEG_COLS + 1) * (LEG_ROWS + 1) * 2)
 
-    val tailTopX = FloatArray(TAIL_STEPS + 1)
-    val tailTopY = FloatArray(TAIL_STEPS + 1)
-    val tailBotX = FloatArray(TAIL_STEPS + 1)
-    val tailBotY = FloatArray(TAIL_STEPS + 1)
+    val headRect: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
+    val eyelidPath: Path by lazy(LazyThreadSafetyMode.NONE) { Path() }
+
+    val nearPaint: Paint by lazy(LazyThreadSafetyMode.NONE) {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    }
+    val farPaint: Paint by lazy(LazyThreadSafetyMode.NONE) {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            // Subtle warm ~24% shadow on far-side limbs for natural photographic 3D depth
+            colorFilter = LightingColorFilter(0xFFC2B4A2.toInt(), 0)
+        }
+    }
 
     companion object {
-        const val TAIL_STEPS = 14
+        const val TORSO_COLS = 14
+        const val TORSO_ROWS = 2
+        const val TAIL_COLS = 16
+        const val TAIL_ROWS = 2
+        const val LEG_COLS = 2
+        const val LEG_ROWS = 15
     }
 }
 
 /**
- * Pure analytical pose evaluator & vector renderer for the Persian leopard.
+ * Real photorealistic Persian leopard GPU mesh-skinning renderer & continuous kinematic solver.
  *
- * Key properties:
- * - Zero bitmap crossfading -> zero ghosting, zero slideshow stutter, zero frame drops.
- * - Quadratic Bezier pose trajectories (`SLEEP <-> SPHINX <-> SIT` and `SIT <-> CROUCH <-> GALLOP`)
- *   give natural weight shift, paw clearance, and feline spring physics.
- * - Parametric Persian leopard rosettes move organically along the deformed spine so the
- *   sleeping, sitting, and sprinting leopard are unmistakably the exact same animal.
+ * Uses Android's hardware-accelerated `drawBitmapMesh` to smoothly bend the real spotted leopard's
+ * torso, 4 muscular limbs, and long banded tail along continuous 60/120fps spline trajectories,
+ * paired with a real spotted Persian leopard head with an animated blinking/sleeping eyelid.
  */
 internal object LeopardSkeletonRenderer {
 
     private const val TWO_PI = (2.0 * PI).toFloat()
 
-    // Spine-bound rosette anchors: (t along hip->chest [0..1], lateral normal offset in u, radius in u)
-    private val SPINE_ROSETTES = arrayOf(
-        floatArrayOf(0.08f, -1.6f, 1.55f),
-        floatArrayOf(0.14f, 1.8f, 1.45f),
-        floatArrayOf(0.24f, -3.2f, 1.50f),
-        floatArrayOf(0.28f, 0.4f, 1.65f),
-        floatArrayOf(0.36f, 2.8f, 1.40f),
-        floatArrayOf(0.42f, -2.5f, 1.55f),
-        floatArrayOf(0.50f, 0.6f, 1.50f),
-        floatArrayOf(0.58f, -3.1f, 1.45f),
-        floatArrayOf(0.62f, 2.5f, 1.35f),
-        floatArrayOf(0.70f, -1.0f, 1.60f),
-        floatArrayOf(0.78f, -3.4f, 1.45f),
-        floatArrayOf(0.82f, 1.6f, 1.40f),
-        floatArrayOf(0.90f, -1.8f, 1.35f),
-        floatArrayOf(0.95f, 0.8f, 1.25f)
-    )
+    // Warm fur eyelid color matched directly to the fur around the real eye on img_leopard_part_head
+    private val EYELID_FUR_COLOR = Color(0xFFC89042)
+    private val EYELASH_DARK_COLOR = Color(0xFF1F140B)
 
     /**
-     * Evaluates the continuous leopard skeleton pose for the current [LeopardMotionState].
+     * Evaluates the continuous Persian leopard skeleton pose for the current [LeopardMotionState].
      */
     fun evaluatePose(
         motion: LeopardMotionState,
@@ -215,95 +225,94 @@ internal object LeopardSkeletonRenderer {
     }
 
     /**
-     * Curled, peacefully sleeping Persian leopard facing right with subtle rhythmic breathing.
+     * Curled, peacefully sleeping real Persian leopard facing right with head resting on crossed forepaws.
      */
     private fun fillSleepingPose(out: MutableLeopardPose, breath: Float, clockSec: Float) {
         val ribLift = breath * 1.15f
-        val tailPulse = sin(clockSec * 0.9f) * 0.8f
+        val tailPulse = sin(clockSec * 0.85f) * 0.65f
 
-        out.hipX = -18.5f; out.hipY = -8.4f - ribLift * 0.35f
-        out.waistX = -5.5f; out.waistY = -12.6f - ribLift
-        out.chestX = 9.0f; out.chestY = -11.4f - ribLift * 0.85f
-        out.neckX = 17.5f; out.neckY = -9.6f - ribLift * 0.40f
-        out.headX = 24.5f; out.headY = -7.2f - ribLift * 0.15f
-        out.headAngleDeg = 14f
+        out.hipX = -19.5f; out.hipY = -9.6f - ribLift * 0.30f
+        out.waistX = -5.5f; out.waistY = -13.4f - ribLift
+        out.chestX = 10.0f; out.chestY = -11.8f - ribLift * 0.82f
+        out.neckX = 18.0f; out.neckY = -10.2f - ribLift * 0.35f
+        out.headX = 24.0f; out.headY = -9.6f - ribLift * 0.14f
+        out.headAngleDeg = 12f
 
         out.eyeOpen01 = 0f
-        out.earFlatten01 = 0.25f
-        out.torsoDepthScale = 1.05f
+        out.earFlatten01 = 0.20f
+        out.torsoDepthScale = 1.00f
 
-        // Long tail gracefully curled out behind and sweeping gently forward on the ground
-        out.tail0X = out.hipX - 4.5f; out.tail0Y = out.hipY + 1.4f
-        out.tail1X = -32.0f; out.tail1Y = -5.5f
-        out.tail2X = -35.5f; out.tail2Y = -1.6f
-        out.tail3X = -24.5f + tailPulse * 0.5f; out.tail3Y = -1.5f + tailPulse * 0.2f
+        // Long plush spotted tail resting gracefully behind and gently curling along the floor
+        out.tail0X = out.hipX - 6.0f; out.tail0Y = out.hipY + 2.6f
+        out.tail1X = -35.0f; out.tail1Y = -6.0f
+        out.tail2X = -46.0f; out.tail2Y = -3.4f
+        out.tail3X = -56.0f + tailPulse; out.tail3Y = -3.8f + tailPulse * 0.25f
 
-        // Hind legs folded tightly beneath haunch
-        out.nearHindKneeX = -11.5f; out.nearHindKneeY = -7.6f
-        out.nearHindHockX = -22.5f; out.nearHindHockY = -3.8f
-        out.nearHindPawX = -13.0f; out.nearHindPawY = -1.8f
+        // Smoothly tucked resting hind legs (gentle open curve so fur mesh never kinks!)
+        out.nearHindKneeX = -14.0f; out.nearHindKneeY = -7.5f
+        out.nearHindHockX = -19.5f; out.nearHindHockY = -4.2f
+        out.nearHindPawX = -11.5f; out.nearHindPawY = -2.2f
 
-        out.farHindKneeX = -13.5f; out.farHindKneeY = -6.8f
-        out.farHindHockX = -24.0f; out.farHindHockY = -3.2f
-        out.farHindPawX = -15.5f; out.farHindPawY = -1.6f
+        out.farHindKneeX = -16.2f; out.farHindKneeY = -6.8f
+        out.farHindHockX = -21.8f; out.farHindHockY = -3.8f
+        out.farHindPawX = -14.2f; out.farHindPawY = -2.0f
 
-        // Forelegs tucked forward beneath the resting chin
-        out.nearForeShoulderX = out.chestX + 1.5f; out.nearForeShoulderY = out.chestY + 2.5f
-        out.nearForeElbowX = 11.5f; out.nearForeElbowY = -4.0f
-        out.nearForeWristX = 20.5f; out.nearForeWristY = -2.3f
-        out.nearForePawX = 27.5f; out.nearForePawY = -1.7f
+        // Forelegs stretched forward smoothly under the resting chin
+        out.nearForeShoulderX = out.chestX + 0.5f; out.nearForeShoulderY = out.chestY + 1.5f
+        out.nearForeElbowX = 13.5f; out.nearForeElbowY = -5.4f
+        out.nearForeWristX = 22.5f; out.nearForeWristY = -3.2f
+        out.nearForePawX = 29.5f; out.nearForePawY = -2.0f
 
-        out.farForeShoulderX = out.chestX + 3.2f; out.farForeShoulderY = out.chestY + 2.8f
-        out.farForeElbowX = 14.0f; out.farForeElbowY = -3.8f
-        out.farForeWristX = 23.0f; out.farForeWristY = -2.2f
-        out.farForePawX = 30.0f; out.farForePawY = -1.6f
+        out.farForeShoulderX = out.chestX + 2.8f; out.farForeShoulderY = out.chestY + 1.8f
+        out.farForeElbowX = 16.0f; out.farForeElbowY = -5.0f
+        out.farForeWristX = 25.0f; out.farForeWristY = -3.0f
+        out.farForePawX = 32.0f; out.farForePawY = -1.9f
     }
 
     /**
-     * Intermediate sphinx posture between SLEEPING and SITTING so the leopard naturally
-     * lifts its head, plants its forepaws, and pushes its chest up before sitting tall.
+     * Intermediate sphinx posture between SLEEPING and SITTING.
      */
     private fun fillSphinxMidPose(out: MutableLeopardPose, breath: Float, clockSec: Float) {
-        val tailSway = sin(clockSec * 1.4f) * 1.2f
+        val tailSway = sin(clockSec * 1.3f) * 1.1f
 
-        out.hipX = -17.0f; out.hipY = -9.4f
-        out.waistX = -6.5f; out.waistY = -15.0f - breath * 0.4f
-        out.chestX = 6.0f; out.chestY = -19.8f - breath * 0.5f
-        out.neckX = 13.5f; out.neckY = -24.5f
-        out.headX = 20.8f; out.headY = -26.8f
-        out.headAngleDeg = 4f
+        out.hipX = -17.5f; out.hipY = -10.5f
+        out.waistX = -6.0f; out.waistY = -16.2f - breath * 0.35f
+        out.chestX = 7.0f; out.chestY = -21.2f - breath * 0.45f
+        out.neckX = 14.2f; out.neckY = -26.0f
+        out.headX = 20.4f; out.headY = -29.2f
+        out.headAngleDeg = 3f
 
-        out.eyeOpen01 = 0.65f
-        out.earFlatten01 = 0.08f
-        out.torsoDepthScale = 1.02f
+        out.eyeOpen01 = 0.68f
+        out.earFlatten01 = 0.05f
+        out.torsoDepthScale = 0.98f
 
-        out.tail0X = out.hipX - 4.0f; out.tail0Y = out.hipY + 1.8f
-        out.tail1X = -29.5f; out.tail1Y = -7.0f
-        out.tail2X = -35.0f; out.tail2Y = -3.0f
-        out.tail3X = -38.5f + tailSway; out.tail3Y = -7.5f
+        out.tail0X = out.hipX - 5.8f; out.tail0Y = out.hipY + 2.6f
+        out.tail1X = -34.0f; out.tail1Y = -7.2f
+        out.tail2X = -45.0f; out.tail2Y = -4.2f
+        out.tail3X = -53.0f + tailSway; out.tail3Y = -10.5f
 
-        out.nearHindKneeX = -10.0f; out.nearHindKneeY = -9.6f
-        out.nearHindHockX = -20.5f; out.nearHindHockY = -4.2f
-        out.nearHindPawX = -10.5f; out.nearHindPawY = -1.7f
+        out.nearHindKneeX = -11.5f; out.nearHindKneeY = -9.6f
+        out.nearHindHockX = -18.2f; out.nearHindHockY = -4.8f
+        out.nearHindPawX = -9.5f; out.nearHindPawY = -2.2f
 
-        out.farHindKneeX = -12.0f; out.farHindKneeY = -8.8f
-        out.farHindHockX = -22.0f; out.farHindHockY = -3.8f
-        out.farHindPawX = -13.0f; out.farHindPawY = -1.6f
+        out.farHindKneeX = -13.8f; out.farHindKneeY = -8.8f
+        out.farHindHockX = -20.4f; out.farHindHockY = -4.4f
+        out.farHindPawX = -12.0f; out.farHindPawY = -2.0f
 
-        out.nearForeShoulderX = out.chestX + 1.0f; out.nearForeShoulderY = out.chestY + 2.8f
-        out.nearForeElbowX = 7.5f; out.nearForeElbowY = -10.2f
-        out.nearForeWristX = 13.5f; out.nearForeWristY = -4.2f
-        out.nearForePawX = 18.0f; out.nearForePawY = -1.7f
+        out.nearForeShoulderX = out.chestX + 0.5f; out.nearForeShoulderY = out.chestY + 2.2f
+        out.nearForeElbowX = 8.4f; out.nearForeElbowY = -11.2f
+        out.nearForeWristX = 14.2f; out.nearForeWristY = -5.2f
+        out.nearForePawX = 18.8f; out.nearForePawY = -2.2f
 
-        out.farForeShoulderX = out.chestX + 2.8f; out.farForeShoulderY = out.chestY + 3.0f
-        out.farForeElbowX = 10.2f; out.farForeElbowY = -9.8f
-        out.farForeWristX = 16.2f; out.farForeWristY = -4.0f
-        out.farForePawX = 21.0f; out.farForePawY = -1.6f
+        out.farForeShoulderX = out.chestX + 2.8f; out.farForeShoulderY = out.chestY + 2.4f
+        out.farForeElbowX = 11.4f; out.farForeElbowY = -10.8f
+        out.farForeWristX = 17.2f; out.farForeWristY = -4.8f
+        out.farForePawX = 22.0f; out.farForePawY = -2.0f
     }
 
     /**
-     * Regal seated Persian leopard facing right with upright chest, folded haunches,
-     * gentle breathing, slow tail swish, and occasional natural blink.
+     * Regal seated real Persian leopard facing right with proud upright chest, straight forelegs,
+     * muscular resting haunch, alert golden eye (with slow natural blink), and swaying tail.
      */
     private fun fillSittingPose(
         out: MutableLeopardPose,
@@ -311,102 +320,91 @@ internal object LeopardSkeletonRenderer {
         clockSec: Float,
         blink01: Float
     ) {
-        val chestLift = breath * 0.75f
-        val tailSwishX = sin(clockSec * 1.15f) * 2.2f
-        val tailSwishY = cos(clockSec * 1.15f) * 1.4f
+        val chestLift = breath * 0.72f
+        val tailSwishX = sin(clockSec * 1.15f) * 2.0f
+        val tailSwishY = cos(clockSec * 1.15f) * 1.5f
 
-        out.hipX = -14.5f; out.hipY = -9.8f
-        out.waistX = -7.8f; out.waistY = -19.0f - chestLift * 0.4f
-        out.chestX = 2.0f; out.chestY = -29.2f - chestLift
-        out.neckX = 7.5f; out.neckY = -36.5f - chestLift
-        out.headX = 14.0f; out.headY = -40.2f - chestLift * 0.9f
+        out.hipX = -14.8f; out.hipY = -11.4f
+        out.waistX = -7.6f; out.waistY = -20.8f - chestLift * 0.4f
+        out.chestX = 2.6f; out.chestY = -30.5f - chestLift
+        out.neckX = 7.8f; out.neckY = -37.2f - chestLift
+        out.headX = 13.4f; out.headY = -42.0f - chestLift * 0.85f
         out.headAngleDeg = -2f
 
         out.eyeOpen01 = blink01
         out.earFlatten01 = 0f
-        out.torsoDepthScale = 1.0f
+        out.torsoDepthScale = 0.96f
 
-        // Graceful J-curved resting tail behind haunch with soft living tip sway
-        out.tail0X = out.hipX - 4.2f; out.tail0Y = out.hipY + 2.4f
-        out.tail1X = -26.5f; out.tail1Y = -5.5f
-        out.tail2X = -34.5f + tailSwishX * 0.5f; out.tail2Y = -3.8f + tailSwishY * 0.4f
-        out.tail3X = -37.0f + tailSwishX; out.tail3Y = -13.5f + tailSwishY
+        // Plush real spotted tail sweeping gracefully along ground behind and curling up softly
+        out.tail0X = out.hipX - 5.2f; out.tail0Y = out.hipY + 3.2f
+        out.tail1X = -29.5f; out.tail1Y = -4.2f
+        out.tail2X = -42.5f + tailSwishX * 0.5f; out.tail2Y = -5.5f + tailSwishY * 0.4f
+        out.tail3X = -48.0f + tailSwishX; out.tail3Y = -17.5f + tailSwishY
 
-        // Folded muscular haunch on the ground
-        out.nearHindKneeX = -7.2f; out.nearHindKneeY = -12.8f
-        out.nearHindHockX = -17.2f; out.nearHindHockY = -4.2f
-        out.nearHindPawX = -5.2f; out.nearHindPawY = -1.7f
+        // Folded muscular hind thigh planted firmly on the ground
+        out.nearHindKneeX = -8.4f; out.nearHindKneeY = -13.0f
+        out.nearHindHockX = -15.4f; out.nearHindHockY = -5.2f
+        out.nearHindPawX = -4.8f; out.nearHindPawY = -2.2f
 
-        out.farHindKneeX = -9.4f; out.farHindKneeY = -11.8f
-        out.farHindHockX = -19.2f; out.farHindHockY = -3.8f
-        out.farHindPawX = -8.0f; out.farHindPawY = -1.6f
+        out.farHindKneeX = -10.8f; out.farHindKneeY = -12.0f
+        out.farHindHockX = -17.8f; out.farHindHockY = -4.8f
+        out.farHindPawX = -7.6f; out.farHindPawY = -2.0f
 
-        // Straight, poised upright forelegs supporting the proud chest
-        out.nearForeShoulderX = out.chestX + 1.2f; out.nearForeShoulderY = out.chestY + 3.0f
-        out.nearForeElbowX = 4.5f; out.nearForeElbowY = -16.8f
-        out.nearForeWristX = 7.5f; out.nearForeWristY = -6.2f
-        out.nearForePawX = 9.5f; out.nearForePawY = -1.7f
+        // Straight, poised upright spotted forelegs supporting the proud chest
+        out.nearForeShoulderX = out.chestX + 0.5f; out.nearForeShoulderY = out.chestY + 2.8f
+        out.nearForeElbowX = 4.6f; out.nearForeElbowY = -18.0f
+        out.nearForeWristX = 7.6f; out.nearForeWristY = -7.6f
+        out.nearForePawX = 9.4f; out.nearForePawY = -2.2f
 
-        out.farForeShoulderX = out.chestX + 3.4f; out.farForeShoulderY = out.chestY + 3.2f
-        out.farForeElbowX = 7.8f; out.farForeElbowY = -16.5f
-        out.farForeWristX = 11.0f; out.farForeWristY = -6.0f
-        out.farForePawX = 13.0f; out.farForePawY = -1.6f
+        out.farForeShoulderX = out.chestX + 3.2f; out.farForeShoulderY = out.chestY + 3.0f
+        out.farForeElbowX = 8.2f; out.farForeElbowY = -17.6f
+        out.farForeWristX = 11.4f; out.farForeWristY = -7.2f
+        out.farForePawX = 13.4f; out.farForePawY = -2.0f
     }
 
     /**
-     * Sleek four-legged coiled crouch / stride transition stance between SITTING and RUNNING.
-     * Ensures the leopard lowers smoothly onto all four paws, coils its hindquarter springs,
-     * and launches into (or decelerates smoothly out of) the gallop without ever teleporting.
+     * Predatory four-legged coiled crouch / stride transition stance between SITTING and RUNNING.
      */
     private fun fillCrouchMidPose(out: MutableLeopardPose, clockSec: Float) {
-        val tailBalance = sin(clockSec * 2.2f) * 1.4f
+        val tailBalance = sin(clockSec * 2.1f) * 1.4f
 
-        out.hipX = -17.5f; out.hipY = -18.5f
-        out.waistX = -3.5f; out.waistY = -20.8f
-        out.chestX = 11.5f; out.chestY = -20.2f
-        out.neckX = 20.0f; out.neckY = -23.6f
-        out.headX = 27.6f; out.headY = -25.4f
+        out.hipX = -18.0f; out.hipY = -20.5f
+        out.waistX = -3.2f; out.waistY = -22.2f
+        out.chestX = 12.2f; out.chestY = -21.8f
+        out.neckX = 20.4f; out.neckY = -24.8f
+        out.headX = 27.2f; out.headY = -27.2f
         out.headAngleDeg = 4f
 
         out.eyeOpen01 = 1f
-        out.earFlatten01 = 0.28f
-        out.torsoDepthScale = 0.94f
+        out.earFlatten01 = 0.22f
+        out.torsoDepthScale = 0.92f
 
-        // Counterbalance tail trailing back & curving upward
-        out.tail0X = out.hipX - 4.0f; out.tail0Y = out.hipY + 0.5f
-        out.tail1X = -30.0f; out.tail1Y = -16.5f
-        out.tail2X = -41.0f; out.tail2Y = -14.0f + tailBalance * 0.5f
-        out.tail3X = -48.5f; out.tail3Y = -19.0f + tailBalance
+        out.tail0X = out.hipX - 5.5f; out.tail0Y = out.hipY + 1.0f
+        out.tail1X = -34.5f; out.tail1Y = -14.5f
+        out.tail2X = -47.5f; out.tail2Y = -15.0f + tailBalance * 0.5f
+        out.tail3X = -56.0f; out.tail3Y = -23.0f + tailBalance
 
-        // Spring-loaded hind legs planted firmly behind
-        out.nearHindKneeX = -11.5f; out.nearHindKneeY = -12.0f
-        out.nearHindHockX = -21.5f; out.nearHindHockY = -7.6f
-        out.nearHindPawX = -18.0f; out.nearHindPawY = -1.7f
+        out.nearHindKneeX = -12.0f; out.nearHindKneeY = -13.2f
+        out.nearHindHockX = -21.5f; out.nearHindHockY = -8.4f
+        out.nearHindPawX = -18.0f; out.nearHindPawY = -2.2f
 
-        out.farHindKneeX = -14.5f; out.farHindKneeY = -12.2f
-        out.farHindHockX = -24.8f; out.farHindHockY = -7.8f
-        out.farHindPawX = -22.2f; out.farHindPawY = -1.6f
+        out.farHindKneeX = -15.2f; out.farHindKneeY = -13.4f
+        out.farHindHockX = -24.8f; out.farHindHockY = -8.6f
+        out.farHindPawX = -22.2f; out.farHindPawY = -2.0f
 
-        // Forelegs striding forward poised to sprint / absorb landing momentum
-        out.nearForeShoulderX = out.chestX + 0.5f; out.nearForeShoulderY = out.chestY + 2.8f
-        out.nearForeElbowX = 10.5f; out.nearForeElbowY = -11.8f
-        out.nearForeWristX = 16.0f; out.nearForeWristY = -5.8f
-        out.nearForePawX = 19.2f; out.nearForePawY = -1.7f
+        out.nearForeShoulderX = out.chestX + 0.2f; out.nearForeShoulderY = out.chestY + 2.4f
+        out.nearForeElbowX = 10.6f; out.nearForeElbowY = -12.8f
+        out.nearForeWristX = 16.4f; out.nearForeWristY = -6.6f
+        out.nearForePawX = 19.6f; out.nearForePawY = -2.2f
 
-        out.farForeShoulderX = out.chestX + 2.4f; out.farForeShoulderY = out.chestY + 2.8f
-        out.farForeElbowX = 14.5f; out.farForeElbowY = -11.5f
-        out.farForeWristX = 21.5f; out.farForeWristY = -5.6f
-        out.farForePawX = 25.0f; out.farForePawY = -1.6f
+        out.farForeShoulderX = out.chestX + 2.6f; out.farForeShoulderY = out.chestY + 2.4f
+        out.farForeElbowX = 14.8f; out.farForeElbowY = -12.4f
+        out.farForeWristX = 22.0f; out.farForeWristY = -6.4f
+        out.farForePawX = 25.4f; out.farForePawY = -2.0f
     }
 
     /**
      * Continuous analytical Muybridge rotary feline gallop evaluated at any [phase01] ∈ [0, 1).
-     *
-     * Biomechanical phase map:
-     * - `phase ≈ 0.00`: Extended airborne leap (spine stretched flat, forelegs reaching forward, hind legs thrust back).
-     * - `phase ≈ 0.30..0.45`: Forepaw strike & vault (chest dips/pivots over planted forelegs).
-     * - `phase ≈ 0.50`: Gathered suspension (lumbar spine arches high, forelegs & hind legs cross underneath).
-     * - `phase ≈ 0.80..0.95`: Hindpaw plant & explosive rear drive into the next leap.
      */
     private fun fillRunningPose(
         out: MutableLeopardPose,
@@ -417,105 +415,79 @@ internal object LeopardSkeletonRenderer {
         val theta = p * TWO_PI
         val speedNorm = ((runRate - 0.95f) / (2.65f - 0.95f)).coerceIn(0f, 1f)
 
-        // Core feline spinal wave: +1 = full extended stretch, -1 = full gathered coil
         val stretch = cos(theta)
         val gather = -stretch
-        val pitchWave = sin(theta) // +1 = front dipping onto strike, -1 = rear driving
+        val pitchWave = sin(theta)
 
-        // Vertical buoyancy (two brief suspension peaks per stride: extended & gathered)
         val suspensionLift = (cos(theta * 2f) * 0.5f + 0.5f) * (2.6f + speedNorm * 1.4f)
-        val baseBodyY = -23.2f - suspensionLift
+        val baseBodyY = -25.4f - suspensionLift
 
-        // Spine flexing & extending horizontally (true cheetah/leopard spring-back!)
-        val halfSpine = 15.8f + stretch * (3.8f + speedNorm * 1.2f)
+        val halfSpine = 16.5f + stretch * (3.8f + speedNorm * 1.1f)
         out.hipX = -halfSpine - 1.2f
-        out.hipY = baseBodyY + 1.8f + pitchWave * 3.0f - gather * 1.2f
+        out.hipY = baseBodyY + 2.0f + pitchWave * 3.0f - gather * 1.2f
 
         out.chestX = halfSpine - 1.0f
-        out.chestY = baseBodyY + 1.2f - pitchWave * 2.8f
+        out.chestY = baseBodyY + 1.0f - pitchWave * 2.8f
 
-        // Lumbar spine arches high when gathered, flattens sleekly when stretched
         out.waistX = (out.hipX + out.chestX) * 0.5f
-        out.waistY = (out.hipY + out.chestY) * 0.5f - (1.8f + gather * 5.2f)
+        out.waistY = (out.hipY + out.chestY) * 0.5f - (1.8f + gather * 5.0f)
 
-        // Neck & head stay remarkably stabilized like real sprinting big cats chasing prey
-        out.neckX = out.chestX + 8.6f + stretch * 1.1f
-        out.neckY = out.chestY - 3.0f - pitchWave * 0.8f
-        out.headX = out.neckX + 7.6f + stretch * 0.5f
-        out.headY = out.neckY - 1.5f + pitchWave * 0.5f
-        out.headAngleDeg = 2.5f + pitchWave * 2.5f
+        out.neckX = out.chestX + 8.0f + stretch * 1.0f
+        out.neckY = out.chestY - 2.6f - pitchWave * 0.7f
+        out.headX = out.neckX + 6.4f + stretch * 0.4f
+        out.headY = out.neckY - 2.2f + pitchWave * 0.4f
+        out.headAngleDeg = 2.5f + pitchWave * 2.2f
 
         out.eyeOpen01 = 1f
-        out.earFlatten01 = 0.55f + speedNorm * 0.25f
+        out.earFlatten01 = 0.42f + speedNorm * 0.25f
         out.torsoDepthScale = 0.90f
 
-        // Dynamic counterbalance tail whips smoothly in counter-phase to hind drive
+        // Long lush spotted counterbalance tail streaming dynamically behind
         val tailWave1 = sin(theta - 0.85f)
         val tailWave2 = sin(theta - 1.85f)
-        out.tail0X = out.hipX - 4.0f
-        out.tail0Y = out.hipY + 0.4f
-        out.tail1X = out.hipX - 15.5f - stretch * 1.5f
-        out.tail1Y = out.hipY - 1.5f + tailWave1 * 4.5f
-        out.tail2X = out.hipX - 28.0f - stretch * 2.0f
-        out.tail2Y = out.hipY - 2.5f + tailWave2 * 7.2f
-        out.tail3X = out.hipX - 38.5f - stretch * 1.8f
-        out.tail3Y = out.hipY - 4.0f + sin(theta - 2.65f) * 9.0f
+        out.tail0X = out.hipX - 5.5f
+        out.tail0Y = out.hipY + 0.8f
+        out.tail1X = out.hipX - 19.0f - stretch * 1.5f
+        out.tail1Y = out.hipY + 3.2f + tailWave1 * 4.2f
+        out.tail2X = out.hipX - 33.5f - stretch * 2.0f
+        out.tail2Y = out.hipY - 2.5f + tailWave2 * 6.5f
+        out.tail3X = out.hipX - 44.5f - stretch * 1.5f
+        out.tail3Y = out.hipY - 8.5f + sin(theta - 2.65f) * 7.0f
 
-        // Rotary gallop lead/trail offsets (~13% of stride cycle between near & far legs)
         val leadLag = 0.13f * TWO_PI
 
-        // --- HIND LEGS (extended back at theta=0, driven far forward under belly at theta=PI) ---
         solveRunningHindLeg(
-            hipX = out.hipX,
-            hipY = out.hipY,
-            angle = theta,
-            xOffset = 0f,
-            speedNorm = speedNorm,
+            hipX = out.hipX, hipY = out.hipY, angle = theta, xOffset = 0f, speedNorm = speedNorm,
             outKnee = { x, y -> out.nearHindKneeX = x; out.nearHindKneeY = y },
             outHock = { x, y -> out.nearHindHockX = x; out.nearHindHockY = y },
             outPaw = { x, y -> out.nearHindPawX = x; out.nearHindPawY = y }
         )
         solveRunningHindLeg(
-            hipX = out.hipX,
-            hipY = out.hipY,
-            angle = theta - leadLag,
-            xOffset = -1.8f,
-            speedNorm = speedNorm,
+            hipX = out.hipX, hipY = out.hipY, angle = theta - leadLag, xOffset = -1.8f, speedNorm = speedNorm,
             outKnee = { x, y -> out.farHindKneeX = x; out.farHindKneeY = y },
             outHock = { x, y -> out.farHindHockX = x; out.farHindHockY = y },
             outPaw = { x, y -> out.farHindPawX = x; out.farHindPawY = y }
         )
 
-        // --- FORE LEGS (reaching far forward at theta=0, tucked back under chest at theta=PI) ---
         out.nearForeShoulderX = out.chestX - 0.4f
-        out.nearForeShoulderY = out.chestY + 2.4f
+        out.nearForeShoulderY = out.chestY + 2.2f
         solveRunningForeLeg(
-            shoulderX = out.nearForeShoulderX,
-            shoulderY = out.nearForeShoulderY,
-            angle = theta,
-            speedNorm = speedNorm,
+            shoulderX = out.nearForeShoulderX, shoulderY = out.nearForeShoulderY, angle = theta, speedNorm = speedNorm,
             outElbow = { x, y -> out.nearForeElbowX = x; out.nearForeElbowY = y },
             outWrist = { x, y -> out.nearForeWristX = x; out.nearForeWristY = y },
             outPaw = { x, y -> out.nearForePawX = x; out.nearForePawY = y }
         )
 
         out.farForeShoulderX = out.chestX + 1.8f
-        out.farForeShoulderY = out.chestY + 2.4f
+        out.farForeShoulderY = out.chestY + 2.2f
         solveRunningForeLeg(
-            shoulderX = out.farForeShoulderX,
-            shoulderY = out.farForeShoulderY,
-            angle = theta - leadLag,
-            speedNorm = speedNorm,
+            shoulderX = out.farForeShoulderX, shoulderY = out.farForeShoulderY, angle = theta - leadLag, speedNorm = speedNorm,
             outElbow = { x, y -> out.farForeElbowX = x; out.farForeElbowY = y },
             outWrist = { x, y -> out.farForeWristX = x; out.farForeWristY = y },
             outPaw = { x, y -> out.farForePawX = x; out.farForePawY = y }
         )
     }
 
-    /**
-     * Analytical 3-segment feline hind leg kinematics (`hip -> knee -> hock -> paw`).
-     * Guarantees knee always points forward, hock points back, and paw stays cleanly at or above ground.
-     */
     private inline fun solveRunningHindLeg(
         hipX: Float,
         hipY: Float,
@@ -526,22 +498,18 @@ internal object LeopardSkeletonRenderer {
         outHock: (Float, Float) -> Unit,
         outPaw: (Float, Float) -> Unit
     ) {
-        val c = cos(angle) // +1 = stretched backward push-off; -1 = tucked forward under belly
-        val s = sin(angle) // -1 = ground plant & drive; +1 = swing recovery aloft
-        val strideAmp = 16.5f + speedNorm * 3.0f
+        val c = cos(angle)
+        val s = sin(angle)
+        val strideAmp = 17.0f + speedNorm * 3.0f
 
-        // Paw sweeps smoothly from far forward (+15u ahead of hip) to far behind (-19u behind hip)
         val pawX = hipX + xOffset - c * strideAmp - 2.0f
-        // Ground contact occurs around s < 0 (theta in [PI, 2PI] -> phase 0.55..0.98)
-        val lift = max(0f, s) * 7.8f + max(0f, c) * 4.5f
-        val pawY = (-1.6f - lift).coerceAtMost(-1.4f)
+        val lift = max(0f, s) * 8.0f + max(0f, c) * 4.5f
+        val pawY = (-2.0f - lift).coerceAtMost(-1.8f)
 
-        // Anatomical feline thigh (hip -> stifle/knee pointing forward)
-        val kneeX = hipX + xOffset + 4.8f - c * 7.6f
-        val kneeY = (hipY + 8.4f + s * 1.4f).coerceAtMost(pawY - 3.0f)
+        val kneeX = hipX + xOffset + 4.8f - c * 7.8f
+        val kneeY = (hipY + 8.8f + s * 1.4f).coerceAtMost(pawY - 3.0f)
 
-        // Anatomical feline hock (ankle pointing backward between knee and paw)
-        val hockX = (kneeX * 0.42f + pawX * 0.58f) - 4.6f - max(0f, -c) * 2.2f
+        val hockX = (kneeX * 0.42f + pawX * 0.58f) - 4.8f - max(0f, -c) * 2.2f
         val hockY = (kneeY * 0.45f + pawY * 0.55f) - 1.0f
 
         outKnee(kneeX, kneeY)
@@ -549,10 +517,6 @@ internal object LeopardSkeletonRenderer {
         outPaw(pawX, pawY)
     }
 
-    /**
-     * Analytical 3-segment feline fore leg kinematics (`shoulder -> elbow -> wrist -> paw`).
-     * Guarantees elbow points backward and paw smoothly reaches, strikes, vaults, and tucks.
-     */
     private inline fun solveRunningForeLeg(
         shoulderX: Float,
         shoulderY: Float,
@@ -562,20 +526,17 @@ internal object LeopardSkeletonRenderer {
         outWrist: (Float, Float) -> Unit,
         outPaw: (Float, Float) -> Unit
     ) {
-        val c = cos(angle) // +1 = reaching far forward; -1 = swept back beneath ribs
-        val s = sin(angle) // +1 = ground stance & vault (phase 0.25..0.48); -1 = airborne reach/tuck
-        val strideAmp = 15.8f + speedNorm * 2.8f
+        val c = cos(angle)
+        val s = sin(angle)
+        val strideAmp = 16.2f + speedNorm * 2.8f
 
         val pawX = shoulderX + c * strideAmp + 1.8f
-        // Ground contact during s > 0 (theta in [0, PI] -> front strike & push)
-        val lift = max(0f, -s) * 8.2f + max(0f, -c) * 3.8f
-        val pawY = (-1.6f - lift).coerceAtMost(-1.4f)
+        val lift = max(0f, -s) * 8.4f + max(0f, -c) * 3.8f
+        val pawY = (-2.0f - lift).coerceAtMost(-1.8f)
 
-        // Upper arm swings from shoulder to elbow (always slightly behind shoulder-to-paw line)
-        val elbowX = shoulderX - 2.6f + c * 6.4f
-        val elbowY = (shoulderY + 8.8f - s * 1.5f).coerceAtMost(pawY - 3.2f)
+        val elbowX = shoulderX - 2.6f + c * 6.5f
+        val elbowY = (shoulderY + 9.2f - s * 1.5f).coerceAtMost(pawY - 3.2f)
 
-        // Forearm & flexing wrist (bends neatly during airborne tuck!)
         val tuckFlex = max(0f, -c) * 3.2f
         val wristX = elbowX * 0.34f + pawX * 0.66f + 1.8f + tuckFlex * 0.4f
         val wristY = elbowY * 0.32f + pawY * 0.68f - tuckFlex * 0.75f
@@ -585,10 +546,6 @@ internal object LeopardSkeletonRenderer {
         outPaw(pawX, pawY)
     }
 
-    /**
-     * Quadratic Bezier pose interpolation: `B(t) = (1-t)^2 * A + 2(1-t)t * Mid + t^2 * B`.
-     * Produces curved, physically believable weight transfer between resting, sitting, and running.
-     */
     private fun blendQuadraticPose(
         a: MutableLeopardPose,
         mid: MutableLeopardPose,
@@ -624,14 +581,14 @@ internal object LeopardSkeletonRenderer {
         out.nearHindHockX = q(a.nearHindHockX, mid.nearHindHockX, b.nearHindHockX)
         out.nearHindHockY = q(a.nearHindHockY, mid.nearHindHockY, b.nearHindHockY)
         out.nearHindPawX = q(a.nearHindPawX, mid.nearHindPawX, b.nearHindPawX)
-        out.nearHindPawY = q(a.nearHindPawY, mid.nearHindPawY, b.nearHindPawY).coerceAtMost(-1.4f)
+        out.nearHindPawY = q(a.nearHindPawY, mid.nearHindPawY, b.nearHindPawY).coerceAtMost(-1.8f)
 
         out.farHindKneeX = q(a.farHindKneeX, mid.farHindKneeX, b.farHindKneeX)
         out.farHindKneeY = q(a.farHindKneeY, mid.farHindKneeY, b.farHindKneeY)
         out.farHindHockX = q(a.farHindHockX, mid.farHindHockX, b.farHindHockX)
         out.farHindHockY = q(a.farHindHockY, mid.farHindHockY, b.farHindHockY)
         out.farHindPawX = q(a.farHindPawX, mid.farHindPawX, b.farHindPawX)
-        out.farHindPawY = q(a.farHindPawY, mid.farHindPawY, b.farHindPawY).coerceAtMost(-1.4f)
+        out.farHindPawY = q(a.farHindPawY, mid.farHindPawY, b.farHindPawY).coerceAtMost(-1.8f)
 
         out.nearForeShoulderX = q(a.nearForeShoulderX, mid.nearForeShoulderX, b.nearForeShoulderX)
         out.nearForeShoulderY = q(a.nearForeShoulderY, mid.nearForeShoulderY, b.nearForeShoulderY)
@@ -640,7 +597,7 @@ internal object LeopardSkeletonRenderer {
         out.nearForeWristX = q(a.nearForeWristX, mid.nearForeWristX, b.nearForeWristX)
         out.nearForeWristY = q(a.nearForeWristY, mid.nearForeWristY, b.nearForeWristY)
         out.nearForePawX = q(a.nearForePawX, mid.nearForePawX, b.nearForePawX)
-        out.nearForePawY = q(a.nearForePawY, mid.nearForePawY, b.nearForePawY).coerceAtMost(-1.4f)
+        out.nearForePawY = q(a.nearForePawY, mid.nearForePawY, b.nearForePawY).coerceAtMost(-1.8f)
 
         out.farForeShoulderX = q(a.farForeShoulderX, mid.farForeShoulderX, b.farForeShoulderX)
         out.farForeShoulderY = q(a.farForeShoulderY, mid.farForeShoulderY, b.farForeShoulderY)
@@ -649,590 +606,353 @@ internal object LeopardSkeletonRenderer {
         out.farForeWristX = q(a.farForeWristX, mid.farForeWristX, b.farForeWristX)
         out.farForeWristY = q(a.farForeWristY, mid.farForeWristY, b.farForeWristY)
         out.farForePawX = q(a.farForePawX, mid.farForePawX, b.farForePawX)
-        out.farForePawY = q(a.farForePawY, mid.farForePawY, b.farForePawY).coerceAtMost(-1.4f)
+        out.farForePawY = q(a.farForePawY, mid.farForePawY, b.farForePawY).coerceAtMost(-1.8f)
     }
 
     /**
-     * Draws the sculpted vector Persian leopard onto [DrawScope] with zero heap allocations.
+     * Renders the real photorealistic Persian leopard via GPU mesh deformation (`drawBitmapMesh`)
+     * with layered photographic depth and a living animated blinking/sleeping eyelid.
      */
-    fun DrawScope.drawLeopard(
+    fun DrawScope.drawRealLeopard(
         pose: MutableLeopardPose,
         rig: LeopardVectorRig,
+        parts: RealLeopardParts,
         anchorX: Float,
         groundY: Float,
-        u: Float,
-        lineColor: Color,
-        surfaceColor: Color,
-        isDark: Boolean
+        u: Float
     ) {
-        val strokeW = (1.65f * u).coerceIn(1.6f, 3.6f)
-        val bodyFill = blendColor(surfaceColor, lineColor, if (isDark) 0.24f else 0.16f)
-        val farLimbFill = blendColor(surfaceColor, lineColor, if (isDark) 0.14f else 0.09f)
-        val farStrokeColor = lineColor.copy(alpha = 0.62f)
-        val spotColor = lineColor.copy(alpha = if (isDark) 0.42f else 0.36f)
+        drawIntoCanvas { composeCanvas ->
+            val nc = composeCanvas.nativeCanvas
 
-        // 1. Far-side limbs (drawn behind torso for crisp 3D depth)
-        drawArticulatedLeg(
-            path = rig.limbPath,
-            j0x = anchorX + pose.hipX * u, j0y = groundY + pose.hipY * u,
-            j1x = anchorX + pose.farHindKneeX * u, j1y = groundY + pose.farHindKneeY * u,
-            j2x = anchorX + pose.farHindHockX * u, j2y = groundY + pose.farHindHockY * u,
-            j3x = anchorX + pose.farHindPawX * u, j3y = groundY + pose.farHindPawY * u,
-            r0 = 4.6f * u, r1 = 3.1f * u, r2 = 2.0f * u, r3 = 1.75f * u,
-            fillColor = farLimbFill,
-            strokeColor = farStrokeColor,
-            strokeW = strokeW * 0.88f,
-            u = u
-        )
-        drawArticulatedLeg(
-            path = rig.limbPath,
-            j0x = anchorX + pose.farForeShoulderX * u, j0y = groundY + pose.farForeShoulderY * u,
-            j1x = anchorX + pose.farForeElbowX * u, j1y = groundY + pose.farForeElbowY * u,
-            j2x = anchorX + pose.farForeWristX * u, j2y = groundY + pose.farForeWristY * u,
-            j3x = anchorX + pose.farForePawX * u, j3y = groundY + pose.farForePawY * u,
-            r0 = 4.0f * u, r1 = 2.7f * u, r2 = 1.95f * u, r3 = 1.75f * u,
-            fillColor = farLimbFill,
-            strokeColor = farStrokeColor,
-            strokeW = strokeW * 0.88f,
-            u = u
-        )
+            // 1. Far-side Hind Leg (shaded subtly darker behind torso for true 3D depth)
+            drawDeformedLegMesh(
+                nc = nc,
+                bitmap = parts.hindLeg,
+                verts = rig.legVerts,
+                paint = rig.farPaint,
+                j0x = anchorX + (pose.hipX - 0.8f) * u, j0y = groundY + (pose.hipY - 3.6f) * u,
+                j1x = anchorX + pose.farHindKneeX * u, j1y = groundY + pose.farHindKneeY * u,
+                j2x = anchorX + pose.farHindHockX * u, j2y = groundY + pose.farHindHockY * u,
+                j3x = anchorX + pose.farHindPawX * u, j3y = groundY + (pose.farHindPawY + 2.0f) * u,
+                halfWidthPx = 5.4f * u
+            )
 
-        // 2. Long tapered Persian leopard tail (zero per-frame FloatArray allocations)
-        drawTaperedTail(
-            pose = pose,
-            rig = rig,
-            anchorX = anchorX,
-            groundY = groundY,
-            u = u,
-            fillColor = bodyFill,
-            strokeColor = lineColor,
-            tipAccentColor = spotColor,
-            strokeW = strokeW * 0.92f
-        )
+            // 2. Far-side Fore Leg (shaded subtly darker behind chest)
+            drawDeformedLegMesh(
+                nc = nc,
+                bitmap = parts.foreLeg,
+                verts = rig.legVerts,
+                paint = rig.farPaint,
+                j0x = anchorX + (pose.farForeShoulderX + 0.4f) * u, j0y = groundY + (pose.farForeShoulderY - 3.8f) * u,
+                j1x = anchorX + pose.farForeElbowX * u, j1y = groundY + pose.farForeElbowY * u,
+                j2x = anchorX + pose.farForeWristX * u, j2y = groundY + pose.farForeWristY * u,
+                j3x = anchorX + pose.farForePawX * u, j3y = groundY + (pose.farForePawY + 2.0f) * u,
+                halfWidthPx = 4.6f * u
+            )
 
-        // 3. Sculpted muscular torso & neck silhouette
-        drawSculptedTorso(
-            pose = pose,
-            path = rig.bodyPath,
-            anchorX = anchorX,
-            groundY = groundY,
-            u = u,
-            fillColor = bodyFill,
-            strokeColor = lineColor,
-            strokeW = strokeW
-        )
+            // 3. Long Plush Spotted Banded Tail (curved smoothly along cubic Bezier via GPU mesh!)
+            drawDeformedTailMesh(
+                nc = nc,
+                bitmap = parts.tail,
+                verts = rig.tailVerts,
+                paint = rig.nearPaint,
+                p0x = anchorX + pose.tail0X * u, p0y = groundY + pose.tail0Y * u,
+                p1x = anchorX + pose.tail1X * u, p1y = groundY + pose.tail1Y * u,
+                p2x = anchorX + pose.tail2X * u, p2y = groundY + pose.tail2Y * u,
+                p3x = anchorX + pose.tail3X * u, p3y = groundY + pose.tail3Y * u,
+                halfHeightPx = 3.2f * u
+            )
 
-        // 4. Parametric Persian leopard rosettes (bound directly to the deforming spine!)
-        drawSpineRosettes(
-            pose = pose,
-            anchorX = anchorX,
-            groundY = groundY,
-            u = u,
-            spotColor = spotColor,
-            strokeW = strokeW * 0.62f
-        )
+            // 4. Real Muscular Spotted Persian Leopard Torso (deformed smoothly along spine!)
+            drawDeformedTorsoMesh(
+                nc = nc,
+                bitmap = parts.torso,
+                verts = rig.torsoVerts,
+                paint = rig.nearPaint,
+                pose = pose,
+                anchorX = anchorX,
+                groundY = groundY,
+                u = u
+            )
 
-        // 5. Near-side muscular legs (drawn over torso edge with clean silhouette integration)
-        drawArticulatedLeg(
-            path = rig.limbPath,
-            j0x = anchorX + pose.hipX * u, j0y = groundY + pose.hipY * u,
-            j1x = anchorX + pose.nearHindKneeX * u, j1y = groundY + pose.nearHindKneeY * u,
-            j2x = anchorX + pose.nearHindHockX * u, j2y = groundY + pose.nearHindHockY * u,
-            j3x = anchorX + pose.nearHindPawX * u, j3y = groundY + pose.nearHindPawY * u,
-            r0 = 4.9f * u, r1 = 3.25f * u, r2 = 2.1f * u, r3 = 1.85f * u,
-            fillColor = bodyFill,
-            strokeColor = lineColor,
-            strokeW = strokeW,
-            u = u
-        )
-        drawArticulatedLeg(
-            path = rig.limbPath,
-            j0x = anchorX + pose.nearForeShoulderX * u, j0y = groundY + pose.nearForeShoulderY * u,
-            j1x = anchorX + pose.nearForeElbowX * u, j1y = groundY + pose.nearForeElbowY * u,
-            j2x = anchorX + pose.nearForeWristX * u, j2y = groundY + pose.nearForeWristY * u,
-            j3x = anchorX + pose.nearForePawX * u, j3y = groundY + pose.nearForePawY * u,
-            r0 = 4.2f * u, r1 = 2.85f * u, r2 = 2.0f * u, r3 = 1.85f * u,
-            fillColor = bodyFill,
-            strokeColor = lineColor,
-            strokeW = strokeW,
-            u = u
-        )
+            // 5. Near-side Hind Leg (feathered upper thigh melts invisibly into torso fur!)
+            drawDeformedLegMesh(
+                nc = nc,
+                bitmap = parts.hindLeg,
+                verts = rig.legVerts,
+                paint = rig.nearPaint,
+                j0x = anchorX + (pose.hipX + 0.6f) * u, j0y = groundY + (pose.hipY - 4.0f) * u,
+                j1x = anchorX + pose.nearHindKneeX * u, j1y = groundY + pose.nearHindKneeY * u,
+                j2x = anchorX + pose.nearHindHockX * u, j2y = groundY + pose.nearHindHockY * u,
+                j3x = anchorX + pose.nearHindPawX * u, j3y = groundY + (pose.nearHindPawY + 2.0f) * u,
+                halfWidthPx = 5.8f * u
+            )
 
-        // 6. Sculpted Persian leopard head, rounded ears, opening/closing eye & snout
-        drawLeopardHead(
-            pose = pose,
-            rig = rig,
-            anchorX = anchorX,
-            groundY = groundY,
-            u = u,
-            fillColor = bodyFill,
-            strokeColor = lineColor,
-            surfaceColor = surfaceColor,
-            strokeW = strokeW
-        )
+            // 6. Near-side Fore Leg (feathered upper shoulder melts invisibly into chest fur!)
+            drawDeformedLegMesh(
+                nc = nc,
+                bitmap = parts.foreLeg,
+                verts = rig.legVerts,
+                paint = rig.nearPaint,
+                j0x = anchorX + pose.nearForeShoulderX * u, j0y = groundY + (pose.nearForeShoulderY - 4.2f) * u,
+                j1x = anchorX + pose.nearForeElbowX * u, j1y = groundY + pose.nearForeElbowY * u,
+                j2x = anchorX + pose.nearForeWristX * u, j2y = groundY + pose.nearForeWristY * u,
+                j3x = anchorX + pose.nearForePawX * u, j3y = groundY + (pose.nearForePawY + 2.0f) * u,
+                halfWidthPx = 4.9f * u
+            )
+
+            // 7. Real Photorealistic Persian Leopard Head (feathered furry neck overlaps chest cleanly!)
+            val headW = 22.8f * u
+            val headH = headW * (parts.head.height.toFloat() / parts.head.width.coerceAtLeast(1).toFloat())
+            val headCenterX = anchorX + (pose.headX - 1.2f) * u
+            val headCenterY = groundY + (pose.headY + 1.2f) * u
+
+            rig.headRect.set(
+                headCenterX - headW * 0.48f,
+                headCenterY - headH * 0.48f,
+                headCenterX + headW * 0.52f,
+                headCenterY + headH * 0.52f
+            )
+
+            nc.save()
+            nc.rotate(pose.headAngleDeg, headCenterX, headCenterY)
+            nc.drawBitmap(parts.head, null, rig.headRect, rig.nearPaint)
+            nc.restore()
+        }
+
+        // 8. Living Animated Eyelid over the real amber eye (peacefully closed in SLEEPING, natural blink in SITTING!)
+        val closedness = (1f - pose.eyeOpen01).coerceIn(0f, 1f)
+        if (closedness > 0.04f) {
+            val headW = 22.8f * u
+            val headH = headW * (parts.head.height.toFloat() / parts.head.width.coerceAtLeast(1).toFloat())
+            val headCenterX = anchorX + (pose.headX - 1.2f) * u
+            val headCenterY = groundY + (pose.headY + 1.2f) * u
+            val headLeft = headCenterX - headW * 0.48f
+            val headTop = headCenterY - headH * 0.48f
+
+            // Exact normalized pixel position of the real amber eye on img_leopard_part_head.png
+            val eyeCx = headLeft + headW * 0.722f
+            val eyeCy = headTop + headH * 0.372f
+            val eyeRx = headW * 0.056f
+            val eyeRy = headH * 0.045f
+
+            rotate(degrees = pose.headAngleDeg, pivot = Offset(headCenterX, headCenterY)) {
+                // Soft golden-fur eyelid lowering smoothly over the real eye
+                val lidH = eyeRy * 2.1f * closedness
+                drawOval(
+                    color = EYELID_FUR_COLOR.copy(alpha = (0.35f + 0.65f * closedness).coerceIn(0f, 1f)),
+                    topLeft = Offset(eyeCx - eyeRx * 1.05f, eyeCy - eyeRy * 1.05f),
+                    size = Size(eyeRx * 2.1f, lidH)
+                )
+                // Peaceful curved dark eyelash seam when eye closes
+                if (closedness > 0.35f) {
+                    val lashAlpha = ((closedness - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    val p = rig.eyelidPath
+                    p.reset()
+                    val lashY = eyeCy - eyeRy + lidH * 0.88f
+                    p.moveTo(eyeCx - eyeRx * 0.95f, lashY - 0.25f * u)
+                    p.quadraticTo(eyeCx, lashY + 0.75f * u, eyeCx + eyeRx * 0.95f, lashY + 0.10f * u)
+                    drawPath(
+                        path = p,
+                        color = EYELASH_DARK_COLOR.copy(alpha = lashAlpha * 0.92f),
+                        style = Stroke(width = (1.15f * u).coerceIn(1.0f, 2.2f), cap = StrokeCap.Round)
+                    )
+                }
+            }
+        }
     }
 
     /**
-     * Draws a continuous, smooth tapered organic torso wrapping around `hip -> waist -> chest -> neck`.
+     * Smoothly skins the real photorealistic torso bitmap along the deforming 4-joint spine
+     * (`rump -> waist -> chest -> neckStump`) using a 14×2 GPU triangle mesh.
      */
-    private fun DrawScope.drawSculptedTorso(
+    private fun drawDeformedTorsoMesh(
+        nc: android.graphics.Canvas,
+        bitmap: Bitmap,
+        verts: FloatArray,
+        paint: Paint,
         pose: MutableLeopardPose,
-        path: Path,
         anchorX: Float,
         groundY: Float,
-        u: Float,
-        fillColor: Color,
-        strokeColor: Color,
-        strokeW: Float
+        u: Float
     ) {
         val hx = anchorX + pose.hipX * u; val hy = groundY + pose.hipY * u
         val wx = anchorX + pose.waistX * u; val wy = groundY + pose.waistY * u
         val cx = anchorX + pose.chestX * u; val cy = groundY + pose.chestY * u
         val nx = anchorX + pose.neckX * u; val ny = groundY + pose.neckY * u
 
-        // Compute smooth upward-pointing perpendicular normals at each spine station
-        val (hNx, hNy) = upNormal(hx, hy, wx, wy)
-        val (wNx, wNy) = upNormal(hx, hy, cx, cy)
-        val (cNx, cNy) = upNormal(wx, wy, nx, ny)
-        val (nNx, nNy) = upNormal(cx, cy, nx, ny)
+        // Extend slightly behind hip for rounded rump & slightly into neck collar for invisible head overlap
+        val backDx = hx - wx
+        val backDy = hy - wy
+        val backLen = max(0.001f, hypot(backDx, backDy))
+        val p0x = hx + (backDx / backLen) * 8.2f * u
+        val p0y = hy + (backDy / backLen) * 8.2f * u
 
-        val d = pose.torsoDepthScale
-        // Dorsal (back) thickness & ventral (belly/chest) thickness in px
-        val hipUp = 6.2f * u * d; val hipDn = 5.4f * u * d
-        val waistUp = 4.8f * u * d; val waistDn = 4.2f * u * d
-        val chestUp = 6.0f * u * d; val chestDn = 6.6f * u * d
-        val neckUp = 4.0f * u; val neckDn = 4.2f * u
+        val fwdDx = nx - cx
+        val fwdDy = ny - cy
+        val fwdLen = max(0.001f, hypot(fwdDx, fwdDy))
+        val p3x = nx + (fwdDx / fwdLen) * 3.8f * u
+        val p3y = ny + (fwdDy / fwdLen) * 3.8f * u
 
-        // Dorsal contour points (from rump over lumbar to shoulder & neck top)
-        val rumpBackX = hx - hNy * 5.2f * u
-        val rumpBackY = hy + hNx * 5.2f * u
-        val dHipX = hx + hNx * hipUp; val dHipY = hy + hNy * hipUp
-        val dWaistX = wx + wNx * waistUp; val dWaistY = wy + wNy * waistUp
-        val dChestX = cx + cNx * chestUp; val dChestY = cy + cNy * chestUp
-        val dNeckX = nx + nNx * neckUp; val dNeckY = ny + nNy * neckUp
+        val cols = LeopardVectorRig.TORSO_COLS
+        val rows = LeopardVectorRig.TORSO_ROWS
+        val halfH = 10.6f * u * pose.torsoDepthScale
 
-        // Ventral contour points (from throat under barrel chest & tucked waist to haunch bottom)
-        val vNeckX = nx - nNx * neckDn; val vNeckY = ny - nNy * neckDn
-        val vChestX = cx - cNx * chestDn; val vChestY = cy - cNy * chestDn
-        val vWaistX = wx - wNx * waistDn; val vWaistY = wy - wNy * waistDn
-        val vHipX = hx - hNx * hipDn; val vHipY = hy - hNy * hipDn
+        var prevNx = 0f
+        var prevNy = -1f
 
-        path.reset()
-        path.moveTo(rumpBackX, rumpBackY)
-        // Rounded rump -> dorsal spine -> neck crest
-        path.quadraticTo(
-            rumpBackX + hNx * hipUp * 0.9f,
-            rumpBackY + hNy * hipUp * 0.9f,
-            dHipX,
-            dHipY
-        )
-        path.cubicTo(
-            lerp(dHipX, dWaistX, 0.55f), lerp(dHipY, dWaistY, 0.55f),
-            lerp(dWaistX, dChestX, 0.25f), lerp(dWaistY, dChestY, 0.25f),
-            dWaistX, dWaistY
-        )
-        path.cubicTo(
-            lerp(dWaistX, dChestX, 0.65f), lerp(dWaistY, dChestY, 0.65f),
-            lerp(dChestX, dNeckX, 0.15f), lerp(dChestY, dNeckY, 0.15f),
-            dChestX, dChestY
-        )
-        path.quadraticTo(
-            lerp(dChestX, dNeckX, 0.55f), lerp(dChestY, dNeckY, 0.55f),
-            dNeckX, dNeckY
-        )
-        // Smooth cap across neck-to-head junction
-        path.quadraticTo(
-            nx + (cx - wx) * 0.12f,
-            ny + (cy - wy) * 0.12f,
-            vNeckX,
-            vNeckY
-        )
-        // Throat -> deep muscular chest -> athletic tucked waist -> rounded haunch underside
-        path.quadraticTo(
-            lerp(vNeckX, vChestX, 0.55f), lerp(vNeckY, vChestY, 0.55f),
-            vChestX, vChestY
-        )
-        path.cubicTo(
-            lerp(vChestX, vWaistX, 0.55f), lerp(vChestY, vWaistY, 0.55f),
-            lerp(vWaistX, vHipX, 0.20f), lerp(vWaistY, vHipY, 0.20f),
-            vWaistX, vWaistY
-        )
-        path.cubicTo(
-            lerp(vWaistX, vHipX, 0.65f), lerp(vWaistY, vHipY, 0.65f),
-            vHipX, vHipY,
-            vHipX, vHipY
-        )
-        path.quadraticTo(
-            rumpBackX - hNx * hipDn * 0.85f,
-            rumpBackY - hNy * hipDn * 0.85f,
-            rumpBackX,
-            rumpBackY
-        )
-        path.close()
+        for (c in 0..cols) {
+            val t = c.toFloat() / cols.toFloat()
+            val mt = 1f - t
+            // Smooth cubic Bezier spine centerline from rump -> waist -> chest -> neck
+            val sx = mt * mt * mt * p0x + 3f * mt * mt * t * wx + 3f * mt * t * t * cx + t * t * t * p3x
+            val sy = mt * mt * mt * p0y + 3f * mt * mt * t * wy + 3f * mt * t * t * cy + t * t * t * p3y
 
-        drawPath(path = path, color = fillColor, style = Fill)
-        drawPath(
-            path = path,
-            color = strokeColor,
-            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+            val dx = 3f * mt * mt * (wx - p0x) + 6f * mt * t * (cx - wx) + 3f * t * t * (p3x - cx)
+            val dy = 3f * mt * mt * (wy - p0y) + 6f * mt * t * (cy - wy) + 3f * t * t * (p3y - cy)
+            val len = max(0.001f, hypot(dx, dy))
+
+            // Upward perpendicular normal (-Y in Canvas space) with parallel-transport continuity
+            var unx = dy / len
+            var uny = -dx / len
+            if (c == 0) {
+                if (uny > 0f) { unx = -unx; uny = -uny }
+            } else if (unx * prevNx + uny * prevNy < 0f) {
+                unx = -unx; uny = -uny
+            }
+            prevNx = unx; prevNy = uny
+
+            // Row 0 = dorsal top (+upNormal), Row 1 = spine center, Row 2 = ventral belly (-upNormal)
+            for (r in 0..rows) {
+                val offset = (1f - r.toFloat()) * halfH
+                val vIdx = (r * (cols + 1) + c) * 2
+                verts[vIdx] = sx + unx * offset
+                verts[vIdx + 1] = sy + uny * offset
+            }
+        }
+
+        nc.drawBitmapMesh(bitmap, cols, rows, verts, 0, null, 0, paint)
     }
 
     /**
-     * Draws a smooth muscular 3-segment feline limb with tapered organic contours and rounded paw.
+     * Smoothly skins the straight horizontal real spotted tail bitmap along the 4-point cubic
+     * Bezier tail curve (`tail0 -> tail1 -> tail2 -> tail3`) using parallel-transport normals
+     * so there is ZERO twisting even on dramatic S-curves!
      */
-    private fun DrawScope.drawArticulatedLeg(
-        path: Path,
+    private fun drawDeformedTailMesh(
+        nc: android.graphics.Canvas,
+        bitmap: Bitmap,
+        verts: FloatArray,
+        paint: Paint,
+        p0x: Float, p0y: Float,
+        p1x: Float, p1y: Float,
+        p2x: Float, p2y: Float,
+        p3x: Float, p3y: Float,
+        halfHeightPx: Float
+    ) {
+        val cols = LeopardVectorRig.TAIL_COLS
+        val rows = LeopardVectorRig.TAIL_ROWS
+        var prevNx = 0f
+        var prevNy = -1f
+
+        for (c in 0..cols) {
+            val t = c.toFloat() / cols.toFloat()
+            val mt = 1f - t
+            val sx = mt * mt * mt * p0x + 3f * mt * mt * t * p1x + 3f * mt * t * t * p2x + t * t * t * p3x
+            val sy = mt * mt * mt * p0y + 3f * mt * mt * t * p1y + 3f * mt * t * t * p2y + t * t * t * p3y
+
+            val dx = 3f * mt * mt * (p1x - p0x) + 6f * mt * t * (p2x - p1x) + 3f * t * t * (p3x - p2x)
+            val dy = 3f * mt * mt * (p1y - p0y) + 6f * mt * t * (p2y - p1y) + 3f * t * t * (p3y - p2y)
+            val len = max(0.001f, hypot(dx, dy))
+
+            var unx = dy / len
+            var uny = -dx / len
+            if (c == 0) {
+                if (uny > 0f) { unx = -unx; uny = -uny }
+            } else if (unx * prevNx + uny * prevNy < 0f) {
+                unx = -unx; uny = -uny
+            }
+            prevNx = unx; prevNy = uny
+
+            for (r in 0..rows) {
+                val offset = (1f - r.toFloat()) * halfHeightPx
+                val vIdx = (r * (cols + 1) + c) * 2
+                verts[vIdx] = sx + unx * offset
+                verts[vIdx + 1] = sy + uny * offset
+            }
+        }
+
+        nc.drawBitmapMesh(bitmap, cols, rows, verts, 0, null, 0, paint)
+    }
+
+    /**
+     * Smoothly skins a complete real vertical furry leopard leg bitmap (`hip/shoulder` at top `v=0`
+     * down to `padded paw` at bottom `v=1`) along a smooth cubic curve through `j0 -> j1 -> j2 -> j3`,
+     * keeping the paw cleanly right-facing and guaranteeing zero mesh pinching or bowtie flips!
+     */
+    private fun drawDeformedLegMesh(
+        nc: android.graphics.Canvas,
+        bitmap: Bitmap,
+        verts: FloatArray,
+        paint: Paint,
         j0x: Float, j0y: Float,
         j1x: Float, j1y: Float,
         j2x: Float, j2y: Float,
         j3x: Float, j3y: Float,
-        r0: Float, r1: Float, r2: Float, r3: Float,
-        fillColor: Color,
-        strokeColor: Color,
-        strokeW: Float,
-        u: Float
+        halfWidthPx: Float
     ) {
-        val (n0x, n0y) = leftNormal(j0x, j0y, j1x, j1y)
-        val (n1x, n1y) = leftNormal(j0x, j0y, j2x, j2y)
-        val (n2x, n2y) = leftNormal(j1x, j1y, j3x, j3y)
-        val (n3x, n3y) = leftNormal(j2x, j2y, j3x, j3y)
+        val cols = LeopardVectorRig.LEG_COLS
+        val rows = LeopardVectorRig.LEG_ROWS
 
-        // Forward toe protrusion for unmistakable padded feline paw silhouette
-        val pawToeX = j3x + 2.7f * u
-        val pawToeY = j3y + 0.35f * u
+        // Smooth cubic Bezier centerline passing organically through hip -> knee -> hock -> paw
+        // (Slightly pulling control handles toward j1 & j2 keeps anatomical thigh/hock angles crisp!)
+        val c1x = j1x * 1.12f - j0x * 0.12f
+        val c1y = j1y * 1.06f - j0y * 0.06f
+        val c2x = j2x * 1.10f - j3x * 0.10f
+        val c2y = j2y * 1.04f - j3y * 0.04f
 
-        path.reset()
-        path.moveTo(j0x + n0x * r0, j0y + n0y * r0)
-        path.quadraticTo(
-            lerp(j0x + n0x * r0, j1x + n1x * r1, 0.55f),
-            lerp(j0y + n0y * r0, j1y + n1y * r1, 0.55f),
-            j1x + n1x * r1,
-            j1y + n1y * r1
-        )
-        path.quadraticTo(
-            lerp(j1x + n1x * r1, j2x + n2x * r2, 0.55f),
-            lerp(j1y + n1y * r1, j2y + n2y * r2, 0.55f),
-            j2x + n2x * r2,
-            j2y + n2y * r2
-        )
-        path.lineTo(j3x + n3x * r3, j3y + n3y * r3)
+        var prevRx = 1f
+        var prevRy = 0f
 
-        // Rounded feline paw pad curving slightly forward (+X)
-        path.cubicTo(
-            pawToeX + 1.1f * u, j3y - 1.2f * u,
-            pawToeX + 1.2f * u, pawToeY + 1.6f * u,
-            j3x - 0.8f * u, j3y + 1.5f * u
-        )
-        path.lineTo(j3x - n3x * r3, j3y - n3y * r3)
-
-        path.lineTo(j2x - n2x * r2, j2y - n2y * r2)
-        path.quadraticTo(
-            lerp(j2x - n2x * r2, j1x - n1x * r1, 0.55f),
-            lerp(j2y - n2y * r2, j1y - n1y * r1, 0.55f),
-            j1x - n1x * r1,
-            j1y - n1y * r1
-        )
-        path.quadraticTo(
-            lerp(j1x - n1x * r1, j0x - n0x * r0, 0.55f),
-            lerp(j1y - n1y * r1, j0y - n0y * r0, 0.55f),
-            j0x - n0x * r0,
-            j0y - n0y * r0
-        )
-        path.close()
-
-        drawPath(path = path, color = fillColor, style = Fill)
-        drawPath(
-            path = path,
-            color = strokeColor,
-            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-    }
-
-    /**
-     * Draws the long, flowing, tapered Persian leopard tail using pre-allocated rail arrays
-     * in [rig] (zero per-frame heap allocations).
-     */
-    private fun DrawScope.drawTaperedTail(
-        pose: MutableLeopardPose,
-        rig: LeopardVectorRig,
-        anchorX: Float,
-        groundY: Float,
-        u: Float,
-        fillColor: Color,
-        strokeColor: Color,
-        tipAccentColor: Color,
-        strokeW: Float
-    ) {
-        val p0x = anchorX + pose.tail0X * u; val p0y = groundY + pose.tail0Y * u
-        val p1x = anchorX + pose.tail1X * u; val p1y = groundY + pose.tail1Y * u
-        val p2x = anchorX + pose.tail2X * u; val p2y = groundY + pose.tail2Y * u
-        val p3x = anchorX + pose.tail3X * u; val p3y = groundY + pose.tail3Y * u
-
-        val steps = LeopardVectorRig.TAIL_STEPS
-        val topX = rig.tailTopX
-        val topY = rig.tailTopY
-        val botX = rig.tailBotX
-        val botY = rig.tailBotY
-
-        for (i in 0..steps) {
-            val t = i.toFloat() / steps.toFloat()
+        for (r in 0..rows) {
+            val t = r.toFloat() / rows.toFloat()
             val mt = 1f - t
-            val cx = mt * mt * mt * p0x + 3f * mt * mt * t * p1x + 3f * mt * t * t * p2x + t * t * t * p3x
-            val cy = mt * mt * mt * p0y + 3f * mt * mt * t * p1y + 3f * mt * t * t * p2y + t * t * t * p3y
+            val sx = mt * mt * mt * j0x + 3f * mt * mt * t * c1x + 3f * mt * t * t * c2x + t * t * t * j3x
+            val sy = mt * mt * mt * j0y + 3f * mt * mt * t * c1y + 3f * mt * t * t * c2y + t * t * t * j3y
 
-            // Analytical cubic Bezier derivative for exact normal along the tail
-            val dx = 3f * mt * mt * (p1x - p0x) + 6f * mt * t * (p2x - p1x) + 3f * t * t * (p3x - p2x)
-            val dy = 3f * mt * mt * (p1y - p0y) + 6f * mt * t * (p2y - p1y) + 3f * t * t * (p3y - p2y)
+            val dx = 3f * mt * mt * (c1x - j0x) + 6f * mt * t * (c2x - c1x) + 3f * t * t * (j3x - c2x)
+            val dy = 3f * mt * mt * (c1y - j0y) + 6f * mt * t * (c2y - c1y) + 3f * t * t * (j3y - c2y)
             val len = max(0.001f, hypot(dx, dy))
-            val nx = -dy / len
-            val ny = dx / len
 
-            // Persian leopard tail: plush at base, softly tapered, slightly full near the tip
-            val halfW = (2.25f - t * 0.72f + sin(t * PI.toFloat()) * 0.25f) * u
-            topX[i] = cx + nx * halfW
-            topY[i] = cy + ny * halfW
-            botX[i] = cx - nx * halfW
-            botY[i] = cy - ny * halfW
-        }
-
-        val path = rig.tailPath
-        path.reset()
-        path.moveTo(topX[0], topY[0])
-        for (i in 1..steps) {
-            path.lineTo(topX[i], topY[i])
-        }
-        // Rounded plush tail tip
-        path.quadraticTo(
-            p3x + (topX[steps] - topX[steps - 1]) * 0.9f,
-            p3y + (topY[steps] - topY[steps - 1]) * 0.9f,
-            botX[steps],
-            botY[steps]
-        )
-        for (i in steps - 1 downTo 0) {
-            path.lineTo(botX[i], botY[i])
-        }
-        path.close()
-
-        drawPath(path = path, color = fillColor, style = Fill)
-        drawPath(
-            path = path,
-            color = strokeColor,
-            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
-
-        // Characteristic Persian leopard dark tail rings & tip accent
-        for (ring in 1..3) {
-            val idx = (steps * (0.45f + ring * 0.16f)).toInt().coerceIn(2, steps - 1)
-            val rx = (topX[idx] + botX[idx]) * 0.5f
-            val ry = (topY[idx] + botY[idx]) * 0.5f
-            drawCircle(
-                color = tipAccentColor,
-                radius = (1.15f - ring * 0.10f) * u,
-                center = Offset(rx, ry)
-            )
-        }
-    }
-
-    /**
-     * Draws the signature Persian leopard rosettes anchored parametrically along the spine
-     * so every spot flows naturally as the spine curls, sits, or stretches into a full gallop.
-     */
-    private fun DrawScope.drawSpineRosettes(
-        pose: MutableLeopardPose,
-        anchorX: Float,
-        groundY: Float,
-        u: Float,
-        spotColor: Color,
-        strokeW: Float
-    ) {
-        val hx = anchorX + pose.hipX * u; val hy = groundY + pose.hipY * u
-        val wx = anchorX + pose.waistX * u; val wy = groundY + pose.waistY * u
-        val cx = anchorX + pose.chestX * u; val cy = groundY + pose.chestY * u
-
-        for (i in SPINE_ROSETTES.indices) {
-            val spec = SPINE_ROSETTES[i]
-            val t = spec[0]
-            val latU = spec[1] * pose.torsoDepthScale
-            val r = spec[2] * u
-
-            val mt = 1f - t
-            val sx = mt * mt * hx + 2f * mt * t * wx + t * t * cx
-            val sy = mt * mt * hy + 2f * mt * t * wy + t * t * cy
-            val tx = 2f * mt * (wx - hx) + 2f * t * (cx - wx)
-            val ty = 2f * mt * (wy - hy) + 2f * t * (cy - wy)
-            val len = max(0.001f, hypot(tx, ty))
-            // Upward perpendicular normal
-            var nx = ty / len
-            var ny = -tx / len
-            if (ny > 0f) {
-                nx = -nx
-                ny = -ny
+            // Rightward perpendicular normal (+X when leg goes downward +Y) so facing-right paw stays right!
+            var rx = dy / len
+            var ry = -dx / len
+            if (r == 0) {
+                if (rx < 0f) { rx = -rx; ry = -ry }
+            } else if (rx * prevRx + ry * prevRy < 0f) {
+                rx = -rx; ry = -ry
             }
+            // Gently stabilize standing/running bottom paw rows toward ground plane (skip when outstretched horizontally in sleep)
+            if (t > 0.84f && dy > kotlin.math.abs(dx) * 0.45f) {
+                val pawBlend = ((t - 0.84f) / 0.16f) * 0.40f
+                val bx = rx * (1f - pawBlend) + 1f * pawBlend
+                val by = ry * (1f - pawBlend)
+                val bLen = max(0.001f, hypot(bx, by))
+                rx = bx / bLen
+                ry = by / bLen
+            }
+            prevRx = rx; prevRy = ry
 
-            val rx = sx + nx * latU * u
-            val ry = sy + ny * latU * u
-
-            // Authentic leopard rosette: open broken ring + soft inner dot
-            drawArc(
-                color = spotColor,
-                startAngle = (i * 53f) % 360f,
-                sweepAngle = 250f,
-                useCenter = false,
-                topLeft = Offset(rx - r, ry - r * 0.85f),
-                size = Size(r * 2f, r * 1.7f),
-                style = Stroke(width = strokeW, cap = StrokeCap.Round)
-            )
-            if (i % 2 == 0) {
-                drawCircle(
-                    color = spotColor.copy(alpha = spotColor.alpha * 0.55f),
-                    radius = r * 0.34f,
-                    center = Offset(rx, ry)
-                )
+            // Col 0 = left/back of leg (-rx), Col 1 = center, Col 2 = right/front of leg (+rx)
+            for (c in 0..cols) {
+                val offset = (c.toFloat() - 1f) * halfWidthPx
+                val vIdx = (r * (cols + 1) + c) * 2
+                verts[vIdx] = sx + rx * offset
+                verts[vIdx + 1] = sy + ry * offset
             }
         }
-    }
 
-    /**
-     * Draws the iconic sculpted big-cat head (broad cranium, distinct muzzle bridge,
-     * rounded Persian leopard ears, smooth opening/closing eye, nose, and whiskers).
-     */
-    private fun DrawScope.drawLeopardHead(
-        pose: MutableLeopardPose,
-        rig: LeopardVectorRig,
-        anchorX: Float,
-        groundY: Float,
-        u: Float,
-        fillColor: Color,
-        strokeColor: Color,
-        surfaceColor: Color,
-        strokeW: Float
-    ) {
-        val hx = anchorX + pose.headX * u
-        val hy = groundY + pose.headY * u
-        val earFlat = pose.earFlatten01
-
-        rotate(degrees = pose.headAngleDeg, pivot = Offset(hx, hy)) {
-            // 1. Far rounded feline ear (behind crown)
-            val earPath = rig.earPath
-            val farEarTilt = earFlat * 2.2f * u
-            earPath.reset()
-            earPath.moveTo(hx - 0.5f * u, hy - 4.4f * u)
-            earPath.quadraticTo(
-                hx + 1.2f * u - farEarTilt, hy - 8.8f * u + earFlat * 1.5f * u,
-                hx + 3.2f * u - farEarTilt * 0.4f, hy - 4.5f * u
-            )
-            earPath.close()
-            drawPath(path = earPath, color = fillColor, style = Fill)
-            drawPath(
-                path = earPath,
-                color = strokeColor.copy(alpha = 0.78f),
-                style = Stroke(width = strokeW * 0.88f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-
-            // 2. Sculpted big-cat skull & strong square leopard muzzle
-            val headPath = rig.headPath
-            headPath.reset()
-            headPath.moveTo(hx - 6.8f * u, hy - 2.0f * u) // back of skull / neck junction
-            headPath.cubicTo(
-                hx - 5.5f * u, hy - 6.4f * u,
-                hx + 0.5f * u, hy - 6.6f * u,
-                hx + 4.4f * u, hy - 3.6f * u // brow ridge
-            )
-            headPath.lineTo(hx + 9.2f * u, hy - 1.6f * u) // strong feline nose bridge
-            headPath.quadraticTo(
-                hx + 10.6f * u, hy + 0.1f * u,
-                hx + 9.4f * u, hy + 2.3f * u // square leopard snout front
-            )
-            headPath.quadraticTo(
-                hx + 7.4f * u, hy + 3.8f * u,
-                hx + 3.6f * u, hy + 3.6f * u // lower jaw / chin
-            )
-            headPath.cubicTo(
-                hx - 0.8f * u, hy + 4.4f * u,
-                hx - 5.6f * u, hy + 3.4f * u,
-                hx - 6.8f * u, hy - 2.0f * u
-            )
-            headPath.close()
-
-            drawPath(path = headPath, color = fillColor, style = Fill)
-            drawPath(
-                path = headPath,
-                color = strokeColor,
-                style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-
-            // 3. Near rounded feline ear (flattens back sleekly when sprinting!)
-            val nearEarBack = earFlat * 2.8f * u
-            earPath.reset()
-            earPath.moveTo(hx - 4.4f * u, hy - 4.2f * u)
-            earPath.quadraticTo(
-                hx - 3.6f * u - nearEarBack, hy - 9.4f * u + earFlat * 1.9f * u,
-                hx - 0.6f * u - nearEarBack * 0.35f, hy - 5.0f * u
-            )
-            earPath.close()
-            drawPath(path = earPath, color = fillColor, style = Fill)
-            drawPath(
-                path = earPath,
-                color = strokeColor,
-                style = Stroke(width = strokeW * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-
-            // 4. Feline nose pad
-            drawCircle(
-                color = strokeColor,
-                radius = 1.15f * u,
-                center = Offset(hx + 9.4f * u, hy - 0.8f * u)
-            )
-
-            // 5. Expressive eye (smoothly transitions from peaceful closed sleeping arc to alert feline eye)
-            val eyeX = hx + 3.5f * u
-            val eyeY = hy - 1.5f * u
-            val eyeOpen = pose.eyeOpen01.coerceIn(0f, 1f)
-            if (eyeOpen < 0.22f) {
-                val eyePath = rig.eyePath
-                eyePath.reset()
-                eyePath.moveTo(eyeX - 1.45f * u, eyeY)
-                eyePath.quadraticTo(eyeX, eyeY + 1.1f * u, eyeX + 1.45f * u, eyeY - 0.1f * u)
-                drawPath(
-                    path = eyePath,
-                    color = strokeColor,
-                    style = Stroke(width = strokeW * 0.80f, cap = StrokeCap.Round)
-                )
-            } else {
-                val eyeH = (1.35f * eyeOpen).coerceAtLeast(0.45f) * u
-                drawOval(
-                    color = strokeColor,
-                    topLeft = Offset(eyeX - 1.35f * u, eyeY - eyeH * 0.65f),
-                    size = Size(2.7f * u, eyeH * 1.3f)
-                )
-                // Crisp glint inside alert eye
-                if (eyeOpen > 0.55f) {
-                    drawCircle(
-                        color = surfaceColor,
-                        radius = 0.42f * u,
-                        center = Offset(eyeX + 0.45f * u, eyeY - 0.25f * u)
-                    )
-                }
-            }
-
-            // 6. Subtle cheek & muzzle whiskers
-            val whiskerColor = strokeColor.copy(alpha = 0.42f)
-            drawLine(
-                color = whiskerColor,
-                start = Offset(hx + 7.2f * u, hy + 1.1f * u),
-                end = Offset(hx + 11.4f * u, hy + 1.8f * u),
-                strokeWidth = strokeW * 0.48f,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = whiskerColor,
-                start = Offset(hx + 6.9f * u, hy + 2.0f * u),
-                end = Offset(hx + 10.6f * u, hy + 3.4f * u),
-                strokeWidth = strokeW * 0.45f,
-                cap = StrokeCap.Round
-            )
-        }
+        nc.drawBitmapMesh(bitmap, cols, rows, verts, 0, null, 0, paint)
     }
 
     /** Natural subtle blink (~160ms every 4.6 seconds while sitting alertly). */
@@ -1244,40 +964,6 @@ internal object LeopardSkeletonRenderer {
             else -> ((cycle - 4.50f) / 0.10f).coerceIn(0f, 1f)
         }
     }
-
-    private fun upNormal(x1: Float, y1: Float, x2: Float, y2: Float): Pair<Float, Float> {
-        val dx = x2 - x1
-        val dy = y2 - y1
-        val len = max(0.001f, hypot(dx, dy))
-        var nx = dy / len
-        var ny = -dx / len
-        // Ensure normal consistently points UP (-Y in Canvas space)
-        if (ny > 0f) {
-            nx = -nx
-            ny = -ny
-        }
-        return nx to ny
-    }
-
-    private fun leftNormal(x1: Float, y1: Float, x2: Float, y2: Float): Pair<Float, Float> {
-        val dx = x2 - x1
-        val dy = y2 - y1
-        val len = max(0.001f, hypot(dx, dy))
-        return (-dy / len) to (dx / len)
-    }
-
-    private fun blendColor(bg: Color, fg: Color, fraction: Float): Color {
-        val f = fraction.coerceIn(0f, 1f)
-        val inv = 1f - f
-        return Color(
-            red = bg.red * inv + fg.red * f,
-            green = bg.green * inv + fg.green * f,
-            blue = bg.blue * inv + fg.blue * f,
-            alpha = 1f
-        )
-    }
-
-    private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
     private fun smootherStep01(x: Float): Float {
         val c = min(1f, max(0f, x))
