@@ -16,26 +16,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.model.VpnState
 import com.example.ui.i18n.AppStrings
 import com.example.util.MoonPhaseCalculator
@@ -45,7 +36,6 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 const val LEOPARD_RUNNING_FRAMES = 30
@@ -266,12 +256,12 @@ fun stepLeopardMotion(
     if (activeRunWeight > 0.001f || brakingSec > 0f) {
         val phaseMul = when {
             from == LeopardMood.SITTING && to == LeopardMood.RUNNING -> {
-                // Hold launch pose 0 while standing & coiling, then smoothly ignite gallop stride
-                smoothStep(((progress - 0.72f) / 0.28f).coerceIn(0f, 1f))
+                // Smoothly accelerate stride cadence as leopard uncoils from crouch into full sprint
+                smoothStep(((progress - 0.35f) / 0.65f).coerceIn(0f, 1f))
             }
             from == LeopardMood.RUNNING && to == LeopardMood.SITTING -> {
-                // Gently bring gallop stride to rest before handing off into braking/standing keyframes
-                (1f - smoothStep((progress / 0.30f).coerceIn(0f, 1f))).coerceAtLeast(0f)
+                // Gently bring gallop stride to a soft decelerating halt as leopard transitions into crouch & sit
+                (1f - smoothStep((progress / 0.55f).coerceIn(0f, 1f))).coerceAtLeast(0f)
             }
             else -> 1f
         }
@@ -347,10 +337,9 @@ private class LeopardStageDriver(
     var curA: Float = initialColor.alpha
 
     // Cached objects to guarantee zero GC allocations per frame inside Canvas.onDraw
+    val vectorRig = LeopardVectorRig()
     val zPath = Path()
     val moonLitPath = Path()
-    var cachedColorArgb: Int = initialColor.toArgb()
-    var cachedColorFilter: ColorFilter = ColorFilter.tint(initialColor)
     var cachedGroundWidth: Float = -1f
     var cachedGroundColorArgb: Int = 0
     var cachedGroundBrush: Brush? = null
@@ -388,15 +377,6 @@ private class LeopardStageDriver(
         alpha = curA.coerceIn(0f, 1f)
     )
 
-    fun colorFilterFor(color: Color): ColorFilter {
-        val argb = color.toArgb()
-        if (argb != cachedColorArgb) {
-            cachedColorArgb = argb
-            cachedColorFilter = ColorFilter.tint(color)
-        }
-        return cachedColorFilter
-    }
-
     fun groundBrushFor(width: Float, color: Color): Brush {
         val argb = color.toArgb()
         val existing = cachedGroundBrush
@@ -419,14 +399,6 @@ private class LeopardStageDriver(
     }
 }
 
-private class LeopardBitmaps(
-    val sleep: ImageBitmap,
-    val sit: ImageBitmap,
-    val sleepToSit: Array<ImageBitmap>, // 4 intermediate frames: sleep -> s2s_1..4 -> sit
-    val sitToRun: Array<ImageBitmap>,   // 4 intermediate frames: sit -> s2r_1..4 -> run_1
-    val run: Array<ImageBitmap>
-)
-
 @Composable
 fun PalangLeopardStage(
     isInternetAvailable: Boolean,
@@ -439,6 +411,7 @@ fun PalangLeopardStage(
 ) {
     val desiredMood = resolveLeopardMood(isInternetAvailable, vpnState)
     val targetRunRate = leopardCyclesPerSecondForPing(pingMs)
+    val surfaceColor = MaterialTheme.colorScheme.surface
     val targetLineColor = when (desiredMood) {
         LeopardMood.SLEEPING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
         LeopardMood.SITTING -> MaterialTheme.colorScheme.secondary
@@ -448,39 +421,6 @@ fun PalangLeopardStage(
         LeopardMood.SLEEPING -> strings.leopardSleeping
         LeopardMood.SITTING -> strings.leopardSitting
         LeopardMood.RUNNING -> strings.leopardRunning
-    }
-
-    // Decode all 20 transparent line-art bitmaps ONCE per composition (zero per-frame lookup)
-    val res = LocalContext.current.resources
-    val bitmaps = remember(res) {
-        LeopardBitmaps(
-            sleep = ImageBitmap.imageResource(res, R.drawable.img_leopard_sleep),
-            sit = ImageBitmap.imageResource(res, R.drawable.img_leopard_sit),
-            sleepToSit = arrayOf(
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2s_1),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2s_2),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2s_3),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2s_4)
-            ),
-            sitToRun = arrayOf(
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2r_1),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2r_2),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2r_3),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_s2r_4)
-            ),
-            run = arrayOf(
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_1),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_2),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_3),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_4),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_5),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_6),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_7),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_8),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_9),
-                ImageBitmap.imageResource(res, R.drawable.img_leopard_run_10)
-            )
-        )
     }
 
     val driver = remember {
@@ -526,7 +466,6 @@ fun PalangLeopardStage(
 
         val m = driver.motion
         val lineColor = driver.currentColor()
-        val colorFilter = driver.colorFilterFor(lineColor)
         val u = minOf(size.width / 260f, size.height / 96f)
         val groundY = size.height - 9.5f * u
         val fineStroke = (1.55f * u).coerceIn(1.7f, 3.6f)
@@ -535,10 +474,9 @@ fun PalangLeopardStage(
         val sitW = m.sitWeight
         val runW = m.runWeight
         val speedIntensity = ((m.smoothRunRate - 0.95f) / (2.65f - 0.95f)).coerceIn(0f, 1f)
-        val breath = sin(m.idlePhaseRad) * 0.5f + 0.5f
 
         // Leopard shifts slightly left of center when sprinting so it actively chases the Sun/Moon ahead
-        val leopardCenterX = size.width * lerpF(0.45f, 0.39f, runW)
+        val leopardCenterX = size.width * lerpF(0.45f, 0.41f, runW)
 
         // 1. Celestial Body Ahead on Right: Sun (Light Mode) or Real Astronomical Moon (Dark Mode)
         val celestialR = (11.2f * u).coerceIn(10f, 22f)
@@ -688,296 +626,20 @@ fun PalangLeopardStage(
             }
         }
 
-        // 6. Leopard Posture Rendering — True Slow 6-Keyframe Multi-Pose Transitions!
-        val from = m.fromMood
-        val to = m.toMood
-        val poseIdx = floor(m.gallopPhase01 * RUN_POSE_COUNT).toInt().coerceIn(0, RUN_POSE_COUNT - 1)
-
-        if (from != to && m.transitionProgress < 1f) {
-            val easedP = smootherStep(m.transitionProgress)
-            when {
-                from == LeopardMood.SLEEPING && to == LeopardMood.SITTING -> {
-                    drawSleepSitTransition(
-                        bitmaps = bitmaps,
-                        progress01 = easedP, // 0 = sleep -> 1 = sit
-                        anchorX = leopardCenterX,
-                        groundY = groundY,
-                        u = u,
-                        colorFilter = colorFilter
-                    )
-                }
-                from == LeopardMood.SITTING && to == LeopardMood.SLEEPING -> {
-                    drawSleepSitTransition(
-                        bitmaps = bitmaps,
-                        progress01 = 1f - easedP, // 1 = sit -> 0 = sleep
-                        anchorX = leopardCenterX,
-                        groundY = groundY,
-                        u = u,
-                        colorFilter = colorFilter
-                    )
-                }
-                from == LeopardMood.SITTING && to == LeopardMood.RUNNING -> {
-                    drawSitRunTransition(
-                        bitmaps = bitmaps,
-                        runBitmap = bitmaps.run[poseIdx],
-                        progress01 = easedP, // 0 = sit -> 1 = run
-                        anchorX = leopardCenterX,
-                        groundY = groundY,
-                        u = u,
-                        colorFilter = colorFilter
-                    )
-                }
-                from == LeopardMood.RUNNING && to == LeopardMood.SITTING -> {
-                    drawSitRunTransition(
-                        bitmaps = bitmaps,
-                        runBitmap = bitmaps.run[poseIdx],
-                        progress01 = 1f - easedP, // 1 = run -> 0 = sit
-                        anchorX = leopardCenterX,
-                        groundY = groundY,
-                        u = u,
-                        colorFilter = colorFilter
-                    )
-                }
-            }
-        } else {
-            // Settled steady-state posture (zero crossfade overhead!)
-            when (to) {
-                LeopardMood.SLEEPING -> {
-                    drawLeopardSprite(
-                        bitmap = bitmaps.sleep,
-                        targetHeightPx = 72f * u,
-                        anchorX = leopardCenterX,
-                        anchorBottomY = groundY + 1.0f * u,
-                        shiftX = 0f,
-                        shiftY = 0f,
-                        scaleX = 1f - breath * 0.010f,
-                        scaleY = 1f + breath * 0.032f,
-                        rotDeg = 0f,
-                        alpha = 1f,
-                        colorFilter = colorFilter
-                    )
-                }
-                LeopardMood.SITTING -> {
-                    drawLeopardSprite(
-                        bitmap = bitmaps.sit,
-                        targetHeightPx = 82f * u,
-                        anchorX = leopardCenterX,
-                        anchorBottomY = groundY + 1.0f * u,
-                        shiftX = 0f,
-                        shiftY = 0f,
-                        scaleX = 1f,
-                        scaleY = 1f + breath * 0.016f,
-                        rotDeg = 0f,
-                        alpha = 1f,
-                        colorFilter = colorFilter
-                    )
-                }
-                LeopardMood.RUNNING -> {
-                    val surgeX = sin(gallopCycleAngle * 2f - 0.4f) * 1.6f * u
-                    drawLeopardSprite(
-                        bitmap = bitmaps.run[poseIdx],
-                        targetHeightPx = 86f * u,
-                        anchorX = leopardCenterX,
-                        anchorBottomY = groundY + 7.5f * u,
-                        shiftX = surgeX,
-                        shiftY = -runBuoyancyDp * u,
-                        scaleX = 1f,
-                        scaleY = 1f,
-                        rotDeg = 0f,
-                        alpha = 1f,
-                        colorFilter = colorFilter
-                    )
-                }
-            }
+        // 6. Unified Articulated Vector Persian Leopard (60/120fps continuous kinematics, zero sprite swaps!)
+        val pose = LeopardSkeletonRenderer.evaluatePose(m, driver.vectorRig)
+        with(LeopardSkeletonRenderer) {
+            drawLeopard(
+                pose = pose,
+                rig = driver.vectorRig,
+                anchorX = leopardCenterX,
+                groundY = groundY,
+                u = u,
+                lineColor = lineColor,
+                surfaceColor = surfaceColor,
+                isDark = driver.isDark
+            )
         }
-    }
-}
-
-/**
- * Smoothly interpolates the 6-keyframe `SLEEPING <-> SITTING` sequence:
- * 0: sleep -> 1: wake head lift -> 2: sphinx forepaws -> 3: half-risen -> 4: almost upright -> 5: sit.
- * Uses equal-brightness cosine crossfading ONLY between adjacent poses with gentle physical lift/settle.
- */
-private fun DrawScope.drawSleepSitTransition(
-    bitmaps: LeopardBitmaps,
-    progress01: Float,
-    anchorX: Float,
-    groundY: Float,
-    u: Float,
-    colorFilter: ColorFilter
-) {
-    val t = progress01.coerceIn(0f, 1f) * 5f
-    val idxA = floor(t).toInt().coerceIn(0, 4)
-    val idxB = idxA + 1
-    val localBlend = smoothStep((t - idxA).coerceIn(0f, 1f))
-    val halfPi = (PI * 0.5).toFloat()
-    val alphaA = cos(localBlend * halfPi)
-    val alphaB = sin(localBlend * halfPi)
-
-    fun frameBitmap(idx: Int): ImageBitmap = when (idx) {
-        0 -> bitmaps.sleep
-        1 -> bitmaps.sleepToSit[0]
-        2 -> bitmaps.sleepToSit[1]
-        3 -> bitmaps.sleepToSit[2]
-        4 -> bitmaps.sleepToSit[3]
-        else -> bitmaps.sit
-    }
-
-    fun frameHeightU(idx: Int): Float = when (idx) {
-        0 -> 72f
-        1 -> 74f
-        2 -> 77f
-        3 -> 79.5f
-        4 -> 81f
-        else -> 82f
-    }
-
-    if (alphaA > 0.01f) {
-        drawLeopardSprite(
-            bitmap = frameBitmap(idxA),
-            targetHeightPx = frameHeightU(idxA) * u,
-            anchorX = anchorX,
-            anchorBottomY = groundY + 1.0f * u,
-            shiftX = 0f,
-            shiftY = -localBlend * 1.4f * u,
-            scaleX = 1f - localBlend * 0.025f,
-            scaleY = 1f + localBlend * 0.03f,
-            rotDeg = -localBlend * 1.2f,
-            alpha = alphaA,
-            colorFilter = colorFilter
-        )
-    }
-    if (alphaB > 0.01f) {
-        val inv = 1f - localBlend
-        drawLeopardSprite(
-            bitmap = frameBitmap(idxB),
-            targetHeightPx = frameHeightU(idxB) * u,
-            anchorX = anchorX,
-            anchorBottomY = groundY + 1.0f * u,
-            shiftX = 0f,
-            shiftY = inv * 1.4f * u,
-            scaleX = 1f + inv * 0.025f,
-            scaleY = 1f - inv * 0.03f,
-            rotDeg = inv * 1.2f,
-            alpha = alphaB,
-            colorFilter = colorFilter
-        )
-    }
-}
-
-/**
- * Smoothly interpolates the 6-keyframe `SITTING <-> RUNNING` sequence:
- * 0: sit -> 1: lean forward -> 2: four-legged stand -> 3: coiled low crouch -> 4: launch push-off -> 5: gallop.
- * Equal-brightness cosine crossfade between adjacent keyframes keeps every line crisp and continuous.
- */
-private fun DrawScope.drawSitRunTransition(
-    bitmaps: LeopardBitmaps,
-    runBitmap: ImageBitmap,
-    progress01: Float,
-    anchorX: Float,
-    groundY: Float,
-    u: Float,
-    colorFilter: ColorFilter
-) {
-    val t = progress01.coerceIn(0f, 1f) * 5f
-    val idxA = floor(t).toInt().coerceIn(0, 4)
-    val idxB = idxA + 1
-    val localBlend = smoothStep((t - idxA).coerceIn(0f, 1f))
-    val halfPi = (PI * 0.5).toFloat()
-    val alphaA = cos(localBlend * halfPi)
-    val alphaB = sin(localBlend * halfPi)
-
-    fun frameBitmap(idx: Int): ImageBitmap = when (idx) {
-        0 -> bitmaps.sit
-        1 -> bitmaps.sitToRun[0]
-        2 -> bitmaps.sitToRun[1]
-        3 -> bitmaps.sitToRun[2]
-        4 -> bitmaps.sitToRun[3]
-        else -> runBitmap
-    }
-
-    fun frameHeightU(idx: Int): Float = when (idx) {
-        0 -> 82f
-        1 -> 82f
-        2 -> 80f
-        3 -> 74f
-        4 -> 78f
-        else -> 86f
-    }
-
-    fun frameBottomOffsetU(idx: Int): Float = when (idx) {
-        0, 1, 2 -> 1.0f
-        3 -> 1.5f
-        4 -> 4.2f
-        else -> 7.5f
-    }
-
-    if (alphaA > 0.01f) {
-        drawLeopardSprite(
-            bitmap = frameBitmap(idxA),
-            targetHeightPx = frameHeightU(idxA) * u,
-            anchorX = anchorX,
-            anchorBottomY = groundY + frameBottomOffsetU(idxA) * u,
-            shiftX = localBlend * 1.8f * u,
-            shiftY = 0f,
-            scaleX = 1f + localBlend * 0.025f,
-            scaleY = 1f - localBlend * 0.02f,
-            rotDeg = localBlend * 1.4f,
-            alpha = alphaA,
-            colorFilter = colorFilter
-        )
-    }
-    if (alphaB > 0.01f) {
-        val inv = 1f - localBlend
-        drawLeopardSprite(
-            bitmap = frameBitmap(idxB),
-            targetHeightPx = frameHeightU(idxB) * u,
-            anchorX = anchorX,
-            anchorBottomY = groundY + frameBottomOffsetU(idxB) * u,
-            shiftX = -inv * 1.8f * u,
-            shiftY = 0f,
-            scaleX = 1f - inv * 0.025f,
-            scaleY = 1f + inv * 0.02f,
-            rotDeg = -inv * 1.4f,
-            alpha = alphaB,
-            colorFilter = colorFilter
-        )
-    }
-}
-
-private fun DrawScope.drawLeopardSprite(
-    bitmap: ImageBitmap,
-    targetHeightPx: Float,
-    anchorX: Float,
-    anchorBottomY: Float,
-    shiftX: Float,
-    shiftY: Float,
-    scaleX: Float,
-    scaleY: Float,
-    rotDeg: Float,
-    alpha: Float,
-    colorFilter: ColorFilter
-) {
-    val bmpH = bitmap.height.coerceAtLeast(1).toFloat()
-    val bmpW = bitmap.width.coerceAtLeast(1).toFloat()
-    val dstH = targetHeightPx.roundToInt().coerceAtLeast(1)
-    val dstW = (targetHeightPx * (bmpW / bmpH)).roundToInt().coerceAtLeast(1)
-    val left = (anchorX - dstW * 0.5f).roundToInt()
-    val top = (anchorBottomY - dstH).roundToInt()
-
-    withTransform({
-        translate(left = shiftX, top = shiftY)
-        rotate(degrees = rotDeg, pivot = Offset(anchorX, anchorBottomY))
-        scale(scaleX = scaleX, scaleY = scaleY, pivot = Offset(anchorX, anchorBottomY))
-    }) {
-        drawImage(
-            image = bitmap,
-            dstOffset = IntOffset(left, top),
-            dstSize = IntSize(dstW, dstH),
-            alpha = alpha.coerceIn(0f, 1f),
-            colorFilter = colorFilter,
-            filterQuality = FilterQuality.Medium
-        )
     }
 }
 

@@ -1263,7 +1263,97 @@ class AmirEngineTest {
         )
         assertEquals(listOf("fast", "slow", "idle", "fail"), sorted.map { it.id })
     }
+
+    @Test
+    fun `leopardSkeletonRenderer produces continuous finite poses with zero jumps across all four transitions`() {
+        val rig = com.example.ui.components.LeopardVectorRig()
+        var motion = com.example.ui.components.LeopardMotionState(
+            fromMood = com.example.ui.components.LeopardMood.SLEEPING,
+            toMood = com.example.ui.components.LeopardMood.SLEEPING,
+            transitionProgress = 1f
+        )
+
+        fun assertPoseValidAndSmooth(
+            prev: com.example.ui.components.MutableLeopardPose?,
+            cur: com.example.ui.components.MutableLeopardPose,
+            maxStepDeltaU: Float,
+            label: String
+        ) {
+            val coords = floatArrayOf(
+                cur.hipX, cur.hipY, cur.waistX, cur.waistY, cur.chestX, cur.chestY,
+                cur.neckX, cur.neckY, cur.headX, cur.headY, cur.headAngleDeg,
+                cur.tail0X, cur.tail0Y, cur.tail1X, cur.tail1Y, cur.tail2X, cur.tail2Y, cur.tail3X, cur.tail3Y,
+                cur.nearHindPawX, cur.nearHindPawY, cur.farHindPawX, cur.farHindPawY,
+                cur.nearForePawX, cur.nearForePawY, cur.farForePawX, cur.farForePawY
+            )
+            for (v in coords) {
+                assertTrue("$label produced non-finite coordinate: $v", v.isFinite())
+            }
+            assertTrue("$label eyeOpen01 out of [0,1]: ${cur.eyeOpen01}", cur.eyeOpen01 in 0f..1f)
+            // Paws must never clip below ground (y = 0, negative is up)
+            assertTrue("$label nearHindPaw clipped ground: ${cur.nearHindPawY}", cur.nearHindPawY <= -1.3f)
+            assertTrue("$label farHindPaw clipped ground: ${cur.farHindPawY}", cur.farHindPawY <= -1.3f)
+            assertTrue("$label nearForePaw clipped ground: ${cur.nearForePawY}", cur.nearForePawY <= -1.3f)
+            assertTrue("$label farForePaw clipped ground: ${cur.farForePawY}", cur.farForePawY <= -1.3f)
+
+            if (prev != null) {
+                val headDelta = kotlin.math.hypot(cur.headX - prev.headX, cur.headY - prev.headY)
+                val hipDelta = kotlin.math.hypot(cur.hipX - prev.hipX, cur.hipY - prev.hipY)
+                assertTrue(
+                    "$label head jumped too far in 16ms frame: $headDelta > $maxStepDeltaU",
+                    headDelta <= maxStepDeltaU
+                )
+                assertTrue(
+                    "$label hip jumped too far in 16ms frame: $hipDelta > $maxStepDeltaU",
+                    hipDelta <= maxStepDeltaU
+                )
+            }
+        }
+
+        val prevSnapshot = com.example.ui.components.MutableLeopardPose()
+        var hasPrev = false
+
+        fun runPhase(desired: com.example.ui.components.LeopardMood, frames: Int, maxDelta: Float, label: String) {
+            repeat(frames) {
+                motion = com.example.ui.components.stepLeopardMotion(
+                    state = motion,
+                    desiredMood = desired,
+                    targetRunRate = 1.85f,
+                    dtSec = 0.016f
+                )
+                val pose = com.example.ui.components.LeopardSkeletonRenderer.evaluatePose(motion, rig)
+                assertPoseValidAndSmooth(if (hasPrev) prevSnapshot else null, pose, maxDelta, label)
+                prevSnapshot.copyFrom(pose)
+                hasPrev = true
+            }
+        }
+
+        // 1. Sleeping -> Sitting (slow 1.35s wake-up)
+        val initialSleep = com.example.ui.components.LeopardSkeletonRenderer.evaluatePose(motion, rig)
+        assertEquals(0f, initialSleep.eyeOpen01, 0.001f)
+        runPhase(com.example.ui.components.LeopardMood.SITTING, 100, 1.8f, "SLEEP->SIT")
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, motion.toMood)
+        assertFalse(motion.isTransitioning)
+        assertTrue("Seated head should be much higher than sleeping head", prevSnapshot.headY < -35f)
+
+        // 2. Sitting -> Running (slow 1.18s crouch & spring launch + 1s steady gallop)
+        runPhase(com.example.ui.components.LeopardMood.RUNNING, 140, 3.2f, "SIT->RUN")
+        assertEquals(com.example.ui.components.LeopardMood.RUNNING, motion.toMood)
+        assertFalse(motion.isTransitioning)
+
+        // 3. Running -> Sitting (stride-aware braking + slow 1.25s settle)
+        runPhase(com.example.ui.components.LeopardMood.SITTING, 120, 3.2f, "RUN->SIT")
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, motion.toMood)
+        assertFalse(motion.isTransitioning)
+
+        // 4. Sitting -> Sleeping (slow 1.45s curl down)
+        runPhase(com.example.ui.components.LeopardMood.SLEEPING, 105, 1.8f, "SIT->SLEEP")
+        assertEquals(com.example.ui.components.LeopardMood.SLEEPING, motion.toMood)
+        assertFalse(motion.isTransitioning)
+        assertEquals(0f, prevSnapshot.eyeOpen01, 0.001f)
+    }
 }
+
 
 
 
