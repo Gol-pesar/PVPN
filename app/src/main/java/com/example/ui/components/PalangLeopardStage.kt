@@ -139,8 +139,8 @@ private fun transitionDurationSec(from: LeopardMood, to: LeopardMood): Float = w
 
 private fun isGroundedGallopPose(phase01: Float): Boolean {
     val idx = (floor(((phase01 % 1f) + 1f) % 1f * RUN_POSE_COUNT).toInt()).coerceIn(0, RUN_POSE_COUNT - 1)
-    // Pose 3/4 = front-paw firm ground support; Pose 9 = hind-paw firm plant
-    return idx == 3 || idx == 4 || idx == 9
+    // Pose 2/3 = fore-paw firm ground support; Pose 6/7 = hind-paw firm plant & drive
+    return idx == 2 || idx == 3 || idx == 6 || idx == 7
 }
 
 /**
@@ -196,8 +196,8 @@ fun stepLeopardMotion(
                     to = step
                     progress = 0f
                     if (from == LeopardMood.SITTING && to == LeopardMood.RUNNING) {
-                        // Start launch cleanly at pose 0 (matched to s2r_4 leap frame)
-                        gallopPhase = 0.005f
+                        // Start launch cleanly from coiled hind-leg plant ready to spring forward
+                        gallopPhase = 0.66f
                         runRate = (targetRunRate * 0.45f).coerceAtLeast(0.70f)
                     }
                 }
@@ -222,7 +222,7 @@ fun stepLeopardMotion(
                     to = step
                     progress = 0f
                     if (from == LeopardMood.SITTING && to == LeopardMood.RUNNING) {
-                        gallopPhase = 0.005f
+                        gallopPhase = 0.66f
                         runRate = (targetRunRate * 0.45f).coerceAtLeast(0.70f)
                     }
                 }
@@ -541,12 +541,14 @@ fun PalangLeopardStage(
             cap = StrokeCap.Round
         )
 
-        // 3. Subtle Ground Contact Shadow under the leopard
+        // 3. Ground Contact Shadow reacting dynamically to spring spine stretch & BOTH airborne flight phases
         val gallopCycleAngle = m.gallopPhase01 * (2.0 * PI).toFloat()
-        val runBuoyancyDp = ((sin(gallopCycleAngle * 2f - 0.5f) * 0.5f + 0.5f) * 1.8f) * runW
-        val shadowBaseW = (sleepW * 74f + sitW * 52f + runW * 82f) * u
-        val shadowLiftFactor = (1f - runBuoyancyDp / 8f).coerceIn(0.75f, 1f)
-        val shadowW = shadowBaseW * (0.92f + 0.08f * shadowLiftFactor)
+        val gallopStretch = cos(gallopCycleAngle)
+        val airborneLift = (cos(gallopCycleAngle * 2f) * 0.5f + 0.5f) * (2.2f + speedIntensity * 1.8f) * runW
+        val runSpanW = 80f + gallopStretch * (14f * speedIntensity)
+        val shadowBaseW = (sleepW * 74f + sitW * 52f + runW * runSpanW) * u
+        val shadowLiftFactor = (1f - airborneLift / 9.5f).coerceIn(0.60f, 1f)
+        val shadowW = shadowBaseW * (0.86f + 0.14f * shadowLiftFactor)
         val shadowH = (3.4f + sleepW * 1.4f) * u * shadowLiftFactor
         val shadowBaseColor = if (driver.isDark) Color.Black else Color(0xFF1F160E)
         drawOval(
@@ -595,18 +597,19 @@ fun PalangLeopardStage(
                 }
             }
 
-            // Minimalist paw-kick dust puffs on hind push-off (phase 0.03) and front vault (0.48)
+            // Minimalist paw-kick dust puffs on explosive hind push-off (phase 0.80) and foreleg vault (0.34)
             for (k in 0..1) {
-                val trigger = if (k == 0) 0.03f else 0.48f
+                val trigger = if (k == 0) 0.80f else 0.34f
                 val age = (m.gallopPhase01 - trigger + 1f) % 1f
                 if (age < 0.34f) {
                     val t = age / 0.34f
-                    val dustAlpha = runW * (1f - t) * (1f - t) * (0.20f + speedIntensity * 0.14f)
-                    val dx = leopardCenterX - (24f + k * 9f + t * 34f) * u
-                    val dy = groundY - (2.2f + t * 7.5f) * u
+                    val powerMul = if (k == 0) 1.25f else 0.85f
+                    val dustAlpha = runW * (1f - t) * (1f - t) * (0.20f + speedIntensity * 0.14f) * powerMul
+                    val dx = leopardCenterX - (22f + k * 6f + t * 36f) * u
+                    val dy = groundY - (2.2f + t * 7.8f) * u
                     drawCircle(
-                        color = lineColor.copy(alpha = dustAlpha),
-                        radius = (1.5f + t * 2.0f) * u,
+                        color = lineColor.copy(alpha = dustAlpha.coerceIn(0f, 0.45f)),
+                        radius = (1.6f + t * 2.1f) * u * (if (k == 0) 1.15f else 0.90f),
                         center = Offset(dx, dy)
                     )
                 }

@@ -1352,6 +1352,84 @@ class AmirEngineTest {
         assertFalse(motion.isTransitioning)
         assertEquals(0f, prevSnapshot.eyeOpen01, 0.001f)
     }
+
+    @Test
+    fun `leopard locomotion reproduces authentic feline rotary gallop overlap flight and diagonal trot`() {
+        val rig = com.example.ui.components.LeopardVectorRig()
+
+        // A. Fast Rotary Gallop (low latency / fast sprint)
+        var maxHindAheadOfFore = Float.NEGATIVE_INFINITY
+        var hadExtendedFlight = false
+        var hadGatheredFlight = false
+        var minSpineSpan = Float.POSITIVE_INFINITY
+        var maxSpineSpan = Float.NEGATIVE_INFINITY
+        var extensionArch = 0f
+        var flexionArch = 0f
+
+        for (i in 0 until 100) {
+            val phase = i / 100f
+            val m = com.example.ui.components.LeopardMotionState(
+                fromMood = com.example.ui.components.LeopardMood.RUNNING,
+                toMood = com.example.ui.components.LeopardMood.RUNNING,
+                transitionProgress = 1f,
+                gallopPhase01 = phase,
+                smoothRunRate = 2.55f
+            )
+            val p = com.example.ui.components.LeopardSkeletonRenderer.evaluatePose(m, rig)
+
+            val hindAhead = minOf(p.nearHindPawX, p.farHindPawX) - maxOf(p.nearForePawX, p.farForePawX)
+            if (hindAhead > maxHindAheadOfFore) maxHindAheadOfFore = hindAhead
+
+            val allFourAirborne = p.nearHindPawY < -3.0f && p.farHindPawY < -3.0f &&
+                p.nearForePawY < -3.0f && p.farForePawY < -3.0f
+            if (allFourAirborne && (phase < 0.12f || phase > 0.90f)) hadExtendedFlight = true
+            if (allFourAirborne && phase in 0.45f..0.58f) hadGatheredFlight = true
+
+            val spineSpan = p.chestX - p.hipX
+            if (spineSpan < minSpineSpan) minSpineSpan = spineSpan
+            if (spineSpan > maxSpineSpan) maxSpineSpan = spineSpan
+
+            val midY = (p.hipY + p.chestY) * 0.5f
+            val arch = midY - p.waistY
+            if (i == 0) extensionArch = arch
+            if (i == 50) flexionArch = arch
+        }
+
+        assertTrue(
+            "In fast rotary gallop, hind paws must sweep forward ahead of forepaws during flexion (got $maxHindAheadOfFore)",
+            maxHindAheadOfFore > 8.0f
+        )
+        assertTrue("Fast rotary gallop must have an extended airborne flight phase", hadExtendedFlight)
+        assertTrue("Fast rotary gallop must have a gathered airborne suspension phase", hadGatheredFlight)
+        assertTrue(
+            "Flexible spring spine must expand and contract substantially (${maxSpineSpan - minSpineSpan})",
+            (maxSpineSpan - minSpineSpan) > 18.0f
+        )
+        assertTrue(
+            "Spine must arch strongly upward during flexion ($flexionArch) compared to flat extension ($extensionArch)",
+            flexionArch > extensionArch + 5.0f
+        )
+
+        // B. Slow Diagonal Trot (high latency / slow cruise)
+        var maxTrotHindAhead = Float.NEGATIVE_INFINITY
+        for (i in 0 until 100) {
+            val phase = i / 100f
+            val m = com.example.ui.components.LeopardMotionState(
+                fromMood = com.example.ui.components.LeopardMood.RUNNING,
+                toMood = com.example.ui.components.LeopardMood.RUNNING,
+                transitionProgress = 1f,
+                gallopPhase01 = phase,
+                smoothRunRate = 0.95f
+            )
+            val p = com.example.ui.components.LeopardSkeletonRenderer.evaluatePose(m, rig)
+            val hindAhead = maxOf(p.nearHindPawX, p.farHindPawX) - minOf(p.nearForePawX, p.farForePawX)
+            if (hindAhead > maxTrotHindAhead) maxTrotHindAhead = hindAhead
+        }
+        assertTrue(
+            "In slow diagonal trot, hind paws must not cross ahead of forepaws (got $maxTrotHindAhead)",
+            maxTrotHindAhead < 0f
+        )
+    }
 }
 
 
