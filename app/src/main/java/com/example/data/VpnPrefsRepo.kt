@@ -14,8 +14,11 @@ import com.example.model.PerAppMode
 import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
 import com.example.model.TunnelMode
+import com.example.model.UpstreamProxyConfig
+import com.example.model.UpstreamProxyType
 import com.example.model.VpnProfile
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -30,6 +33,7 @@ data class StoredSettings(
     val activeProfileId: String = "",
     val tunnelMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5,
     val allowLan: Boolean = false,
+    val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
     val themePref: ThemePref = ThemePref.SYSTEM,
@@ -48,6 +52,12 @@ class VpnPrefsRepo(private val context: Context) {
         val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
         val TUNNEL_MODE = stringPreferencesKey("tunnel_mode")
         val ALLOW_LAN = booleanPreferencesKey("allow_lan")
+        val UPSTREAM_ENABLED = booleanPreferencesKey("upstream_enabled")
+        val UPSTREAM_TYPE = stringPreferencesKey("upstream_type")
+        val UPSTREAM_HOST = stringPreferencesKey("upstream_host")
+        val UPSTREAM_PORT = intPreferencesKey("upstream_port")
+        val UPSTREAM_USERNAME = stringPreferencesKey("upstream_username")
+        val UPSTREAM_PASSWORD = stringPreferencesKey("upstream_password")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -234,6 +244,23 @@ class VpnPrefsRepo(private val context: Context) {
         }
     }
 
+    suspend fun setUpstreamProxy(config: UpstreamProxyConfig) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.UPSTREAM_ENABLED] = config.enabled
+            prefs[Keys.UPSTREAM_TYPE] = config.type.id
+            prefs[Keys.UPSTREAM_HOST] = config.host.trim()
+            prefs[Keys.UPSTREAM_PORT] = config.port.coerceIn(1, 65535)
+            prefs[Keys.UPSTREAM_USERNAME] = config.username
+            prefs[Keys.UPSTREAM_PASSWORD] = config.password
+        }
+    }
+
+    suspend fun setUpstreamProxyEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.UPSTREAM_ENABLED] = enabled
+        }
+    }
+
     suspend fun setPerAppProxy(mode: PerAppMode, packages: Set<String>) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.PER_APP_MODE] = mode.id
@@ -372,12 +399,27 @@ class VpnPrefsRepo(private val context: Context) {
                 }
             }
         }
+        val upstreamType = UpstreamProxyType.fromId(prefs[Keys.UPSTREAM_TYPE])
+        val defaultUpstreamPort = if (upstreamType == UpstreamProxyType.SOCKS5) {
+            UpstreamProxyConfig.DEFAULT_SOCKS_UPSTREAM_PORT
+        } else {
+            UpstreamProxyConfig.DEFAULT_HTTP_UPSTREAM_PORT
+        }
+        val upstreamConfig = UpstreamProxyConfig(
+            enabled = prefs[Keys.UPSTREAM_ENABLED] ?: false,
+            type = upstreamType,
+            host = prefs[Keys.UPSTREAM_HOST].orEmpty().trim(),
+            port = (prefs[Keys.UPSTREAM_PORT] ?: defaultUpstreamPort).coerceIn(1, 65535),
+            username = prefs[Keys.UPSTREAM_USERNAME].orEmpty(),
+            password = prefs[Keys.UPSTREAM_PASSWORD].orEmpty()
+        )
         return StoredSettings(
             profiles = profiles,
             subscriptions = subscriptions,
             activeProfileId = activeId,
             tunnelMode = TunnelMode.fromId(prefs[Keys.TUNNEL_MODE]),
             allowLan = prefs[Keys.ALLOW_LAN] ?: false,
+            upstreamProxy = upstreamConfig,
             perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
             perAppPackages = pkgSet,
             themePref = ThemePref.fromId(prefs[Keys.THEME_PREF]),

@@ -996,6 +996,196 @@ class AmirEngineTest {
         assertEquals(com.example.ui.components.LeopardMood.SITTING, state.toMood)
         assertEquals(1f, state.sitWeight, 0.0001f)
     }
+
+    @Test
+    fun `httpProxyServer defaults to port 40445 and parses CONNECT and plain HTTP proxy requests`() {
+        assertEquals(40445, VpnProfile.DEFAULT_HTTP_PORT)
+        assertEquals(40446, VpnProfile.DEFAULT_SOCKS_PORT)
+
+        val connectReq = com.example.vpn.HttpProxyServer.parseRequest(
+            requestLine = "CONNECT www.gstatic.com:443 HTTP/1.1",
+            headerLines = listOf("Host: www.gstatic.com:443", "Proxy-Connection: Keep-Alive")
+        )
+        assertNotNull(connectReq)
+        assertTrue(connectReq!!.isConnect)
+        assertEquals("www.gstatic.com", connectReq.targetHost)
+        assertEquals(443, connectReq.targetPort)
+        assertEquals(null, connectReq.rewrittenHead)
+
+        val ipv6Connect = com.example.vpn.HttpProxyServer.parseRequest(
+            requestLine = "CONNECT [2606:4700::1111]:443 HTTP/1.1",
+            headerLines = emptyList()
+        )
+        assertNotNull(ipv6Connect)
+        assertTrue(ipv6Connect!!.isConnect)
+        assertEquals("2606:4700::1111", ipv6Connect.targetHost)
+        assertEquals(443, ipv6Connect.targetPort)
+
+        val plainReq = com.example.vpn.HttpProxyServer.parseRequest(
+            requestLine = "GET http://example.com:8080/test/path?a=1 HTTP/1.1",
+            headerLines = listOf(
+                "Host: example.com:8080",
+                "Proxy-Connection: keep-alive",
+                "Proxy-Authorization: Basic dGVzdDp0ZXN0",
+                "User-Agent: PalaNG-Test"
+            )
+        )
+        assertNotNull(plainReq)
+        assertFalse(plainReq!!.isConnect)
+        assertEquals("example.com", plainReq.targetHost)
+        assertEquals(8080, plainReq.targetPort)
+        val rewritten = String(plainReq.rewrittenHead!!, Charsets.US_ASCII)
+        assertTrue(rewritten.startsWith("GET /test/path?a=1 HTTP/1.1\r\n"))
+        assertTrue(rewritten.contains("User-Agent: PalaNG-Test\r\n"))
+        assertTrue(rewritten.contains("Connection: close\r\n"))
+        assertFalse(rewritten.contains("Proxy-Connection"))
+        assertFalse(rewritten.contains("Proxy-Authorization"))
+    }
+
+    @Test
+    fun `upstreamProxyConnector completes HTTP CONNECT and SOCKS5 handshakes with auth over loopback`() {
+        val defaults = com.example.data.StoredSettings()
+        assertFalse(defaults.upstreamProxy.enabled)
+        assertFalse(defaults.upstreamProxy.isUsable)
+        assertEquals(com.example.model.UpstreamProxyType.HTTP, defaults.upstreamProxy.type)
+
+        assertEquals("dXNlcjpwYXNz", com.example.vpn.UpstreamProxyConnector.encodeBase64("user:pass".toByteArray()))
+        val httpReqStr = com.example.vpn.UpstreamProxyConnector.buildHttpConnectRequest(
+            targetHost = "worker.example.dev",
+            targetPort = 443,
+            username = "alice",
+            password = "secret"
+        )
+        assertTrue(httpReqStr.startsWith("CONNECT worker.example.dev:443 HTTP/1.1\r\n"))
+        assertTrue(httpReqStr.contains("Proxy-Authorization: Basic YWxpY2U6c2VjcmV0\r\n"))
+
+        // 1. Live loopback HTTP CONNECT handshake (verifies zero byte over-read into TLS stream)
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val captured = java.util.concurrent.atomic.AtomicReference<String>("")
+            val t = Thread {
+                server.accept().use { conn ->
+                    val input = conn.getInputStream()
+                    val buf = java.io.ByteArrayOutputStream()
+                    var state = 0
+                    while (true) {
+                        val b = input.read()
+                        if (b == -1) break
+                        buf.write(b)
+                        state = when {
+                            state == 0 && b == '\r'.code -> 1
+                            state == 1 && b == '\n'.code -> 2
+                            state == 2 && b == '\r'.code -> 3
+                            state == 3 && b == '\n'.code -> break
+                            b == '\r'.code -> 1
+                            else -> 0
+                        }
+                    }
+                    captured.set(buf.toString("US-ASCII"))
+                    conn.getOutputStream().write(
+                        "HTTP/1.1 200 Connection Established\r\nX-Proxy: Test\r\n\r\nPING".toByteArray(Charsets.US_ASCII)
+                    )
+                    conn.getOutputStream().flush()
+                }
+            }.apply { start() }
+
+            java.net.Socket("127.0.0.1", server.localPort).use { client ->
+                client.soTimeout = 3_000
+                com.example.vpn.UpstreamProxyConnector.establishTunnel(
+                    socket = client,
+                    upstream = com.example.model.UpstreamProxyConfig(
+                        enabled = true,
+                        type = com.example.model.UpstreamProxyType.HTTP,
+                        host = "127.0.0.1",
+                        port = server.localPort,
+                        username = "alice",
+                        password = "secret"
+                    ),
+                    targetHost = "172.67.70.244",
+                    targetPort = 443
+                )
+                val trailing = ByteArray(4)
+                java.io.DataInputStream(client.getInputStream()).readFully(trailing)
+                assertEquals("PING", String(trailing, Charsets.US_ASCII))
+            }
+            t.join(3_000)
+            assertTrue(captured.get().contains("CONNECT 172.67.70.244:443 HTTP/1.1"))
+            assertTrue(captured.get().contains("Proxy-Authorization: Basic YWxpY2U6c2VjcmV0"))
+        }
+
+        // 2. Live loopback SOCKS5 + RFC 1929 Username/Password handshake
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { server ->
+            val authOk = java.util.concurrent.atomic.AtomicBoolean(false)
+            val targetOk = java.util.concurrent.atomic.AtomicBoolean(false)
+            val t = Thread {
+                server.accept().use { conn ->
+                    val din = java.io.DataInputStream(conn.getInputStream())
+                    val out = conn.getOutputStream()
+                    // Greeting: VER=5, NMETHODS=2, [0x00, 0x02]
+                    val ver = din.readUnsignedByte()
+                    val nMethods = din.readUnsignedByte()
+                    val methods = ByteArray(nMethods)
+                    din.readFully(methods)
+                    if (ver == 5 && methods.contains(0x02.toByte())) {
+                        out.write(byteArrayOf(0x05, 0x02))
+                        out.flush()
+                    }
+                    // RFC 1929 auth
+                    val authVer = din.readUnsignedByte()
+                    val uLen = din.readUnsignedByte()
+                    val uBytes = ByteArray(uLen).also { din.readFully(it) }
+                    val pLen = din.readUnsignedByte()
+                    val pBytes = ByteArray(pLen).also { din.readFully(it) }
+                    authOk.set(
+                        authVer == 1 &&
+                            String(uBytes) == "bob" &&
+                            String(pBytes) == "pw123"
+                    )
+                    out.write(byteArrayOf(0x01, 0x00))
+                    out.flush()
+                    // CONNECT request for domain example.workers.dev:443
+                    val reqVer = din.readUnsignedByte()
+                    val cmd = din.readUnsignedByte()
+                    din.readUnsignedByte() // RSV
+                    val atyp = din.readUnsignedByte()
+                    val hostLen = din.readUnsignedByte()
+                    val hostBytes = ByteArray(hostLen).also { din.readFully(it) }
+                    val port = din.readUnsignedShort()
+                    targetOk.set(
+                        reqVer == 5 && cmd == 1 && atyp == 3 &&
+                            String(hostBytes) == "example.workers.dev" && port == 443
+                    )
+                    // Reply success + immediately send tunnel payload "PONG"
+                    out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
+                    out.write("PONG".toByteArray(Charsets.US_ASCII))
+                    out.flush()
+                }
+            }.apply { start() }
+
+            java.net.Socket("127.0.0.1", server.localPort).use { client ->
+                client.soTimeout = 3_000
+                com.example.vpn.UpstreamProxyConnector.establishTunnel(
+                    socket = client,
+                    upstream = com.example.model.UpstreamProxyConfig(
+                        enabled = true,
+                        type = com.example.model.UpstreamProxyType.SOCKS5,
+                        host = "127.0.0.1",
+                        port = server.localPort,
+                        username = "bob",
+                        password = "pw123"
+                    ),
+                    targetHost = "example.workers.dev",
+                    targetPort = 443
+                )
+                val trailing = ByteArray(4)
+                java.io.DataInputStream(client.getInputStream()).readFully(trailing)
+                assertEquals("PONG", String(trailing, Charsets.US_ASCII))
+            }
+            t.join(3_000)
+            assertTrue("Expected SOCKS5 RFC 1929 auth to match", authOk.get())
+            assertTrue("Expected SOCKS5 CONNECT target to match", targetOk.get())
+        }
+    }
 }
+
 
 

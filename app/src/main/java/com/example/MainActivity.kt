@@ -575,6 +575,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 vpnState = vpnState,
                                 tunnelMode = settings.tunnelMode,
                                 allowLan = settings.allowLan,
+                                upstreamProxy = settings.upstreamProxy,
                                 activeProfile = settings.activeProfile,
                                 perAppMode = settings.perAppMode,
                                 perAppCount = settings.perAppPackages.size,
@@ -585,6 +586,30 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                     val wasConnected = vpnState is VpnState.Connected
                                     vm.setAllowLan(enabled) {
                                         if (wasConnected) startServiceNow()
+                                    }
+                                },
+                                onToggleUpstreamProxy = { enabled ->
+                                    val wasConnected = vpnState is VpnState.Connected
+                                    val hasValidEndpoint = settings.upstreamProxy.host.isNotBlank() &&
+                                        settings.upstreamProxy.port in 1..65535
+                                    vm.setUpstreamProxyEnabled(enabled) {
+                                        if (wasConnected && (!enabled || hasValidEndpoint)) {
+                                            startServiceNow()
+                                        }
+                                    }
+                                },
+                                onSaveUpstreamProxy = { config ->
+                                    val wasConnected = vpnState is VpnState.Connected
+                                    vm.setUpstreamProxy(config) {
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.settingsUpstreamSavedToast)
+                                        }
+                                        if (wasConnected) startServiceNow()
+                                    }
+                                },
+                                onInvalidUpstreamInput = {
+                                    uiScope.launch {
+                                        snackbar.showSnackbar(strings.settingsUpstreamInvalidToast)
                                     }
                                 },
                                 onOpenPerAppDialog = { showPerAppDialog = true },

@@ -4,6 +4,7 @@ import android.os.Build
 import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
 import com.example.model.GeoLookupOutcome
+import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -262,7 +263,8 @@ object TunnelDiagnostics {
     fun measureRealDelay(
         profile: VpnProfile,
         connectedSocksPort: Int? = null,
-        timeoutMs: Int = 8_000
+        timeoutMs: Int = 8_000,
+        upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig()
     ): Result<com.example.model.PingResult> {
         return runCatching {
             if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
@@ -286,7 +288,12 @@ object TunnelDiagnostics {
                     endpoint = routeLabel
                 )
             } else {
-                val session = probeDialer.openTunnel(
+                val dialer = if (upstreamProxy.isUsable) {
+                    DirectAmirDialer(upstreamProxy = upstreamProxy)
+                } else {
+                    probeDialer
+                }
+                val session = dialer.openTunnel(
                     profile = profile,
                     targetHost = REAL_DELAY_HOST,
                     targetPort = REAL_DELAY_PORT,

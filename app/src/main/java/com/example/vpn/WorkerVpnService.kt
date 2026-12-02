@@ -77,6 +77,7 @@ class WorkerVpnService : VpnService() {
 
     private var activeDialer: DirectAmirDialer? = null
     private var socksServer: Socks5ProxyServer? = null
+    private var httpServer: HttpProxyServer? = null
     private var tunBridge: TunBridge? = null
     private var tunPfd: ParcelFileDescriptor? = null
     private var rustEngineActive: Boolean = false
@@ -151,9 +152,14 @@ class WorkerVpnService : VpnService() {
         }
 
         val protoTag = profile.protocol.displayName
-        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag) -> ${profile.workerHost}")
+        val upstream = settings.upstreamProxy
+        val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag) -> ${profile.workerHost}$upstreamNote")
 
-        val dialer = DirectAmirDialer(socketProtector = { sock -> protect(sock) })
+        val dialer = DirectAmirDialer(
+            socketProtector = { sock -> protect(sock) },
+            upstreamProxy = upstream
+        )
         activeDialer = dialer
 
         val ping = dialer.measureLatency(profile)
@@ -179,6 +185,16 @@ class WorkerVpnService : VpnService() {
             val socks = Socks5ProxyServer(profile, dialer, serviceScope, allowLan = settings.allowLan)
             socks.start()
             socksServer = socks
+
+            val http = HttpProxyServer(
+                listenPort = VpnProfile.DEFAULT_HTTP_PORT,
+                allowLan = settings.allowLan,
+                openChannel = { host, port ->
+                    DirectAmirTunnelChannel(dialer.openTunnel(profile, host, port))
+                }
+            )
+            http.start()
+            httpServer = http
 
             if (mode == TunnelMode.VPN_AND_SOCKS5) {
                 val pfd = establishTun(settings)
@@ -220,10 +236,12 @@ class WorkerVpnService : VpnService() {
     ) {
         val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
         val protoTag = profile.protocol.displayName
+        val upstream = settings.upstreamProxy
+        val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
         VpnStateStore.log(
             LogLevel.INFO,
             "RUST",
-            "Starting Native Rust Core ($protoTag) -> ${profile.workerHost}"
+            "Starting Native Rust Core ($protoTag) -> ${profile.workerHost}$upstreamNote"
         )
 
         val cleanIps = profile.cleanIpList
@@ -233,10 +251,15 @@ class WorkerVpnService : VpnService() {
         } else {
             "${profile.workerHost} (Rust)"
         }
-        val routeLabel = if (isAmir2 && profile.proxyIp.isNotBlank()) {
+        val withAmir2Proxy = if (isAmir2 && profile.proxyIp.isNotBlank()) {
             "$baseRoute • Proxy ${profile.proxyIp.trim()}"
         } else {
             baseRoute
+        }
+        val routeLabel = if (upstream.isUsable) {
+            "$withAmir2Proxy • ${upstream.type.displayName} Upstream"
+        } else {
+            withAmir2Proxy
         }
 
         val pingMs = try {
@@ -249,7 +272,13 @@ class WorkerVpnService : VpnService() {
                 useCleanIp = profile.useCleanIp,
                 subprotocol = profile.subprotocol,
                 isAmir2 = isAmir2,
-                proxyIp = profile.proxyIp.trim()
+                proxyIp = profile.proxyIp.trim(),
+                upstreamEnabled = upstream.isUsable,
+                upstreamType = upstream.type.id,
+                upstreamHost = upstream.host.trim(),
+                upstreamPort = upstream.port,
+                upstreamUser = upstream.username,
+                upstreamPass = upstream.password
             )
         } catch (e: Throwable) {
             VpnStateStore.log(LogLevel.ERROR, "RUST", e.message ?: "Rust ping failed")
@@ -291,11 +320,27 @@ class WorkerVpnService : VpnService() {
                 subprotocol = profile.subprotocol,
                 isAmir2 = isAmir2,
                 proxyIp = profile.proxyIp.trim(),
-                allowLan = settings.allowLan
+                allowLan = settings.allowLan,
+                upstreamEnabled = upstream.isUsable,
+                upstreamType = upstream.type.id,
+                upstreamHost = upstream.host.trim(),
+                upstreamPort = upstream.port,
+                upstreamUser = upstream.username,
+                upstreamPass = upstream.password
             )
             if (startResult != "OK") {
                 throw IllegalStateException("Rust core start failed: $startResult")
             }
+
+            val http = HttpProxyServer(
+                listenPort = VpnProfile.DEFAULT_HTTP_PORT,
+                allowLan = settings.allowLan,
+                openChannel = { host, port ->
+                    LocalSocks5TunnelChannel.open(profile.socksPort, host, port)
+                }
+            )
+            http.start()
+            httpServer = http
 
             val bindHost = if (settings.allowLan) "0.0.0.0" else "127.0.0.1"
             rustEngineActive = true
@@ -315,7 +360,7 @@ class WorkerVpnService : VpnService() {
             VpnStateStore.log(
                 LogLevel.SUCCESS,
                 "RUST",
-                "Rust SOCKS5 $bindHost:${profile.socksPort}" +
+                "Rust SOCKS5 $bindHost:${profile.socksPort} + HTTP ${http.listenEndpoint}" +
                     if (mode == TunnelMode.VPN_AND_SOCKS5) " + Encrypted DNS TUN active" else " active"
             )
             startTelemetry()
@@ -418,6 +463,8 @@ class WorkerVpnService : VpnService() {
         }
         tunBridge?.stop()
         tunBridge = null
+        httpServer?.stop()
+        httpServer = null
         socksServer?.stop()
         socksServer = null
         activeDialer?.stopPool()

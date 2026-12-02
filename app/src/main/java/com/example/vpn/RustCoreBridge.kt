@@ -25,7 +25,13 @@ object RustCoreBridge {
         subprotocol: String,
         isAmir2: Boolean,
         proxyIp: String,
-        allowLan: Boolean
+        allowLan: Boolean,
+        upstreamEnabled: Boolean,
+        upstreamType: String,
+        upstreamHost: String,
+        upstreamPort: Int,
+        upstreamUser: String,
+        upstreamPass: String
     ): String
 
     @JvmStatic
@@ -41,7 +47,13 @@ object RustCoreBridge {
         useCleanIp: Boolean,
         subprotocol: String,
         isAmir2: Boolean,
-        proxyIp: String
+        proxyIp: String,
+        upstreamEnabled: Boolean,
+        upstreamType: String,
+        upstreamHost: String,
+        upstreamPort: Int,
+        upstreamUser: String,
+        upstreamPass: String
     ): Long
 
     @JvmStatic

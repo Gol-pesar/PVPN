@@ -53,9 +53,18 @@ pub struct AmirConfig {
     pub is_amir2: bool,
     pub proxy_ip: String,
     pub allow_lan: bool,
+    pub upstream_enabled: bool,
+    pub upstream_type: String,
+    pub upstream_host: String,
+    pub upstream_port: u16,
+    pub upstream_user: String,
+    pub upstream_pass: String,
 }
 
 impl AmirConfig {
+    pub fn upstream_usable(&self) -> bool {
+        self.upstream_enabled && !self.upstream_host.trim().is_empty() && self.upstream_port > 0
+    }
     pub fn clean_ips(&self) -> Vec<IpAddr> {
         let parsed: Vec<IpAddr> = self
             .clean_ip
@@ -402,24 +411,28 @@ pub fn verify_ack(ack: &[u8], key: &[u8; 16]) -> bool {
     diff == 0
 }
 
-fn base64_encode_16(input: &[u8; 16]) -> String {
+fn base64_encode(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(24);
+    let mut out = String::with_capacity(((input.len() + 2) / 3) * 4);
     let mut i = 0;
-    while i < 15 {
-        let n = ((input[i] as u32) << 16) | ((input[i + 1] as u32) << 8) | (input[i + 2] as u32);
+    while i < input.len() {
+        let b0 = input[i] as u32;
+        let has_b1 = i + 1 < input.len();
+        let has_b2 = i + 2 < input.len();
+        let b1 = if has_b1 { input[i + 1] as u32 } else { 0 };
+        let b2 = if has_b2 { input[i + 2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
         out.push(TABLE[((n >> 18) & 63) as usize] as char);
         out.push(TABLE[((n >> 12) & 63) as usize] as char);
-        out.push(TABLE[((n >> 6) & 63) as usize] as char);
-        out.push(TABLE[(n & 63) as usize] as char);
+        out.push(if has_b1 { TABLE[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if has_b2 { TABLE[(n & 63) as usize] as char } else { '=' });
         i += 3;
     }
-    let last = (input[15] as u32) << 16;
-    out.push(TABLE[((last >> 18) & 63) as usize] as char);
-    out.push(TABLE[((last >> 12) & 63) as usize] as char);
-    out.push('=');
-    out.push('=');
     out
+}
+
+fn base64_encode_16(input: &[u8; 16]) -> String {
+    base64_encode(input)
 }
 
 /// Full-duplex RFC 6455 WebSocket writer with 128-bit fused AMIR XOR + WS mask and 64 KB chunks.
@@ -793,19 +806,163 @@ impl AmirDialer {
         }
     }
 
-    async fn dial_ws_addr(
+    async fn read_tcp_ascii_line(stream: &mut TcpStream) -> std::io::Result<String> {
+        let mut line = Vec::with_capacity(128);
+        loop {
+            let mut b = [0u8; 1];
+            stream.read_exact(&mut b).await?;
+            if b[0] == b'\n' {
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                return Ok(String::from_utf8_lossy(&line).into_owned());
+            }
+            if line.len() < 4096 {
+                line.push(b[0]);
+            }
+        }
+    }
+
+    async fn connect_via_upstream(
         &self,
-        addr: SocketAddr,
+        cfg: &AmirConfig,
+        target_host: &str,
+        target_port: u16,
+        timeout: Duration,
+    ) -> Result<TcpStream, String> {
+        let proxy_host = cfg.upstream_host.trim();
+        let proxy_addrs = self
+            .resolve_worker_addrs(proxy_host, cfg.upstream_port, timeout)
+            .await
+            .map_err(|e| format!("Upstream DNS failed: {e}"))?;
+        let mut tcp = None;
+        let mut last_err = "Upstream proxy unreachable".to_string();
+        for pa in proxy_addrs {
+            match Self::connect_protected_tcp(pa).await {
+                Ok(s) => {
+                    tcp = Some(s);
+                    break;
+                }
+                Err(e) => last_err = format!("Upstream TCP connect failed: {e}"),
+            }
+        }
+        let mut stream = tcp.ok_or(last_err)?;
+        let clean_target = target_host.replace(['\r', '\n'], "").trim().to_string();
+
+        if cfg.upstream_type.eq_ignore_ascii_case("socks5") {
+            let has_auth = !cfg.upstream_user.is_empty() || !cfg.upstream_pass.is_empty();
+            let greeting: &[u8] = if has_auth { &[5, 2, 0, 2] } else { &[5, 1, 0] };
+            stream.write_all(greeting).await.map_err(|e| format!("Upstream SOCKS5 write failed: {e}"))?;
+            let mut resp = [0u8; 2];
+            stream.read_exact(&mut resp).await.map_err(|e| format!("Upstream SOCKS5 read failed: {e}"))?;
+            if resp[0] != 5 {
+                return Err("Upstream SOCKS5 invalid version".to_string());
+            }
+            match resp[1] {
+                0 => {}
+                2 => {
+                    let ub = cfg.upstream_user.as_bytes();
+                    let pb = cfg.upstream_pass.as_bytes();
+                    if ub.len() > 255 || pb.len() > 255 {
+                        return Err("Upstream SOCKS5 credentials too long".to_string());
+                    }
+                    let mut auth = Vec::with_capacity(3 + ub.len() + pb.len());
+                    auth.push(1);
+                    auth.push(ub.len() as u8);
+                    auth.extend_from_slice(ub);
+                    auth.push(pb.len() as u8);
+                    auth.extend_from_slice(pb);
+                    stream.write_all(&auth).await.map_err(|e| format!("Upstream SOCKS5 auth write failed: {e}"))?;
+                    let mut aresp = [0u8; 2];
+                    stream.read_exact(&mut aresp).await.map_err(|e| format!("Upstream SOCKS5 auth read failed: {e}"))?;
+                    if aresp[0] != 1 || aresp[1] != 0 {
+                        return Err("Upstream SOCKS5 authentication failed".to_string());
+                    }
+                }
+                _ => return Err("Upstream SOCKS5 auth rejected".to_string()),
+            }
+
+            let mut req = Vec::with_capacity(32 + clean_target.len());
+            req.extend_from_slice(&[5, 1, 0]);
+            if let Ok(v4) = clean_target.parse::<Ipv4Addr>() {
+                req.push(1);
+                req.extend_from_slice(&v4.octets());
+            } else if let Ok(v6) = clean_target.parse::<Ipv6Addr>() {
+                req.push(4);
+                req.extend_from_slice(&v6.octets());
+            } else {
+                let hb = clean_target.as_bytes();
+                let len = hb.len().min(255);
+                req.push(3);
+                req.push(len as u8);
+                req.extend_from_slice(&hb[..len]);
+            }
+            req.extend_from_slice(&target_port.to_be_bytes());
+            stream.write_all(&req).await.map_err(|e| format!("Upstream SOCKS5 connect write failed: {e}"))?;
+
+            let mut hdr = [0u8; 4];
+            stream.read_exact(&mut hdr).await.map_err(|e| format!("Upstream SOCKS5 reply failed: {e}"))?;
+            if hdr[0] != 5 || hdr[1] != 0 {
+                return Err(format!("Upstream SOCKS5 CONNECT failed (rep={})", hdr[1]));
+            }
+            let skip = match hdr[3] {
+                1 => 4usize,
+                3 => {
+                    let mut l = [0u8; 1];
+                    stream.read_exact(&mut l).await.map_err(|e| format!("Upstream SOCKS5 atyp len failed: {e}"))?;
+                    l[0] as usize
+                }
+                4 => 16usize,
+                _ => return Err("Upstream SOCKS5 unknown reply ATYP".to_string()),
+            };
+            let mut discard = vec![0u8; skip + 2];
+            stream.read_exact(&mut discard).await.map_err(|e| format!("Upstream SOCKS5 tail read failed: {e}"))?;
+        } else {
+            let authority = if clean_target.contains(':') && !clean_target.starts_with('[') {
+                format!("[{clean_target}]:{target_port}")
+            } else {
+                format!("{clean_target}:{target_port}")
+            };
+            let mut req = format!(
+                "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nProxy-Connection: Keep-Alive\r\n"
+            );
+            if !cfg.upstream_user.is_empty() || !cfg.upstream_pass.is_empty() {
+                let cu = cfg.upstream_user.replace(['\r', '\n'], "");
+                let cp = cfg.upstream_pass.replace(['\r', '\n'], "");
+                let b64 = base64_encode(format!("{cu}:{cp}").as_bytes());
+                req.push_str(&format!("Proxy-Authorization: Basic {b64}\r\n"));
+            }
+            req.push_str("\r\n");
+            stream.write_all(req.as_bytes()).await.map_err(|e| format!("Upstream HTTP write failed: {e}"))?;
+            stream.flush().await.map_err(|e| format!("Upstream HTTP flush failed: {e}"))?;
+
+            let status = Self::read_tcp_ascii_line(&mut stream)
+                .await
+                .map_err(|e| format!("Upstream HTTP read failed: {e}"))?;
+            if !status.contains(" 200") {
+                return Err(format!("Upstream HTTP CONNECT rejected: {status}"));
+            }
+            for _ in 0..64 {
+                let line = Self::read_tcp_ascii_line(&mut stream)
+                    .await
+                    .map_err(|e| format!("Upstream HTTP header read failed: {e}"))?;
+                if line.is_empty() {
+                    break;
+                }
+            }
+        }
+        Ok(stream)
+    }
+
+    async fn dial_ws_tcp(
+        &self,
+        tcp: TcpStream,
         path_and_query: &str,
         worker_host: &str,
         port: u16,
         subprotocol: &str,
         is_tls: bool,
     ) -> Result<RawWsStream, String> {
-        let tcp = Self::connect_protected_tcp(addr)
-            .await
-            .map_err(|e| format!("TCP connect failed: {e}"))?;
-
         let stream = if is_tls {
             let sni = ServerName::try_from(worker_host.to_string())
                 .map_err(|_| format!("Invalid SNI host: {worker_host}"))?;
@@ -907,14 +1064,18 @@ impl AmirDialer {
             if !clean_ips.is_empty() {
                 let ordered = self.order_clean_ips(&clean_ips);
                 for ip in ordered.into_iter().take(2) {
-                    let addr = SocketAddr::new(ip, port);
                     let dial_start = Instant::now();
-                    match tokio::time::timeout(
-                        connect_timeout,
-                        self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
-                    )
-                    .await
-                    {
+                    let dial_future = async {
+                        let tcp = if cfg.upstream_usable() {
+                            self.connect_via_upstream(cfg, &ip.to_string(), port, connect_timeout).await?
+                        } else {
+                            Self::connect_protected_tcp(SocketAddr::new(ip, port))
+                                .await
+                                .map_err(|e| format!("TCP connect failed: {e}"))?
+                        };
+                        self.dial_ws_tcp(tcp, &path_and_query, &host, port, &subproto, is_tls).await
+                    };
+                    match tokio::time::timeout(connect_timeout, dial_future).await {
                         Ok(Ok(pair)) => {
                             self.record_clean_ip_rtt(ip, dial_start.elapsed().as_millis() as u64);
                             return Ok(pair);
@@ -932,16 +1093,28 @@ impl AmirDialer {
             }
         }
 
+        if cfg.upstream_usable() {
+            let dial_future = async {
+                let tcp = self.connect_via_upstream(cfg, &host, port, connect_timeout).await?;
+                self.dial_ws_tcp(tcp, &path_and_query, &host, port, &subproto, is_tls).await
+            };
+            return match tokio::time::timeout(connect_timeout, dial_future).await {
+                Ok(res) => res,
+                Err(_) => Err(clean_err.unwrap_or_else(|| "Upstream proxy worker timeout".to_string())),
+            };
+        }
+
         let addrs = self.resolve_worker_addrs(&host, port, connect_timeout).await?;
 
         let mut last_err = clean_err.unwrap_or_else(|| "No addresses resolved for worker".to_string());
         for addr in addrs {
-            match tokio::time::timeout(
-                connect_timeout,
-                self.dial_ws_addr(addr, &path_and_query, &host, port, &subproto, is_tls),
-            )
-            .await
-            {
+            let dial_future = async {
+                let tcp = Self::connect_protected_tcp(addr)
+                    .await
+                    .map_err(|e| format!("TCP connect failed: {e}"))?;
+                self.dial_ws_tcp(tcp, &path_and_query, &host, port, &subproto, is_tls).await
+            };
+            match tokio::time::timeout(connect_timeout, dial_future).await {
                 Ok(Ok(pair)) => return Ok(pair),
                 Ok(Err(e)) => last_err = e,
                 Err(_) => last_err = "Direct worker timeout".to_string(),

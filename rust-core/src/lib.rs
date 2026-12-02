@@ -107,6 +107,12 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
     is_amir2: jboolean,
     proxy_ip: JString<'local>,
     allow_lan: jboolean,
+    upstream_enabled: jboolean,
+    upstream_type: JString<'local>,
+    upstream_host: JString<'local>,
+    upstream_port: jint,
+    upstream_user: JString<'local>,
+    upstream_pass: JString<'local>,
 ) -> jstring {
     stop_active_core();
     register_vpn_service(&mut env, &vpn_service);
@@ -122,6 +128,12 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
         is_amir2: is_amir2 != JNI_FALSE,
         proxy_ip: jstr_to_string(&mut env, proxy_ip),
         allow_lan: allow_lan != JNI_FALSE,
+        upstream_enabled: upstream_enabled != JNI_FALSE,
+        upstream_type: jstr_to_string(&mut env, upstream_type),
+        upstream_host: jstr_to_string(&mut env, upstream_host),
+        upstream_port: upstream_port.clamp(0, 65535) as u16,
+        upstream_user: jstr_to_string(&mut env, upstream_user),
+        upstream_pass: jstr_to_string(&mut env, upstream_pass),
     });
 
     let rt = runtime();
@@ -206,6 +218,12 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
     subprotocol: JString<'local>,
     is_amir2: jboolean,
     proxy_ip: JString<'local>,
+    upstream_enabled: jboolean,
+    upstream_type: JString<'local>,
+    upstream_host: JString<'local>,
+    upstream_port: jint,
+    upstream_user: JString<'local>,
+    upstream_pass: JString<'local>,
 ) -> jlong {
     register_vpn_service(&mut env, &vpn_service);
     let cfg = AmirConfig {
@@ -219,6 +237,12 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
         is_amir2: is_amir2 != JNI_FALSE,
         proxy_ip: jstr_to_string(&mut env, proxy_ip),
         allow_lan: false,
+        upstream_enabled: upstream_enabled != JNI_FALSE,
+        upstream_type: jstr_to_string(&mut env, upstream_type),
+        upstream_host: jstr_to_string(&mut env, upstream_host),
+        upstream_port: upstream_port.clamp(0, 65535) as u16,
+        upstream_user: jstr_to_string(&mut env, upstream_user),
+        upstream_pass: jstr_to_string(&mut env, upstream_pass),
     };
     let rt = runtime();
     let d = dialer();

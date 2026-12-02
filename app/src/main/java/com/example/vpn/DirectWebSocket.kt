@@ -6,6 +6,7 @@ import com.example.data.VpnStateStore
 import com.example.model.AmirConfigCodec
 import com.example.model.AmirProtocolType
 import com.example.model.PingResult
+import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -287,7 +288,8 @@ private data class PreWarmedWs(
  * - 6s connect timeout, 6s ACK timeout, 400ms pool wait + transparent stale-socket redial
  */
 class DirectAmirDialer(
-    private val socketProtector: ((Socket) -> Boolean)? = { WorkerVpnService.protectSocket(it) }
+    private val socketProtector: ((Socket) -> Boolean)? = { WorkerVpnService.protectSocket(it) },
+    private val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig()
 ) {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
@@ -431,7 +433,7 @@ class DirectAmirDialer(
     }
 
     private fun profilePoolKey(profile: VpnProfile): String =
-        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}"
+        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}"
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
         val waitMs = if (profile.protocol == AmirProtocolType.AMIR2) {
@@ -615,9 +617,27 @@ class DirectAmirDialer(
             rawSocket.tcpNoDelay = true
             rawSocket.keepAlive = true
 
-            val dialAddr = resolveHostCached(dialHost)
-            rawSocket.connect(InetSocketAddress(dialAddr, port), connectTimeoutMs)
-            rawSocket.soTimeout = connectTimeoutMs
+            val effectiveRouteLabel = if (upstreamProxy.isUsable) {
+                "$routeLabel • ${upstreamProxy.type.displayName} Upstream"
+            } else {
+                routeLabel
+            }
+
+            if (upstreamProxy.isUsable) {
+                val proxyAddr = resolveHostCached(upstreamProxy.host.trim())
+                rawSocket.connect(InetSocketAddress(proxyAddr, upstreamProxy.port), connectTimeoutMs)
+                rawSocket.soTimeout = connectTimeoutMs
+                UpstreamProxyConnector.establishTunnel(
+                    socket = rawSocket,
+                    upstream = upstreamProxy,
+                    targetHost = dialHost,
+                    targetPort = port
+                )
+            } else {
+                val dialAddr = resolveHostCached(dialHost)
+                rawSocket.connect(InetSocketAddress(dialAddr, port), connectTimeoutMs)
+                rawSocket.soTimeout = connectTimeoutMs
+            }
 
             if (isTls) {
                 val cleanSni = sniHost.trim().trimEnd('.')
@@ -686,7 +706,7 @@ class DirectAmirDialer(
                 input = input,
                 rawOutput = rawOutput,
                 viaCleanIp = viaCleanIp,
-                routeLabel = routeLabel
+                routeLabel = effectiveRouteLabel
             )
         } catch (e: Exception) {
             runCatching { activeSocket.close() }

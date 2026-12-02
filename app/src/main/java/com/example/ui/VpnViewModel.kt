@@ -24,6 +24,7 @@ import com.example.model.PerAppMode
 import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
 import com.example.model.TunnelMode
+import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
@@ -417,6 +418,20 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setUpstreamProxy(config: UpstreamProxyConfig, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setUpstreamProxy(config)
+            onSaved()
+        }
+    }
+
+    fun setUpstreamProxyEnabled(enabled: Boolean, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setUpstreamProxyEnabled(enabled)
+            onSaved()
+        }
+    }
+
     fun setPerAppProxy(mode: PerAppMode, packages: Set<String>) {
         viewModelScope.launch { repo.setPerAppProxy(mode, packages) }
     }
@@ -453,11 +468,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             ?.socksEndpoint
             ?.substringAfterLast(':')
             ?.toIntOrNull()
+        val upstream = settings.value.upstreamProxy
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
                     profile = profile,
-                    connectedSocksPort = connectedSocksPort
+                    connectedSocksPort = connectedSocksPort,
+                    upstreamProxy = upstream
                 )
             }
             result.fold(
@@ -493,11 +510,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             null
         }
+        val upstream = settings.value.upstreamProxy
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
                     profile = profile,
-                    connectedSocksPort = connectedSocksPort
+                    connectedSocksPort = connectedSocksPort,
+                    upstreamProxy = upstream
                 )
             }
             result.fold(
@@ -529,6 +548,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         _configLatencies.update { current ->
             current + list.associate { it.id to ConfigLatencyState.Testing }
         }
+        val upstream = settings.value.upstreamProxy
         viewModelScope.launch {
             val semaphore = Semaphore(4)
             coroutineScope {
@@ -537,7 +557,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         semaphore.withPermit {
                             val result = TunnelDiagnostics.measureRealDelay(
                                 profile = profile,
-                                connectedSocksPort = null
+                                connectedSocksPort = null,
+                                upstreamProxy = upstream
                             )
                             result.fold(
                                 onSuccess = { res ->

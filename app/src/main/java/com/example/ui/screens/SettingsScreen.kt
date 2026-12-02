@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Lan
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Shield
@@ -28,30 +27,27 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.model.PerAppMode
 import com.example.model.TunnelMode
+import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.ui.i18n.AppStrings
-import com.example.ui.theme.MonoFont
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -62,6 +58,7 @@ fun SettingsScreen(
     vpnState: VpnState,
     tunnelMode: TunnelMode,
     allowLan: Boolean,
+    upstreamProxy: UpstreamProxyConfig,
     activeProfile: VpnProfile?,
     perAppMode: PerAppMode,
     perAppCount: Int,
@@ -69,6 +66,9 @@ fun SettingsScreen(
     updateStatusMsg: String?,
     onSelectMode: (TunnelMode) -> Unit,
     onToggleAllowLan: (Boolean) -> Unit,
+    onToggleUpstreamProxy: (Boolean) -> Unit,
+    onSaveUpstreamProxy: (UpstreamProxyConfig) -> Unit,
+    onInvalidUpstreamInput: () -> Unit,
     onOpenPerAppDialog: () -> Unit,
     onCheckUpdates: () -> Unit,
     onCopyText: (String) -> Unit
@@ -78,7 +78,9 @@ fun SettingsScreen(
     val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
     val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
     val socksPort = activeProfile?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT
+    val httpPort = VpnProfile.DEFAULT_HTTP_PORT
     val lanIp = remember(allowLan, vpnState) { detectDeviceLanIpv4() }
+    val bindHostDisplay = if (allowLan) (lanIp ?: "0.0.0.0") else "127.0.0.1"
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -211,7 +213,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Allow Connections from the LAN Card
+            // Allow Connections from the LAN + Local SOCKS5 & HTTP Proxy Ports Card
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -262,56 +264,76 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        if (allowLan) {
-                            val endpoint = "${lanIp ?: "0.0.0.0"}:$socksPort"
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = strings.settingsAllowLanAddressLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                                        )
-                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                            Text(
-                                                text = "socks5://$endpoint",
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontFamily = MonoFont,
-                                                    fontWeight = FontWeight.Bold
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = { onCopyText(endpoint) },
-                                        modifier = Modifier.testTag("settings_copy_lan_endpoint")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.ContentCopy,
-                                            contentDescription = strings.copyLinkAction,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
+                        val socksEndpoint = "$bindHostDisplay:$socksPort"
+                        val httpEndpoint = "$bindHostDisplay:$httpPort"
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (allowLan) {
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (allowLan) {
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                                 }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (allowLan) strings.settingsAllowLanAddressLabel else strings.settingsLocalProxiesLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (allowLan) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                                ProxyEndpointRow(
+                                    prefix = "socks5://",
+                                    endpoint = socksEndpoint,
+                                    highlight = allowLan,
+                                    copyDesc = strings.copyLinkAction,
+                                    testTag = "settings_copy_socks_endpoint",
+                                    onCopy = { onCopyText(socksEndpoint) }
+                                )
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                                )
+                                ProxyEndpointRow(
+                                    prefix = "http://",
+                                    endpoint = httpEndpoint,
+                                    highlight = allowLan,
+                                    copyDesc = strings.copyLinkAction,
+                                    testTag = "settings_copy_http_endpoint",
+                                    onCopy = { onCopyText(httpEndpoint) }
+                                )
                             }
                         }
                     }
                 }
+            }
+
+            // Psiphon-style Upstream Proxy Card (HTTP / SOCKS5)
+            item {
+                UpstreamProxySettingsCard(
+                    strings = strings,
+                    upstreamProxy = upstreamProxy,
+                    cardBg = cardBg,
+                    cardBorder = cardBorder,
+                    onToggleEnabled = onToggleUpstreamProxy,
+                    onSave = onSaveUpstreamProxy,
+                    onInvalid = onInvalidUpstreamInput
+                )
             }
 
             // Per-App Proxy Card (Connected to Settings tab)

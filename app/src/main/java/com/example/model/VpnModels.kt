@@ -63,6 +63,36 @@ enum class AppLang(val id: String) {
     }
 }
 
+enum class UpstreamProxyType(val id: String, val displayName: String) {
+    HTTP("http", "HTTP"),
+    SOCKS5("socks5", "SOCKS5");
+
+    companion object {
+        fun fromId(id: String?): UpstreamProxyType =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: HTTP
+    }
+}
+
+data class UpstreamProxyConfig(
+    val enabled: Boolean = false,
+    val type: UpstreamProxyType = UpstreamProxyType.HTTP,
+    val host: String = "",
+    val port: Int = DEFAULT_HTTP_UPSTREAM_PORT,
+    val username: String = "",
+    val password: String = ""
+) {
+    val isUsable: Boolean
+        get() = enabled && host.trim().isNotEmpty() && port in 1..65535
+
+    val endpointSummary: String
+        get() = "${type.id}://${host.trim()}:$port"
+
+    companion object {
+        const val DEFAULT_HTTP_UPSTREAM_PORT = 8080
+        const val DEFAULT_SOCKS_UPSTREAM_PORT = 1080
+    }
+}
+
 data class SubscriptionGroup(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -98,6 +128,7 @@ data class VpnProfile(
             .ifEmpty { DEFAULT_SUBPROTOS }
 
     companion object {
+        const val DEFAULT_HTTP_PORT = 40445
         const val DEFAULT_SOCKS_PORT = 40446
         const val DEFAULT_PROXY_DOMAIN = "Bpb.yousef.isegaro.com"
         val DEFAULT_CLEAN_IPS = listOf(
