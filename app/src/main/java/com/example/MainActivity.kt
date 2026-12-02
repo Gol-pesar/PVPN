@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,6 +101,8 @@ import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.ConfigsScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LogsScreen
+import com.example.ui.screens.SUB_FILTER_ALL
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SignupScreen
 import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.LeopardBackdrop
@@ -142,6 +145,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     val updateStatusMsg by vm.updateStatusMsg.collectAsState()
     val updateDismissed by vm.updateDismissed.collectAsState()
     val signupState by vm.signupState.collectAsState()
+    val updatingSubscriptionId by vm.updatingSubscriptionId.collectAsState()
 
     val strings = remember(settings.lang) { stringsFor(settings.lang) }
     val layoutDir = if (settings.lang == AppLang.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -161,6 +165,8 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
     }
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedSubFilter by remember { mutableStateOf(SUB_FILTER_ALL) }
+    var qrImportSubId by remember { mutableStateOf("") }
     var batteryExempt by remember { mutableStateOf(isBatteryOptimizationIgnored(context)) }
     var pendingConnectAfterNotif by remember { mutableStateOf(false) }
     var showQrScanner by remember { mutableStateOf(false) }
@@ -362,28 +368,35 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
                                 icon = { Icon(Icons.Filled.PowerSettingsNew, contentDescription = strings.navHome) },
-                                label = { Text(strings.navHome) },
+                                label = { Text(strings.navHome, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_home")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
                                 icon = { Icon(Icons.Filled.Tune, contentDescription = strings.navConfigs) },
-                                label = { Text(strings.navConfigs) },
+                                label = { Text(strings.navConfigs, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_configs")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
                                 icon = { Icon(Icons.Filled.CloudUpload, contentDescription = strings.navSignup) },
-                                label = { Text(strings.navSignup) },
+                                label = { Text(strings.navSignup, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_signup")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 3,
                                 onClick = { selectedTab = 3 },
+                                icon = { Icon(Icons.Filled.Settings, contentDescription = strings.navSettings) },
+                                label = { Text(strings.navSettings, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_settings")
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 4,
+                                onClick = { selectedTab = 4 },
                                 icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = strings.navLogs) },
-                                label = { Text(strings.navLogs) },
+                                label = { Text(strings.navLogs, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_logs")
                             )
                         }
@@ -402,7 +415,6 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 vpnState = vpnState,
                                 stats = stats,
                                 activeProfile = settings.activeProfile,
-                                tunnelMode = settings.tunnelMode,
                                 isInternetAvailable = isInternetAvailable,
                                 isPinging = isPinging,
                                 realDelayError = realDelayError,
@@ -413,7 +425,6 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 availableUpdate = availableUpdate,
                                 updateDismissed = updateDismissed,
                                 onToggleConnect = onToggleConnect,
-                                onSelectMode = { vm.setTunnelMode(it) },
                                 onToggleUseCleanIp = { enabled ->
                                     val wasConnected = vpnState is VpnState.Connected
                                     vm.setActiveProfileUseCleanIp(enabled) {
@@ -448,37 +459,75 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 lang = settings.lang,
                                 strings = strings,
                                 profiles = settings.profiles,
+                                subscriptions = settings.subscriptions,
                                 activeProfileId = settings.activeProfile?.id.orEmpty(),
+                                selectedSubscriptionFilter = selectedSubFilter,
+                                updatingSubscriptionId = updatingSubscriptionId,
                                 configLatencies = configLatencies,
                                 isTestingAllLatencies = isTestingAllLatencies,
-                                perAppMode = settings.perAppMode,
-                                perAppCount = settings.perAppPackages.size,
-                                isCheckingUpdate = isCheckingUpdate,
-                                updateStatusMsg = updateStatusMsg,
+                                onSelectSubscriptionFilter = { selectedSubFilter = it },
                                 onSelectProfile = { vm.selectProfile(it) },
                                 onSaveProfile = { vm.saveProfile(it) },
                                 onDeleteProfile = { vm.deleteProfile(it) },
+                                onSaveSubscription = { sub, shouldFetch ->
+                                    vm.saveSubscription(sub)
+                                    if (shouldFetch && sub.url.isNotBlank()) {
+                                        vm.refreshSubscription(sub) { res ->
+                                            uiScope.launch {
+                                                res.fold(
+                                                    onSuccess = { count ->
+                                                        snackbar.showSnackbar("${strings.subUpdatedToast} ($count)")
+                                                    },
+                                                    onFailure = { err ->
+                                                        snackbar.showSnackbar("${strings.subUpdateFailedToast}: ${err.message.orEmpty()}")
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                onRefreshSubscription = { sub ->
+                                    vm.refreshSubscription(sub) { res ->
+                                        uiScope.launch {
+                                            res.fold(
+                                                onSuccess = { count ->
+                                                    snackbar.showSnackbar("${strings.subUpdatedToast} ($count)")
+                                                },
+                                                onFailure = { err ->
+                                                    snackbar.showSnackbar("${strings.subUpdateFailedToast}: ${err.message.orEmpty()}")
+                                                }
+                                            )
+                                        }
+                                    }
+                                },
+                                onDeleteSubscription = { subId, deleteConfigs ->
+                                    vm.deleteSubscription(subId, deleteProfiles = deleteConfigs)
+                                    if (selectedSubFilter == subId) {
+                                        selectedSubFilter = SUB_FILTER_ALL
+                                    }
+                                },
                                 onTestConfigLatency = { vm.testConfigRealDelay(it) },
                                 onTestAllLatencies = { vm.testAllConfigsRealDelay() },
-                                onImportClipboard = {
+                                onImportClipboard = { targetSubId ->
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                     val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                                    val count = vm.importFromText(clip)
+                                    val count = vm.importFromText(clip, subscriptionId = targetSubId)
                                     uiScope.launch {
                                         snackbar.showSnackbar(
                                             if (count > 0) "${strings.importedToast} ($count)" else strings.invalidConfigToast
                                         )
                                     }
                                 },
-                                onOpenQrScanner = { showQrScanner = true },
+                                onOpenQrScanner = { targetSubId ->
+                                    qrImportSubId = targetSubId
+                                    showQrScanner = true
+                                },
                                 onCopyProfileUri = { profile ->
                                     val uri = AmirConfigCodec.encode(profile)
                                     copyToClipboard(context, uri)
                                     uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
                                 },
-                                onExportProfileQr = { exportQrProfile = it },
-                                onOpenPerAppDialog = { showPerAppDialog = true },
-                                onCheckUpdates = { vm.checkForUpdates(silent = false) }
+                                onExportProfileQr = { exportQrProfile = it }
                             )
 
                             2 -> SignupScreen(
@@ -499,18 +548,17 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 onSelectAzureRegion = { vm.selectSignupAzureRegion(it) },
                                 onUpdateCustomAzureRegion = { vm.updateSignupCustomAzureRegion(it) },
                                 onDeployWorker = { vm.deployCloudflareWorker() },
-                                onImportAndActivateConfig = { key ->
-                                    val count = vm.importFromText(key)
-                                    if (count > 0) {
-                                        selectedTab = 0
-                                        uiScope.launch {
-                                            snackbar.showSnackbar(strings.signupImportedAndActiveToast)
-                                        }
-                                    } else {
-                                        uiScope.launch {
-                                            snackbar.showSnackbar(strings.invalidConfigToast)
-                                        }
+                                onGoConnect = {
+                                    selectedTab = 0
+                                    uiScope.launch {
+                                        snackbar.showSnackbar(strings.signupImportedAndActiveToast)
                                     }
+                                },
+                                onViewConfigs = { savedSubId ->
+                                    if (!savedSubId.isNullOrBlank()) {
+                                        selectedSubFilter = savedSubId
+                                    }
+                                    selectedTab = 1
                                 },
                                 onCopyText = { text ->
                                     copyToClipboard(context, text)
@@ -518,6 +566,32 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                 },
                                 onShowMessage = { msg ->
                                     uiScope.launch { snackbar.showSnackbar(msg) }
+                                }
+                            )
+
+                            3 -> SettingsScreen(
+                                isDark = isDark,
+                                strings = strings,
+                                vpnState = vpnState,
+                                tunnelMode = settings.tunnelMode,
+                                allowLan = settings.allowLan,
+                                activeProfile = settings.activeProfile,
+                                perAppMode = settings.perAppMode,
+                                perAppCount = settings.perAppPackages.size,
+                                isCheckingUpdate = isCheckingUpdate,
+                                updateStatusMsg = updateStatusMsg,
+                                onSelectMode = { vm.setTunnelMode(it) },
+                                onToggleAllowLan = { enabled ->
+                                    val wasConnected = vpnState is VpnState.Connected
+                                    vm.setAllowLan(enabled) {
+                                        if (wasConnected) startServiceNow()
+                                    }
+                                },
+                                onOpenPerAppDialog = { showPerAppDialog = true },
+                                onCheckUpdates = { vm.checkForUpdates(silent = false) },
+                                onCopyText = { text ->
+                                    copyToClipboard(context, text)
+                                    uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
                                 }
                             )
 
@@ -581,7 +655,7 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                     strings = strings,
                     onDecoded = { text ->
                         showQrScanner = false
-                        val count = vm.importFromText(text)
+                        val count = vm.importFromText(text, subscriptionId = qrImportSubId)
                         uiScope.launch {
                             snackbar.showSnackbar(
                                 if (count > 0) "${strings.importedToast} ($count)" else strings.invalidConfigToast

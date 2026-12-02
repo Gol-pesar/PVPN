@@ -27,7 +27,8 @@ import java.util.concurrent.atomic.AtomicInteger
 class Socks5ProxyServer(
     private val profile: VpnProfile,
     private val dialer: DirectAmirDialer,
-    @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope
+    @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope,
+    private val allowLan: Boolean = false
 ) {
     companion object {
         private const val HANDSHAKE_TIMEOUT_MS = 3_000
@@ -40,8 +41,11 @@ class Socks5ProxyServer(
     private val running = AtomicBoolean(false)
     private val threadCounter = AtomicInteger(1)
 
+    val bindHost: String
+        get() = if (allowLan) "0.0.0.0" else "127.0.0.1"
+
     val listenEndpoint: String
-        get() = "127.0.0.1:${profile.socksPort}"
+        get() = "$bindHost:${profile.socksPort}"
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -50,7 +54,7 @@ class Socks5ProxyServer(
         })
         executor = pool
 
-        val bindAddr = InetSocketAddress(InetAddress.getByName("127.0.0.1"), profile.socksPort)
+        val bindAddr = InetSocketAddress(InetAddress.getByName(bindHost), profile.socksPort)
         var boundSocket: ServerSocket? = null
         var lastBindErr: Exception? = null
         for (attempt in 0 until 10) {
@@ -81,7 +85,8 @@ class Socks5ProxyServer(
             throw lastBindErr ?: IOException("Unable to bind SOCKS5 on $listenEndpoint")
         }
         serverSocket = ss
-        VpnStateStore.log(LogLevel.SUCCESS, "SOCKS5", "Listening on $listenEndpoint (direct Telegram-ready)")
+        val scopeLabel = if (allowLan) "LAN + local" else "direct Telegram-ready"
+        VpnStateStore.log(LogLevel.SUCCESS, "SOCKS5", "Listening on $listenEndpoint ($scopeLabel)")
 
         acceptThread = Thread({
             while (running.get()) {

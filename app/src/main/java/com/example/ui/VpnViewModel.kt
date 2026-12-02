@@ -21,6 +21,7 @@ import com.example.model.GeoLocationInfo
 import com.example.model.LogEntry
 import com.example.model.LogLevel
 import com.example.model.PerAppMode
+import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
 import com.example.model.TunnelMode
 import com.example.model.VpnProfile
@@ -33,6 +34,9 @@ import com.example.vpn.DeployResult
 import com.example.vpn.DeployStage
 import com.example.vpn.TunnelDiagnostics
 import com.example.vpn.VerifiedAccount
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -66,7 +70,9 @@ data class SignupUiState(
     val isDeploying: Boolean = false,
     val deployStage: DeployStage? = null,
     val errorMessage: String? = null,
-    val deployResult: DeployResult? = null
+    val deployResult: DeployResult? = null,
+    val savedSubscriptionId: String? = null,
+    val savedSubscriptionName: String? = null
 ) {
     val effectiveAzureRegion: String
         get() = customAzureRegion.trim().ifEmpty { azureRegion }
@@ -130,6 +136,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _signupState = MutableStateFlow(SignupUiState())
     val signupState: StateFlow<SignupUiState> = _signupState.asStateFlow()
+
+    private val _updatingSubscriptionId = MutableStateFlow<String?>(null)
+    val updatingSubscriptionId: StateFlow<String?> = _updatingSubscriptionId.asStateFlow()
 
     @Volatile
     private var geoCache: GeoCacheState = GeoCacheState()
@@ -310,15 +319,102 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importFromText(text: String): Int {
+    fun importFromText(text: String, subscriptionId: String = ""): Int {
         val parsed = AmirConfigCodec.decodeMany(text)
         if (parsed.isEmpty()) return 0
-        viewModelScope.launch { repo.importProfiles(parsed) }
+        viewModelScope.launch { repo.importProfiles(parsed, subscriptionId = subscriptionId) }
         return parsed.size
+    }
+
+    fun saveSubscription(subscription: SubscriptionGroup) {
+        viewModelScope.launch { repo.saveSubscription(subscription) }
+    }
+
+    fun deleteSubscription(subscriptionId: String, deleteProfiles: Boolean) {
+        viewModelScope.launch { repo.deleteSubscription(subscriptionId, deleteProfiles = deleteProfiles) }
+    }
+
+    fun refreshSubscription(
+        subscription: SubscriptionGroup,
+        onComplete: (Result<Int>) -> Unit = {}
+    ) {
+        if (subscription.url.isBlank() || _updatingSubscriptionId.value != null) return
+        val isFa = settings.value.lang == AppLang.FA
+        _updatingSubscriptionId.value = subscription.id
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val safeUrl = CloudflareDeployer.validateRemoteScriptUrl(subscription.url, isFa)
+                    val conn = (URL(safeUrl).openConnection() as HttpURLConnection)
+                    val body = try {
+                        conn.requestMethod = "GET"
+                        conn.connectTimeout = 15_000
+                        conn.readTimeout = 20_000
+                        conn.instanceFollowRedirects = true
+                        conn.setRequestProperty("User-Agent", "PalaNG-Android/3.0")
+                        if (conn.responseCode !in 200..299) {
+                            throw IllegalStateException("HTTP ${conn.responseCode}")
+                        }
+                        conn.inputStream.use { input ->
+                            val out = ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > 2 * 1024 * 1024) throw IllegalStateException("Subscription too large")
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray().toString(Charsets.UTF_8)
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                    val decodedDirect = AmirConfigCodec.decodeMany(body)
+                    val profiles = if (decodedDirect.isNotEmpty()) {
+                        decodedDirect
+                    } else {
+                        val b64 = runCatching {
+                            String(android.util.Base64.decode(body.trim(), android.util.Base64.DEFAULT), Charsets.UTF_8)
+                        }.getOrDefault("")
+                        AmirConfigCodec.decodeMany(b64)
+                    }
+                    if (profiles.isEmpty()) {
+                        throw IllegalStateException(
+                            if (isFa) "هیچ کانفیگ معتبری در لینک اشتراک یافت نشد."
+                            else "No valid AMIR/AMIR2 configs found in subscription."
+                        )
+                    }
+                    repo.replaceSubscriptionProfiles(
+                        subscription = subscription.copy(lastUpdatedMs = System.currentTimeMillis()),
+                        profiles = profiles
+                    )
+                    profiles.size
+                }
+            }
+            _updatingSubscriptionId.value = null
+            result.fold(
+                onSuccess = { count ->
+                    VpnStateStore.log(LogLevel.SUCCESS, "SUB", "${subscription.name}: $count configs updated")
+                },
+                onFailure = { err ->
+                    VpnStateStore.log(LogLevel.ERROR, "SUB", "${subscription.name}: ${err.message}")
+                }
+            )
+            onComplete(result)
+        }
     }
 
     fun setTunnelMode(mode: TunnelMode) {
         viewModelScope.launch { repo.setTunnelMode(mode) }
+    }
+
+    fun setAllowLan(allowLan: Boolean, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setAllowLan(allowLan)
+            onSaved()
+        }
     }
 
     fun setPerAppProxy(mode: PerAppMode, packages: Set<String>) {
@@ -705,6 +801,23 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             }
             res.fold(
                 onSuccess = { deployRes ->
+                    // Automatically add deployed config into a brand-new Subscription category and activate it
+                    val newSubName = "Cloudflare • ${deployRes.workerName}"
+                    val newSub = SubscriptionGroup(
+                        id = UUID.randomUUID().toString(),
+                        name = newSubName,
+                        url = "",
+                        lastUpdatedMs = System.currentTimeMillis()
+                    )
+                    val decodedProfile = AmirConfigCodec.decode(deployRes.configKey).getOrNull()
+                    if (decodedProfile != null) {
+                        repo.createSubscriptionWithProfiles(
+                            subscription = newSub,
+                            profiles = listOf(decodedProfile),
+                            setActive = true
+                        )
+                    }
+
                     _signupState.update { current ->
                         val verified = current.verifiedAccount ?: VerifiedAccount(
                             accountId = deployRes.accountId,
@@ -719,13 +832,15 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                             workerName = deployRes.workerName,
                             authValue = deployRes.authValue,
                             errorMessage = null,
-                            deployResult = deployRes
+                            deployResult = deployRes,
+                            savedSubscriptionId = if (decodedProfile != null) newSub.id else null,
+                            savedSubscriptionName = if (decodedProfile != null) newSubName else null
                         )
                     }
                     VpnStateStore.log(
                         LogLevel.SUCCESS,
                         "DEPLOY",
-                        "Worker '${deployRes.workerName}' deployed (${deployRes.preset.id}, ${deployRes.placement})"
+                        "Worker '${deployRes.workerName}' deployed (${deployRes.preset.id}, ${deployRes.placement}) -> Subscription '$newSubName'"
                     )
                 },
                 onFailure = { err ->

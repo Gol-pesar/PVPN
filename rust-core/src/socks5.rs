@@ -154,7 +154,8 @@ pub async fn run_socks5_server(
     stats: Arc<CoreStats>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let bind_addr = SocketAddr::from(([127, 0, 0, 1], cfg.socks_port));
+    let bind_ip = if cfg.allow_lan { [0, 0, 0, 0] } else { [127, 0, 0, 1] };
+    let bind_addr = SocketAddr::from((bind_ip, cfg.socks_port));
     let mut listener_opt = None;
     let mut last_err = None;
     for attempt in 0..10 {

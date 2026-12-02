@@ -6,8 +6,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
@@ -40,7 +39,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -60,11 +59,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,7 +70,6 @@ import com.example.model.AmirProtocolType
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
 import com.example.model.GeoLocationInfo
-import com.example.model.TunnelMode
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
@@ -98,7 +95,6 @@ fun HomeScreen(
     vpnState: VpnState,
     stats: VpnStats,
     activeProfile: VpnProfile?,
-    tunnelMode: TunnelMode,
     isInternetAvailable: Boolean,
     isPinging: Boolean,
     realDelayError: String?,
@@ -109,7 +105,6 @@ fun HomeScreen(
     availableUpdate: AppUpdateInfo?,
     updateDismissed: Boolean,
     onToggleConnect: () -> Unit,
-    onSelectMode: (TunnelMode) -> Unit,
     onToggleUseCleanIp: (Boolean) -> Unit,
     onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
@@ -121,7 +116,6 @@ fun HomeScreen(
     onOpenTelegramSocks: (Int) -> Unit
 ) {
     val isConnected = vpnState is VpnState.Connected
-    val isConnecting = vpnState is VpnState.Connecting
     val connectedAccent = if (isDark) StatusConnectedDark else StatusConnectedLight
     val connectingAccent = if (isDark) StatusConnectingDark else StatusConnectingLight
     val errorAccent = if (isDark) StatusErrorDark else StatusErrorLight
@@ -163,9 +157,9 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 18.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (availableUpdate != null && !updateDismissed) {
                 UpdateBannerCard(
@@ -192,21 +186,25 @@ fun HomeScreen(
                 strings = strings
             )
 
-            // Executive Full-Width Connection Control Bar
+            // Executive Full-Width Connection Control Bar with Integrated Real Delay
             ConnectionControlBar(
                 isDark = isDark,
                 vpnState = vpnState,
-                activeProtocol = activeProfile?.protocol,
+                activeProfile = activeProfile,
+                stats = stats,
                 elapsedSec = elapsedSec,
+                isPinging = isPinging,
+                realDelayError = realDelayError,
                 accentColor = accentColor,
                 connectedAccent = connectedAccent,
                 errorAccent = errorAccent,
                 strings = strings,
-                onClick = onToggleConnect
+                onClick = onToggleConnect,
+                onTestPing = onTestPing
             )
 
-            // Connection Geo-Location Bar (Globe Icon + Country Flag Emoji & Name)
-            GeoLocationCard(
+            // Compact Connection Geo-Location Bar (Slim & readable without extra scrolling)
+            CompactGeoLocationCard(
                 lang = lang,
                 strings = strings,
                 geoLocation = geoLocation,
@@ -219,18 +217,28 @@ fun HomeScreen(
                 onTestGeo = onTestGeoLocation
             )
 
+            // Ultra-Compact Unified Download & Upload Traffic Strip
+            CompactTrafficStrip(
+                strings = strings,
+                stats = stats,
+                downloadTint = connectedAccent,
+                uploadTint = MaterialTheme.colorScheme.secondary,
+                cardBg = cardBg,
+                cardBorder = cardBorder
+            )
+
             // Clean IP Toggle Directly on Home Screen + Slow-Speed Hint
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBg),
                 border = BorderStroke(1.dp, cardBorder)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -239,14 +247,14 @@ fun HomeScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Dns,
                                 contentDescription = strings.cleanIpToggleTitle,
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                             Text(
                                 text = strings.cleanIpToggleTitle,
@@ -265,167 +273,27 @@ fun HomeScreen(
                     }
                     Text(
                         text = strings.cleanIpSlowHint,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
 
-            // Tunnel Mode Selector (complete text, zero ellipsis)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = tunnelMode == TunnelMode.VPN_AND_SOCKS5,
-                    enabled = !isConnected && !isConnecting,
-                    onClick = { onSelectMode(TunnelMode.VPN_AND_SOCKS5) },
-                    leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    label = {
-                        Text(
-                            text = strings.modeFullVpn,
-                            style = MaterialTheme.typography.labelMedium,
-                            textAlign = TextAlign.Center
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .testTag("mode_vpn_button")
-                )
-                FilterChip(
-                    selected = tunnelMode == TunnelMode.SOCKS5_ONLY,
-                    enabled = !isConnected && !isConnecting,
-                    onClick = { onSelectMode(TunnelMode.SOCKS5_ONLY) },
-                    leadingIcon = { Icon(Icons.Filled.Router, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    label = {
-                        Text(
-                            text = strings.modeSocksOnly,
-                            style = MaterialTheme.typography.labelMedium,
-                            textAlign = TextAlign.Center
-                        )
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 52.dp)
-                        .testTag("mode_socks_button")
-                )
-            }
-
-            // Speed & Traffic Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                MetricCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.ArrowDownward,
-                    iconTint = connectedAccent,
-                    title = strings.downloadLabel,
-                    speedText = "${formatBytes(stats.rxBps)}/s",
-                    totalText = formatBytes(stats.rxBytes),
-                    cardBg = cardBg,
-                    cardBorder = cardBorder
-                )
-                MetricCard(
-                    modifier = Modifier.weight(1f),
-                    icon = Icons.Filled.ArrowUpward,
-                    iconTint = MaterialTheme.colorScheme.secondary,
-                    title = strings.uploadLabel,
-                    speedText = "${formatBytes(stats.txBps)}/s",
-                    totalText = formatBytes(stats.txBytes),
-                    cardBg = cardBg,
-                    cardBorder = cardBorder
-                )
-            }
-
-            // Real Delay & Flows Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBg),
-                border = BorderStroke(1.dp, cardBorder)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Speed,
-                            contentDescription = strings.realDelayLabel,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = strings.realDelayLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                val pingVal = stats.lastPingMs?.let { "$it ms" } ?: "-- ms"
-                                Text(
-                                    text = "$pingVal • ${stats.activeTunnels} ${strings.activeTunnelsLabel}",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFont),
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            if (realDelayError != null && !isPinging) {
-                                Text(
-                                    text = "${strings.delayFailed}: $realDelayError",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = errorAccent
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.width(8.dp))
-
-                    FilledTonalButton(
-                        onClick = onTestPing,
-                        enabled = !isPinging && activeProfile != null,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("ping_test_button"),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        if (isPinging) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.testingPing, style = MaterialTheme.typography.labelMedium)
-                        } else {
-                            Text(strings.testRealDelayAction)
-                        }
-                    }
-                }
-            }
-
-            // Active Config Card (shows full profile name, protocol AMIR/AMIR2, worker host, route & AMIR2 Proxy IP)
+            // Active Config Card (compact)
             Card(
                 onClick = onOpenConfigs,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("active_config_card"),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = cardBg),
                 border = BorderStroke(1.dp, cardBorder)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -441,22 +309,24 @@ fun HomeScreen(
                                 imageVector = Icons.Filled.Tune,
                                 contentDescription = strings.activeConfigLabel,
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                             Text(
                                 text = activeProfile?.name ?: strings.noConfigTitle,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = RoundedCornerShape(7.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 border = BorderStroke(
                                     1.dp,
@@ -470,10 +340,13 @@ fun HomeScreen(
                                         fontWeight = FontWeight.Bold
                                     ),
                                     color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
-                            TextButton(onClick = onOpenConfigs) {
+                            TextButton(
+                                onClick = onOpenConfigs,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
                                 Text(strings.openConfigsAction)
                             }
                         }
@@ -481,25 +354,20 @@ fun HomeScreen(
 
                     if (activeProfile != null) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = activeProfile.workerHost,
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             val ips = activeProfile.cleanIpList
-                            val protos = activeProfile.subprotocolList
                             val edgeSummary = when {
                                 !activeProfile.useCleanIp || ips.isEmpty() -> "Direct TLS"
                                 ips.size > 1 -> "${ips.size} Clean IPs"
                                 else -> ips.first()
                             }
-                            val protoSummary = if (protos.size > 1) "${protos.size} protos" else protos.first()
                             val routeText = (vpnState as? VpnState.Connected)?.routeLabel
-                                ?: stats.activeRoute.ifBlank { "$edgeSummary • $protoSummary" }
+                                ?: stats.activeRoute.ifBlank { edgeSummary }
                             Text(
-                                text = "$routeText • SOCKS5 :${activeProfile.socksPort}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary
+                                text = "${activeProfile.workerHost}  •  $routeText  •  :${activeProfile.socksPort}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -512,13 +380,13 @@ fun HomeScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
                                     ) {
                                         Text(
                                             text = strings.amir2ActiveProxyLabel,
@@ -531,24 +399,27 @@ fun HomeScreen(
                                                 fontFamily = if (activeProfile.proxyIp.isNotBlank()) MonoFont else MaterialTheme.typography.bodySmall.fontFamily,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     Spacer(Modifier.width(8.dp))
                                     FilledTonalButton(
                                         onClick = onPickAmir2Proxy,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                         modifier = Modifier
-                                            .heightIn(min = 44.dp)
+                                            .heightIn(min = 42.dp)
                                             .testTag("home_amir2_proxy_button"),
-                                        shape = RoundedCornerShape(12.dp)
+                                        shape = RoundedCornerShape(10.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Filled.Language,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(strings.pickProxyIpAction, style = MaterialTheme.typography.labelMedium)
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(strings.pickProxyIpAction, style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
@@ -569,20 +440,20 @@ fun HomeScreen(
                 onClick = { onOpenTelegramSocks(socksPort) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 46.dp)
                     .testTag("telegram_socks_button"),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = strings.telegramProxyAction,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text("${strings.telegramProxyAction} (127.0.0.1:$socksPort)")
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -591,13 +462,17 @@ fun HomeScreen(
 private fun ConnectionControlBar(
     isDark: Boolean,
     vpnState: VpnState,
-    activeProtocol: AmirProtocolType?,
+    activeProfile: VpnProfile?,
+    stats: VpnStats,
     elapsedSec: Long,
+    isPinging: Boolean,
+    realDelayError: String?,
     accentColor: Color,
     connectedAccent: Color,
     errorAccent: Color,
     strings: AppStrings,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onTestPing: () -> Unit
 ) {
     val isConnected = vpnState is VpnState.Connected
     val isConnecting = vpnState is VpnState.Connecting
@@ -612,32 +487,32 @@ private fun ConnectionControlBar(
         onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 84.dp)
             .testTag("vpn_connect_button"),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = barContainer),
         border = BorderStroke(if (isConnected) 1.5.dp else 1.dp, borderColor)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Primary Connection Header Row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Status Emblem
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(13.dp))
                         .background(accentColor.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (isConnecting) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.4.dp,
                             color = accentColor
                         )
                     } else {
@@ -645,15 +520,15 @@ private fun ConnectionControlBar(
                             imageVector = if (isConnected) Icons.Filled.Shield else Icons.Filled.PowerSettingsNew,
                             contentDescription = if (isConnected) strings.disconnectAction else strings.connectAction,
                             tint = accentColor,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(23.dp)
                         )
                     }
                 }
 
-                // Status & Live Timer / Hint (complete text, zero truncation)
+                // Status & Live Timer / Hint
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -680,13 +555,13 @@ private fun ConnectionControlBar(
 
                     if (isConnected) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            val protoSuffix = activeProtocol?.displayName?.let { " • $it" }.orEmpty()
+                            val protoSuffix = activeProfile?.protocol?.displayName?.let { " • $it" }.orEmpty()
                             Text(
                                 text = "${formatDuration(elapsedSec)}$protoSuffix",
-                                style = MaterialTheme.typography.bodyMedium.copy(
+                                style = MaterialTheme.typography.bodySmall.copy(
                                     fontFamily = MonoFont,
                                     fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.8.sp
+                                    letterSpacing = 0.6.sp
                                 ),
                                 color = connectedAccent
                             )
@@ -700,7 +575,9 @@ private fun ConnectionControlBar(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (vpnState is VpnState.Error) errorAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (vpnState is VpnState.Error) errorAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -717,13 +594,13 @@ private fun ConnectionControlBar(
                     else -> MaterialTheme.colorScheme.onPrimary
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(13.dp),
                     color = pillBg
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.PowerSettingsNew,
@@ -741,6 +618,87 @@ private fun ConnectionControlBar(
                             fontWeight = FontWeight.Bold,
                             color = pillFg
                         )
+                    }
+                }
+            }
+
+            // Integrated Real Delay Strip directly inside the Connection Card
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f),
+                modifier = Modifier.padding(horizontal = 14.dp)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Speed,
+                        contentDescription = strings.realDelayLabel,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = strings.realDelayLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                val pingVal = stats.lastPingMs?.let { "$it ms" } ?: "-- ms"
+                                Text(
+                                    text = "$pingVal • ${stats.activeTunnels} ${strings.activeTunnelsLabel}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = MonoFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (realDelayError != null && !isPinging) {
+                            Text(
+                                text = "${strings.delayFailed}: $realDelayError",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = errorAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                FilledTonalButton(
+                    onClick = onTestPing,
+                    enabled = !isPinging && activeProfile != null,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag("ping_test_button"),
+                    shape = RoundedCornerShape(11.dp)
+                ) {
+                    if (isPinging) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(strings.testingPing, style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        Text(strings.testRealDelayAction, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -766,7 +724,7 @@ private fun ConnectionControlBar(
 }
 
 @Composable
-private fun GeoLocationCard(
+private fun CompactGeoLocationCard(
     lang: AppLang,
     strings: AppStrings,
     geoLocation: GeoLocationInfo?,
@@ -780,149 +738,195 @@ private fun GeoLocationCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = cardBg),
         border = BorderStroke(1.dp, cardBorder)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Public,
-                        contentDescription = strings.geoLocationTitle,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = strings.geoLocationTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                Spacer(Modifier.width(8.dp))
-
-                // Globe Icon Action Button (48dp touch target)
-                FilledTonalIconButton(
-                    onClick = onTestGeo,
-                    enabled = canTest && !isTestingGeo,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("geo_location_test_button")
-                ) {
-                    if (isTestingGeo) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.Public,
-                            contentDescription = strings.geoTestButtonDesc,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
-
-            when {
-                isTestingGeo && geoLocation == null -> {
-                    Text(
-                        text = strings.geoTesting,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                geoLocation != null -> {
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val sideBySide = maxWidth >= 320.dp
-                        if (sideBySide) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                when {
+                    geoLocation != null -> {
+                        // Single sleek horizontal hop line: Flag Country -> Flag Country [Colo]
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("geo_primary_node")
                             ) {
-                                GeoHopPill(
-                                    label = strings.geoPrimaryLabel,
-                                    info = geoLocation,
-                                    lang = lang,
-                                    fallbackText = strings.geoUnavailable,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("geo_primary_node")
-                                )
-                                GeoHopArrowBadge(
-                                    icon = Icons.AutoMirrored.Filled.ArrowForward,
-                                    contentDescription = strings.geoArrowDesc
-                                )
-                                GeoHopPill(
-                                    label = strings.geoCloudflareLabel,
-                                    info = geoLocation.secondary,
-                                    lang = lang,
-                                    fallbackText = if (isTestingGeo) strings.geoTesting else strings.geoUnavailable,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("geo_secondary_node")
+                                Text(
+                                    text = "${geoLocation.flagEmoji} ${geoLocation.displayCountry(lang)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                 )
                             }
-                        } else {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = strings.geoArrowDesc,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .testTag("geo_hop_arrow")
+                            )
+
+                            val sec = geoLocation.secondary
+                            val secText = if (sec != null) {
+                                val coloTag = if (sec.colo.isNotBlank()) " • ${sec.colo}" else ""
+                                "${sec.flagEmoji} ${sec.displayCountry(lang)}$coloTag"
+                            } else {
+                                if (isTestingGeo) strings.geoTesting else strings.geoUnavailable
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("geo_secondary_node")
                             ) {
-                                GeoHopPill(
-                                    label = strings.geoPrimaryLabel,
-                                    info = geoLocation,
-                                    lang = lang,
-                                    fallbackText = strings.geoUnavailable,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("geo_primary_node")
+                                Text(
+                                    text = secText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (sec != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                                 )
-                                GeoHopArrowBadge(
-                                    icon = Icons.Filled.ArrowDownward,
-                                    contentDescription = strings.geoArrowDesc
+                            }
+                        }
+
+                        // Compact secondary metadata line (IP / city)
+                        val metaLine = buildString {
+                            if (geoLocation.ip.isNotBlank()) append(geoLocation.ip)
+                            if (geoLocation.city.isNotBlank()) {
+                                if (isNotEmpty()) append(" • ")
+                                append(geoLocation.city)
+                            }
+                            val secIp = geoLocation.secondary?.ip.orEmpty()
+                            if (secIp.isNotBlank() && secIp != geoLocation.ip) {
+                                if (isNotEmpty()) append("  →  ")
+                                append(secIp)
+                            }
+                        }
+                        if (metaLine.isNotEmpty()) {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                GeoHopPill(
-                                    label = strings.geoCloudflareLabel,
-                                    info = geoLocation.secondary,
-                                    lang = lang,
-                                    fallbackText = if (isTestingGeo) strings.geoTesting else strings.geoUnavailable,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("geo_secondary_node")
+                            }
+                        }
+                    }
+
+                    isTestingGeo -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = strings.geoLocationTitle,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.geoTesting,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    geoError != null -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = strings.geoLocationTitle,
+                                tint = errorAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.geoFailed,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = errorAccent
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = strings.geoLocationTitle,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = strings.geoLocationTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = strings.geoTapToTest,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
                 }
-                geoError != null -> {
-                    Text(
-                        text = strings.geoFailed,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = errorAccent
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            // 48dp accessible Globe action button
+            FilledTonalIconButton(
+                onClick = onTestGeo,
+                enabled = canTest && !isTestingGeo,
+                modifier = Modifier
+                    .size(44.dp)
+                    .testTag("geo_location_test_button")
+            ) {
+                if (isTestingGeo) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
                     )
-                }
-                else -> {
-                    Text(
-                        text = strings.geoTapToTest,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Public,
+                        contentDescription = strings.geoTestButtonDesc,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -931,149 +935,99 @@ private fun GeoLocationCard(
 }
 
 @Composable
-private fun GeoHopArrowBadge(
-    icon: ImageVector,
-    contentDescription: String
-) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .size(32.dp)
-            .testTag("geo_hop_arrow")
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun GeoHopPill(
-    label: String,
-    info: GeoLocationInfo?,
-    lang: AppLang,
-    fallbackText: String,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.secondary
-            )
-            if (info != null) {
-                Text(
-                    text = "${info.flagEmoji} ${info.displayCountry(lang)}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                val detailMeta = buildString {
-                    if (info.city.isNotBlank()) append(info.city)
-                    if (info.colo.isNotBlank()) {
-                        if (isNotEmpty()) append(" • ")
-                        append(info.colo)
-                    }
-                }
-                if (detailMeta.isNotEmpty()) {
-                    Text(
-                        text = detailMeta,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (info.ip.isNotBlank()) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            text = info.ip,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                Text(
-                    text = fallbackText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MetricCard(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    speedText: String,
-    totalText: String,
+private fun CompactTrafficStrip(
+    strings: AppStrings,
+    stats: VpnStats,
+    downloadTint: Color,
+    uploadTint: Color,
     cardBg: Color,
-    cardBorder: Color,
-    modifier: Modifier = Modifier
+    cardBorder: Color
 ) {
     Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = cardBg),
         border = BorderStroke(1.dp, cardBorder)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            // Download half
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp)
+                    imageVector = Icons.Filled.ArrowDownward,
+                    contentDescription = strings.downloadLabel,
+                    tint = downloadTint,
+                    modifier = Modifier.size(16.dp)
                 )
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column {
+                        Text(
+                            text = "${formatBytes(stats.rxBps)}/s",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = formatBytes(stats.rxBytes),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Text(
-                    text = speedText,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = MonoFont,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
+
+            // Subtle vertical divider
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .width(1.dp)
+                    .height(26.dp)
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            )
+
+            // Upload half
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ArrowUpward,
+                    contentDescription = strings.uploadLabel,
+                    tint = uploadTint,
+                    modifier = Modifier.size(16.dp)
                 )
-                Text(
-                    text = totalText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column {
+                        Text(
+                            text = "${formatBytes(stats.txBps)}/s",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = formatBytes(stats.txBytes),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
     }

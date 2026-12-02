@@ -63,6 +63,13 @@ enum class AppLang(val id: String) {
     }
 }
 
+data class SubscriptionGroup(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val url: String = "",
+    val lastUpdatedMs: Long = System.currentTimeMillis()
+)
+
 data class VpnProfile(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -76,7 +83,8 @@ data class VpnProfile(
     val dnsServer: String = DEFAULT_DNS,
     val protocol: AmirProtocolType = AmirProtocolType.AMIR,
     val proxyIp: String = "",
-    val proxyDomain: String = DEFAULT_PROXY_DOMAIN
+    val proxyDomain: String = DEFAULT_PROXY_DOMAIN,
+    val subscriptionId: String = ""
 ) {
     val cleanIpList: List<String>
         get() = cleanIp.split(',', ';', '\n', '\r', ' ')

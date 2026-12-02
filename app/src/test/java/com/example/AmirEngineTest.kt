@@ -855,4 +855,88 @@ class AmirEngineTest {
         assertFalse(com.example.vpn.CloudflareDeployer.looksLikeCloudflareToken("https://example.com"))
         assertFalse(com.example.vpn.CloudflareDeployer.looksLikeCloudflareToken("short"))
     }
+
+    @Test
+    fun `leopard motion state transitions smoothly through sitting without abrupt jumps`() {
+        var state = com.example.ui.components.LeopardMotionState(
+            fromMood = com.example.ui.components.LeopardMood.SLEEPING,
+            toMood = com.example.ui.components.LeopardMood.SLEEPING,
+            transitionProgress = 1f
+        )
+
+        // Jumping directly from SLEEPING -> RUNNING must chain through SITTING first
+        state = com.example.ui.components.stepLeopardMotion(
+            state = state,
+            desiredMood = com.example.ui.components.LeopardMood.RUNNING,
+            targetRunRate = 2.0f,
+            dtSec = 0.016f
+        )
+        assertEquals(com.example.ui.components.LeopardMood.SLEEPING, state.fromMood)
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, state.toMood)
+        assertTrue(state.isTransitioning)
+        assertTrue("sleepWeight should still be dominant at start", state.sleepWeight > 0.9f)
+        assertEquals(0f, state.runWeight, 0.0001f)
+
+        // Advance ~0.70s: finishes SLEEPING -> SITTING and chains cleanly into SITTING -> RUNNING
+        repeat(45) {
+            state = com.example.ui.components.stepLeopardMotion(
+                state = state,
+                desiredMood = com.example.ui.components.LeopardMood.RUNNING,
+                targetRunRate = 2.0f,
+                dtSec = 0.016f
+            )
+        }
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, state.fromMood)
+        assertEquals(com.example.ui.components.LeopardMood.RUNNING, state.toMood)
+        assertTrue(state.isTransitioning)
+
+        // Reversing mid-transition smoothly flips progress instead of popping
+        val prevRunWeight = state.runWeight
+        state = com.example.ui.components.stepLeopardMotion(
+            state = state,
+            desiredMood = com.example.ui.components.LeopardMood.SITTING,
+            targetRunRate = 2.0f,
+            dtSec = 0.001f
+        )
+        assertEquals(com.example.ui.components.LeopardMood.RUNNING, state.fromMood)
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, state.toMood)
+        assertEquals(prevRunWeight, state.runWeight, 0.05f)
+
+        // Advance to settle into SITTING
+        repeat(60) {
+            state = com.example.ui.components.stepLeopardMotion(
+                state = state,
+                desiredMood = com.example.ui.components.LeopardMood.SITTING,
+                targetRunRate = 2.0f,
+                dtSec = 0.016f
+            )
+        }
+        assertFalse(state.isTransitioning)
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, state.toMood)
+        assertEquals(1f, state.sitWeight, 0.0001f)
+    }
+
+    @Test
+    fun `stored settings include allowLan default false and subscription grouping fields`() {
+        val defaults = com.example.data.StoredSettings()
+        assertFalse(defaults.allowLan)
+        assertTrue(defaults.subscriptions.isEmpty())
+
+        val sub = com.example.model.SubscriptionGroup(
+            id = "sub-1",
+            name = "Cloudflare • my-worker",
+            url = ""
+        )
+        val profile = VpnProfile(
+            name = "Worker 1",
+            uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd",
+            workerHost = "my-worker.sub.workers.dev",
+            workerUrl = "wss://my-worker.sub.workers.dev/",
+            cleanIp = "",
+            subscriptionId = sub.id
+        )
+        assertEquals("sub-1", profile.subscriptionId)
+        assertEquals("Cloudflare • my-worker", sub.name)
+    }
 }
+

@@ -117,7 +117,8 @@ fun SignupScreen(
     onSelectAzureRegion: (String) -> Unit,
     onUpdateCustomAzureRegion: (String) -> Unit,
     onDeployWorker: () -> Unit,
-    onImportAndActivateConfig: (String) -> Unit,
+    onGoConnect: () -> Unit,
+    onViewConfigs: (String?) -> Unit,
     onCopyText: (String) -> Unit,
     onShowMessage: (String) -> Unit
 ) {
@@ -726,15 +727,17 @@ fun SignupScreen(
                 }
             }
 
-            // Result Card (Key + Direct Import + QR Code)
+            // Result Card (Key + Auto-Saved Subscription + QR Code)
             state.deployResult?.let { result ->
                 item {
                     DeployResultCard(
                         result = result,
+                        savedSubscriptionName = state.savedSubscriptionName,
                         strings = strings,
                         cardBg = cardBg,
                         okColor = okColor,
-                        onImportAndActivate = { onImportAndActivateConfig(result.configKey) },
+                        onGoConnect = onGoConnect,
+                        onViewConfigs = { onViewConfigs(state.savedSubscriptionId) },
                         onCopyKey = { onCopyText(result.configKey) }
                     )
                 }
@@ -903,10 +906,12 @@ private fun PresetChip(
 @Composable
 private fun DeployResultCard(
     result: DeployResult,
+    savedSubscriptionName: String?,
     strings: AppStrings,
     cardBg: Color,
     okColor: Color,
-    onImportAndActivate: () -> Unit,
+    onGoConnect: () -> Unit,
+    onViewConfigs: () -> Unit,
     onCopyKey: () -> Unit
 ) {
     val qrBitmap = remember(result.configKey) {
@@ -941,6 +946,36 @@ private fun DeployResultCard(
                     fontWeight = FontWeight.Bold,
                     color = okColor
                 )
+            }
+
+            if (!savedSubscriptionName.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = okColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, okColor.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("signup_saved_subscription_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AddTask,
+                            contentDescription = null,
+                            tint = okColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "${strings.signupSavedInSubscriptionLabel}: $savedSubscriptionName",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
 
             ResultMetaRow(strings.protocolLabel, result.preset.id)
@@ -982,33 +1017,48 @@ private fun DeployResultCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
-                    onClick = onImportAndActivate,
+                    onClick = onGoConnect,
                     modifier = Modifier
-                        .weight(1.3f)
+                        .weight(1.2f)
                         .heightIn(min = 48.dp)
-                        .testTag("signup_import_activate_button"),
+                        .testTag("signup_go_connect_button"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = strings.signupAddAndActivateAction,
+                        text = strings.signupGoConnectAction,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
                 }
-                OutlinedButton(
-                    onClick = onCopyKey,
+                FilledTonalButton(
+                    onClick = onViewConfigs,
                     modifier = Modifier
-                        .weight(0.9f)
+                        .weight(1f)
                         .heightIn(min = 48.dp)
-                        .testTag("signup_copy_key_button"),
+                        .testTag("signup_view_configs_button"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.copyLinkAction, textAlign = TextAlign.Center)
+                    Text(
+                        text = strings.signupViewConfigsAction,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
                 }
+            }
+
+            OutlinedButton(
+                onClick = onCopyKey,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 46.dp)
+                    .testTag("signup_copy_key_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(strings.copyLinkAction, textAlign = TextAlign.Center)
             }
 
             if (qrBitmap != null) {

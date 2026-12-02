@@ -106,6 +106,7 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
     subprotocol: JString<'local>,
     is_amir2: jboolean,
     proxy_ip: JString<'local>,
+    allow_lan: jboolean,
 ) -> jstring {
     stop_active_core();
     register_vpn_service(&mut env, &vpn_service);
@@ -120,6 +121,7 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
         subprotocol: jstr_to_string(&mut env, subprotocol),
         is_amir2: is_amir2 != JNI_FALSE,
         proxy_ip: jstr_to_string(&mut env, proxy_ip),
+        allow_lan: allow_lan != JNI_FALSE,
     });
 
     let rt = runtime();
@@ -216,6 +218,7 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
         subprotocol: jstr_to_string(&mut env, subprotocol),
         is_amir2: is_amir2 != JNI_FALSE,
         proxy_ip: jstr_to_string(&mut env, proxy_ip),
+        allow_lan: false,
     };
     let rt = runtime();
     let d = dialer();

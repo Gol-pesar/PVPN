@@ -7,9 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.IpPrefix
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import java.net.InetAddress
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.example.MainActivity
@@ -174,7 +176,7 @@ class WorkerVpnService : VpnService() {
 
         try {
             dialer.startPool(profile)
-            val socks = Socks5ProxyServer(profile, dialer, serviceScope)
+            val socks = Socks5ProxyServer(profile, dialer, serviceScope, allowLan = settings.allowLan)
             socks.start()
             socksServer = socks
 
@@ -288,19 +290,21 @@ class WorkerVpnService : VpnService() {
                 socksPort = profile.socksPort,
                 subprotocol = profile.subprotocol,
                 isAmir2 = isAmir2,
-                proxyIp = profile.proxyIp.trim()
+                proxyIp = profile.proxyIp.trim(),
+                allowLan = settings.allowLan
             )
             if (startResult != "OK") {
                 throw IllegalStateException("Rust core start failed: $startResult")
             }
 
+            val bindHost = if (settings.allowLan) "0.0.0.0" else "127.0.0.1"
             rustEngineActive = true
             VpnStateStore.resetSessionCounters()
             VpnStateStore.setState(
                 VpnState.Connected(
                     profileName = profile.name,
                     mode = mode,
-                    socksEndpoint = "127.0.0.1:${profile.socksPort}",
+                    socksEndpoint = "$bindHost:${profile.socksPort}",
                     routeLabel = routeLabel
                 )
             )
@@ -311,7 +315,7 @@ class WorkerVpnService : VpnService() {
             VpnStateStore.log(
                 LogLevel.SUCCESS,
                 "RUST",
-                "Rust SOCKS5 127.0.0.1:${profile.socksPort}" +
+                "Rust SOCKS5 $bindHost:${profile.socksPort}" +
                     if (mode == TunnelMode.VPN_AND_SOCKS5) " + Encrypted DNS TUN active" else " active"
             )
             startTelemetry()
@@ -360,6 +364,11 @@ class WorkerVpnService : VpnService() {
             PerAppMode.ALL -> {
                 runCatching { builder.addDisallowedApplication(packageName) }
             }
+        }
+
+        if (settings.allowLan && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { builder.excludeRoute(IpPrefix(InetAddress.getByName("192.168.0.0"), 16)) }
+            runCatching { builder.excludeRoute(IpPrefix(InetAddress.getByName("172.16.0.0"), 12)) }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

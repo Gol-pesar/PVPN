@@ -24,7 +24,8 @@ object RustCoreBridge {
         socksPort: Int,
         subprotocol: String,
         isAmir2: Boolean,
-        proxyIp: String
+        proxyIp: String,
+        allowLan: Boolean
     ): String
 
     @JvmStatic

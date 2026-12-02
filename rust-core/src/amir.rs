@@ -52,6 +52,7 @@ pub struct AmirConfig {
     pub subprotocol: String,
     pub is_amir2: bool,
     pub proxy_ip: String,
+    pub allow_lan: bool,
 }
 
 impl AmirConfig {

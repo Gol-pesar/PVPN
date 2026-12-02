@@ -11,9 +11,11 @@ import com.example.model.AppLang
 import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
 import com.example.model.PerAppMode
+import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
 import com.example.model.TunnelMode
 import com.example.model.VpnProfile
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -24,8 +26,10 @@ private val Context.vpnPrefsDataStore by preferencesDataStore(name = "palang_vpn
 
 data class StoredSettings(
     val profiles: List<VpnProfile> = emptyList(),
+    val subscriptions: List<SubscriptionGroup> = emptyList(),
     val activeProfileId: String = "",
     val tunnelMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5,
+    val allowLan: Boolean = false,
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
     val themePref: ThemePref = ThemePref.SYSTEM,
@@ -40,8 +44,10 @@ class VpnPrefsRepo(private val context: Context) {
 
     private object Keys {
         val PROFILES_JSON = stringPreferencesKey("profiles_json")
+        val SUBSCRIPTIONS_JSON = stringPreferencesKey("subscriptions_json")
         val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
         val TUNNEL_MODE = stringPreferencesKey("tunnel_mode")
+        val ALLOW_LAN = booleanPreferencesKey("allow_lan")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -103,16 +109,99 @@ class VpnPrefsRepo(private val context: Context) {
         }
     }
 
-    suspend fun importProfiles(imported: List<VpnProfile>) {
+    suspend fun importProfiles(imported: List<VpnProfile>, subscriptionId: String = "") {
         if (imported.isEmpty()) return
         context.vpnPrefsDataStore.edit { prefs ->
             val current = decode(prefs)
             val list = current.profiles.toMutableList()
-            for (p in imported) {
+            val tagged = if (subscriptionId.isNotBlank()) {
+                imported.map { it.copy(subscriptionId = subscriptionId) }
+            } else {
+                imported
+            }
+            for (p in tagged) {
                 list.add(0, p)
             }
             prefs[Keys.PROFILES_JSON] = encodeProfiles(list)
-            prefs[Keys.ACTIVE_PROFILE_ID] = imported.first().id
+            prefs[Keys.ACTIVE_PROFILE_ID] = tagged.first().id
+        }
+    }
+
+    suspend fun saveSubscription(subscription: SubscriptionGroup) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val list = current.subscriptions.toMutableList()
+            val idx = list.indexOfFirst { it.id == subscription.id }
+            if (idx >= 0) list[idx] = subscription else list.add(0, subscription)
+            prefs[Keys.SUBSCRIPTIONS_JSON] = encodeSubscriptions(list)
+        }
+    }
+
+    suspend fun createSubscriptionWithProfiles(
+        subscription: SubscriptionGroup,
+        profiles: List<VpnProfile>,
+        setActive: Boolean = true
+    ) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val subs = current.subscriptions.toMutableList()
+            val subIdx = subs.indexOfFirst { it.id == subscription.id }
+            if (subIdx >= 0) subs[subIdx] = subscription else subs.add(0, subscription)
+            prefs[Keys.SUBSCRIPTIONS_JSON] = encodeSubscriptions(subs)
+
+            if (profiles.isNotEmpty()) {
+                val list = current.profiles.toMutableList()
+                val tagged = profiles.map { it.copy(subscriptionId = subscription.id) }
+                for (p in tagged.asReversed()) {
+                    list.add(0, p)
+                }
+                prefs[Keys.PROFILES_JSON] = encodeProfiles(list)
+                if (setActive || current.activeProfileId.isBlank()) {
+                    prefs[Keys.ACTIVE_PROFILE_ID] = tagged.first().id
+                }
+            }
+        }
+    }
+
+    suspend fun replaceSubscriptionProfiles(
+        subscription: SubscriptionGroup,
+        profiles: List<VpnProfile>
+    ) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val subs = current.subscriptions.toMutableList()
+            val subIdx = subs.indexOfFirst { it.id == subscription.id }
+            if (subIdx >= 0) subs[subIdx] = subscription else subs.add(0, subscription)
+            prefs[Keys.SUBSCRIPTIONS_JSON] = encodeSubscriptions(subs)
+
+            val remaining = current.profiles.filterNot { it.subscriptionId == subscription.id }.toMutableList()
+            val tagged = profiles.map { it.copy(subscriptionId = subscription.id) }
+            for (p in tagged.asReversed()) {
+                remaining.add(0, p)
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(remaining)
+            if (remaining.none { it.id == current.activeProfileId }) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = tagged.firstOrNull()?.id ?: remaining.firstOrNull()?.id.orEmpty()
+            }
+        }
+    }
+
+    suspend fun deleteSubscription(subscriptionId: String, deleteProfiles: Boolean = false) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val subs = current.subscriptions.filterNot { it.id == subscriptionId }
+            prefs[Keys.SUBSCRIPTIONS_JSON] = encodeSubscriptions(subs)
+            val updatedProfiles = if (deleteProfiles) {
+                current.profiles.filterNot { it.subscriptionId == subscriptionId }
+            } else {
+                current.profiles.map { p ->
+                    if (p.subscriptionId == subscriptionId) p.copy(subscriptionId = "") else p
+                }
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(updatedProfiles)
+            if (updatedProfiles.none { it.id == current.activeProfileId }) {
+                prefs[Keys.ACTIVE_PROFILE_ID] = updatedProfiles.firstOrNull()?.id.orEmpty()
+            }
         }
     }
 
@@ -136,6 +225,12 @@ class VpnPrefsRepo(private val context: Context) {
     suspend fun setTunnelMode(mode: TunnelMode) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.TUNNEL_MODE] = mode.id
+        }
+    }
+
+    suspend fun setAllowLan(allowLan: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.ALLOW_LAN] = allowLan
         }
     }
 
@@ -258,6 +353,7 @@ class VpnPrefsRepo(private val context: Context) {
         } else {
             decodeProfiles(rawProfiles)
         }
+        val subscriptions = decodeSubscriptions(prefs[Keys.SUBSCRIPTIONS_JSON])
         val storedActiveId = prefs[Keys.ACTIVE_PROFILE_ID].orEmpty()
         val activeId = if (profiles.any { it.id == storedActiveId }) {
             storedActiveId
@@ -278,14 +374,54 @@ class VpnPrefsRepo(private val context: Context) {
         }
         return StoredSettings(
             profiles = profiles,
+            subscriptions = subscriptions,
             activeProfileId = activeId,
             tunnelMode = TunnelMode.fromId(prefs[Keys.TUNNEL_MODE]),
+            allowLan = prefs[Keys.ALLOW_LAN] ?: false,
             perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
             perAppPackages = pkgSet,
             themePref = ThemePref.fromId(prefs[Keys.THEME_PREF]),
             colorTheme = AppColorTheme.fromId(prefs[Keys.COLOR_THEME]),
             lang = AppLang.fromId(prefs[Keys.LANG])
         )
+    }
+
+    private fun encodeSubscriptions(subscriptions: List<SubscriptionGroup>): String {
+        val arr = JSONArray()
+        for (s in subscriptions) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    put("url", s.url)
+                    put("lastUpdatedMs", s.lastUpdatedMs)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeSubscriptions(raw: String?): List<SubscriptionGroup> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val name = obj.optString("name").trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    add(
+                        SubscriptionGroup(
+                            id = id,
+                            name = name,
+                            url = obj.optString("url").trim(),
+                            lastUpdatedMs = obj.optLong("lastUpdatedMs", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     private fun encodeProfiles(profiles: List<VpnProfile>): String {
@@ -306,6 +442,7 @@ class VpnPrefsRepo(private val context: Context) {
                     put("protocol", p.protocol.id)
                     put("proxyIp", p.proxyIp)
                     put("proxyDomain", p.proxyDomain)
+                    put("subscriptionId", p.subscriptionId)
                 }
             )
         }
@@ -339,7 +476,8 @@ class VpnPrefsRepo(private val context: Context) {
                             dnsServer = obj.optString("dnsServer").ifBlank { VpnProfile.DEFAULT_DNS },
                             protocol = protocol,
                             proxyIp = obj.optString("proxyIp").trim(),
-                            proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN }
+                            proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
+                            subscriptionId = obj.optString("subscriptionId").trim()
                         )
                     )
                 }
