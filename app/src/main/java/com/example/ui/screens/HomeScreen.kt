@@ -177,13 +177,14 @@ fun HomeScreen(
                 )
             }
 
-            // Animated Line-Art Leopard directly above the Connect Button Card
+            // Animated Line-Art Leopard chasing Sun (Light) or real-phase Moon (Dark)
             PalangLeopardStage(
                 isInternetAvailable = isInternetAvailable,
                 vpnState = vpnState,
                 pingMs = stats.lastPingMs,
                 accentColor = accentColor,
-                strings = strings
+                strings = strings,
+                isDark = isDark
             )
 
             // Executive Full-Width Connection Control Bar with Integrated Real Delay

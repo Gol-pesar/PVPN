@@ -938,5 +938,64 @@ class AmirEngineTest {
         assertEquals("sub-1", profile.subscriptionId)
         assertEquals("Cloudflare • my-worker", sub.name)
     }
+
+    @Test
+    fun `moonPhaseCalculator accurately computes known astronomical new, quarter, and full moons`() {
+        // Real NASA/USNO UTC instants from January-February 2024 lunation:
+        // New Moon: 2024-01-11 11:57 UTC -> 1704974220000L
+        val newMoon = com.example.util.MoonPhaseCalculator.calculate(1_704_974_220_000L)
+        assertTrue("Expected New Moon illumination < 0.03, got ${newMoon.illumination}", newMoon.illumination < 0.03f)
+
+        // First Quarter: 2024-01-18 03:52 UTC -> 1705549920000L
+        val firstQuarter = com.example.util.MoonPhaseCalculator.calculate(1_705_549_920_000L)
+        assertTrue("Expected First Quarter waxing", firstQuarter.isWaxing)
+        assertEquals(0.5f, firstQuarter.illumination, 0.05f)
+
+        // Full Moon: 2024-01-25 17:54 UTC -> 1706205240000L
+        val fullMoon = com.example.util.MoonPhaseCalculator.calculate(1_706_205_240_000L)
+        assertTrue("Expected Full Moon illumination > 0.97, got ${fullMoon.illumination}", fullMoon.illumination > 0.97f)
+
+        // Last Quarter: 2024-02-02 23:18 UTC -> 1706915880000L
+        val lastQuarter = com.example.util.MoonPhaseCalculator.calculate(1_706_915_880_000L)
+        assertFalse("Expected Last Quarter waning", lastQuarter.isWaxing)
+        assertEquals(0.5f, lastQuarter.illumination, 0.05f)
+    }
+
+    @Test
+    fun `leopard running to sitting finishes airborne stride onto grounded paws before sitting`() {
+        // Start mid-air at full horizontal extension (pose 1 -> phase 0.15)
+        var state = com.example.ui.components.LeopardMotionState(
+            fromMood = com.example.ui.components.LeopardMood.RUNNING,
+            toMood = com.example.ui.components.LeopardMood.RUNNING,
+            transitionProgress = 1f,
+            gallopPhase01 = 0.15f,
+            smoothRunRate = 2.0f
+        )
+
+        // First frame requesting SITTING enters stride-aware braking instead of abruptly fading mid-air
+        state = com.example.ui.components.stepLeopardMotion(
+            state = state,
+            desiredMood = com.example.ui.components.LeopardMood.SITTING,
+            targetRunRate = 2.0f,
+            dtSec = 0.016f
+        )
+        assertTrue("Should be braking toward grounded paws", state.brakingToGroundSec > 0f)
+        assertTrue(state.isTransitioning)
+
+        // Advance smoothly until settled into SITTING
+        repeat(60) {
+            state = com.example.ui.components.stepLeopardMotion(
+                state = state,
+                desiredMood = com.example.ui.components.LeopardMood.SITTING,
+                targetRunRate = 2.0f,
+                dtSec = 0.016f
+            )
+        }
+        assertFalse(state.isTransitioning)
+        assertEquals(0f, state.brakingToGroundSec, 0.0001f)
+        assertEquals(com.example.ui.components.LeopardMood.SITTING, state.toMood)
+        assertEquals(1f, state.sitWeight, 0.0001f)
+    }
 }
+
 
