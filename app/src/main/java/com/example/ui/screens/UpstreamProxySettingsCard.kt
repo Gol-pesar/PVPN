@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Http
@@ -28,10 +29,13 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -115,13 +119,16 @@ internal fun UpstreamProxySettingsCard(
     cardBorder: Color,
     onToggleEnabled: (Boolean) -> Unit,
     onSave: (UpstreamProxyConfig) -> Unit,
-    onInvalid: () -> Unit
+    onInvalid: () -> Unit,
+    onCopyHttpRelayWorker: () -> Unit
 ) {
     var draftType by remember(upstreamProxy.type) { mutableStateOf(upstreamProxy.type) }
     var draftHost by remember(upstreamProxy.host) { mutableStateOf(upstreamProxy.host) }
     var draftPort by remember(upstreamProxy.port) { mutableStateOf(upstreamProxy.port.toString()) }
     var draftUser by remember(upstreamProxy.username) { mutableStateOf(upstreamProxy.username) }
     var draftPass by remember(upstreamProxy.password) { mutableStateOf(upstreamProxy.password) }
+    var draftHttpRelay by remember(upstreamProxy.httpRelayMode) { mutableStateOf(upstreamProxy.httpRelayMode) }
+    var draftInsecureTls by remember(upstreamProxy.allowInsecureTls) { mutableStateOf(upstreamProxy.allowInsecureTls) }
     var showPassword by remember { mutableStateOf(false) }
 
     Card(
@@ -174,7 +181,7 @@ internal fun UpstreamProxySettingsCard(
             )
 
             // Show saved endpoint summary badge when toggled OFF so user sees it's ready
-            if (!upstreamProxy.enabled && upstreamProxy.endpointSummary.isNotBlank()) {
+            if (!upstreamProxy.enabled && upstreamProxy.host.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -202,6 +209,36 @@ internal fun UpstreamProxySettingsCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // 1-Tap Quick Preset for MasterHttpRelayVPN
+                    FilledTonalButton(
+                        onClick = {
+                            draftType = UpstreamProxyType.HTTP
+                            if (draftHost.isBlank()) draftHost = "127.0.0.1"
+                            draftPort = UpstreamProxyConfig.DEFAULT_MASTER_HTTP_RELAY_PORT.toString()
+                            draftHttpRelay = true
+                            draftInsecureTls = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("upstream_preset_master_relay")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoFixHigh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.settingsUpstreamPresetMasterRelay,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Text(
                         text = strings.settingsUpstreamTypeLabel,
                         style = MaterialTheme.typography.labelMedium,
@@ -310,6 +347,108 @@ internal fun UpstreamProxySettingsCard(
                         }
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
+                    // Toggle 1: HTTP-Relay Mode (MasterHttpRelayVPN / Apps Script)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.settingsUpstreamHttpRelayTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = strings.settingsUpstreamHttpRelaySubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = draftHttpRelay,
+                            onCheckedChange = { checked ->
+                                draftHttpRelay = checked
+                                if (checked) draftInsecureTls = true
+                            },
+                            modifier = Modifier.testTag("upstream_http_relay_switch")
+                        )
+                    }
+
+                    // Toggle 2: Accept Upstream MITM / Local CA TLS Certificate
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.settingsUpstreamInsecureTlsTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = strings.settingsUpstreamInsecureTlsSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = draftInsecureTls,
+                            onCheckedChange = { draftInsecureTls = it },
+                            modifier = Modifier.testTag("upstream_insecure_tls_switch")
+                        )
+                    }
+
+                    AnimatedVisibility(visible = draftHttpRelay) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = strings.settingsUpstreamWorkerHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                OutlinedButton(
+                                    onClick = onCopyHttpRelayWorker,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("upstream_copy_worker_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = strings.settingsUpstreamCopyWorkerAction,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Text(
                         text = strings.settingsUpstreamAuthOptional,
                         style = MaterialTheme.typography.labelSmall,
@@ -382,7 +521,9 @@ internal fun UpstreamProxySettingsCard(
                                         host = cleanHost,
                                         port = parsedPort,
                                         username = draftUser.trim(),
-                                        password = draftPass
+                                        password = draftPass,
+                                        httpRelayMode = draftHttpRelay,
+                                        allowInsecureTls = draftInsecureTls
                                     )
                                 )
                             }

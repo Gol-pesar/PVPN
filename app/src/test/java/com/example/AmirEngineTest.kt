@@ -1185,6 +1185,152 @@ class AmirEngineTest {
             assertTrue("Expected SOCKS5 CONNECT target to match", targetOk.get())
         }
     }
+
+    @Test
+    fun `httpRelayWorker generates valid hybrid Durable Object script and httpRelayClient tunnels end to end over HTTP proxy`() {
+        val uuid = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd"
+        val script = com.example.vpn.AmirHttpRelayWorker.generateScript(uuid)
+        assertTrue(script.contains("const UUID = \"$uuid\";"))
+        assertTrue(script.contains("export class AmirRelaySession"))
+        assertTrue(script.contains("/amir-relay"))
+        assertTrue(script.contains("cloudflare:sockets"))
+
+        // Chunked response decoding + X-Amir-Eof parsing
+        val rawChunked = (
+            "HTTP/1.1 200 OK\r\n" +
+                "Transfer-Encoding: chunked\r\n" +
+                "X-Amir-Eof: 1\r\n\r\n" +
+                "5\r\nHELLO\r\n6\r\n-RELAY\r\n0\r\n\r\n"
+            ).toByteArray(Charsets.US_ASCII)
+        val parsedResp = com.example.vpn.HttpRelayClient.readHttpResponse(java.io.ByteArrayInputStream(rawChunked))
+        assertEquals(200, parsedResp.statusCode)
+        assertTrue(parsedResp.isEof)
+        assertEquals("HELLO-RELAY", String(parsedResp.body, Charsets.US_ASCII))
+
+        // Live loopback end-to-end HTTP-Relay session through an HTTP Proxy (MasterHttpRelayVPN pattern)
+        java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1")).use { mockProxy ->
+            val serverUploaded = java.util.concurrent.atomic.AtomicReference<String>("")
+            val sessionKeyRef = java.util.concurrent.atomic.AtomicReference<ByteArray?>(null)
+            val stopServer = java.util.concurrent.atomic.AtomicBoolean(false)
+
+            val serverThread = Thread {
+                while (!stopServer.get()) {
+                    val conn = try {
+                        mockProxy.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    try {
+                        conn.use { s ->
+                            val input = java.io.BufferedInputStream(s.getInputStream())
+                            fun readLine(): String? {
+                                val sb = StringBuilder()
+                                while (true) {
+                                    val b = input.read()
+                                    if (b == -1) return if (sb.isEmpty()) null else sb.toString()
+                                    if (b == '\n'.code) {
+                                        if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
+                                        return sb.toString()
+                                    }
+                                    sb.append(b.toChar())
+                                }
+                            }
+                            val reqLine = readLine() ?: return@use
+                            val headers = LinkedHashMap<String, String>()
+                            while (true) {
+                                val h = readLine() ?: break
+                                if (h.isEmpty()) break
+                                val c = h.indexOf(':')
+                                if (c > 0) headers[h.substring(0, c).trim().lowercase()] = h.substring(c + 1).trim()
+                            }
+                            val len = headers["content-length"]?.toIntOrNull() ?: 0
+                            val body = ByteArray(len)
+                            var off = 0
+                            while (off < len) {
+                                val n = input.read(body, off, len - off)
+                                if (n <= 0) break
+                                off += n
+                            }
+                            val op = headers["x-amir-op"].orEmpty()
+                            val out = s.getOutputStream()
+                            if (op == "open" && reqLine.startsWith("POST http://")) {
+                                val nonce = body.copyOfRange(0, 16)
+                                val key = AmirProtocol.deriveKey(uuid, nonce)
+                                sessionKeyRef.set(key)
+                                val okMac = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8)).copyOfRange(0, 16)
+                                val wireAck = AmirProtocol.xorCopy(okMac, 0, 16, key)
+                                val head = "HTTP/1.1 200 OK\r\nContent-Length: ${wireAck.size}\r\nX-Amir-Eof: 0\r\nConnection: close\r\n\r\n"
+                                out.write(head.toByteArray(Charsets.US_ASCII))
+                                out.write(wireAck)
+                                out.flush()
+                            } else if (op == "sync") {
+                                val key = sessionKeyRef.get()!!
+                                if (body.isNotEmpty()) {
+                                    val plainUp = AmirProtocol.xorCopy(body, 0, body.size, key)
+                                    serverUploaded.set(String(plainUp, Charsets.US_ASCII))
+                                    val replyPlain = "WORLD-FROM-DO".toByteArray(Charsets.US_ASCII)
+                                    val replyEnc = AmirProtocol.xorCopy(replyPlain, 0, replyPlain.size, key)
+                                    val head = "HTTP/1.1 200 OK\r\nContent-Length: ${replyEnc.size}\r\nX-Amir-Eof: 1\r\nConnection: close\r\n\r\n"
+                                    out.write(head.toByteArray(Charsets.US_ASCII))
+                                    out.write(replyEnc)
+                                    out.flush()
+                                } else {
+                                    val head = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Amir-Eof: 0\r\nConnection: close\r\n\r\n"
+                                    out.write(head.toByteArray(Charsets.US_ASCII))
+                                    out.flush()
+                                }
+                            } else {
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Amir-Eof: 1\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                                out.flush()
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+
+            try {
+                val profile = VpnProfile(
+                    name = "Hybrid Test",
+                    uuid = uuid,
+                    workerHost = "relay.test.workers.dev",
+                    workerUrl = "http://relay.test.workers.dev/",
+                    cleanIp = ""
+                )
+                val upstream = com.example.model.UpstreamProxyConfig(
+                    enabled = true,
+                    type = com.example.model.UpstreamProxyType.HTTP,
+                    host = "127.0.0.1",
+                    port = mockProxy.localPort,
+                    httpRelayMode = true,
+                    allowInsecureTls = true
+                )
+                val dialer = com.example.vpn.DirectAmirDialer(
+                    socketProtector = { true },
+                    upstreamProxy = upstream
+                )
+                val session = dialer.openTunnel(
+                    profile = profile,
+                    targetHost = "example.com",
+                    targetPort = 443,
+                    countAsActiveTunnel = false
+                )
+                session.setReadTimeout(4_000)
+                assertTrue(session.sendPlaintext("HELLO-MASTER-RELAY".toByteArray(Charsets.US_ASCII)))
+                val down = session.readPlaintext()
+                assertNotNull("Expected decrypted downstream bytes from HTTP-Relay", down)
+                assertEquals("WORLD-FROM-DO", String(down!!, Charsets.US_ASCII))
+                assertEquals("HELLO-MASTER-RELAY", serverUploaded.get())
+                // Next read sees EOF sentinel cleanly
+                assertEquals(null, session.readPlaintext())
+                session.close()
+            } finally {
+                stopServer.set(true)
+                runCatching { mockProxy.close() }
+                serverThread.join(2_000)
+            }
+        }
+    }
 }
 
 

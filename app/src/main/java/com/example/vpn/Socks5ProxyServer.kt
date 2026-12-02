@@ -123,7 +123,7 @@ class Socks5ProxyServer(
     }
 
     private fun handleClient(socket: Socket, pool: ExecutorService) {
-        var session: DirectAmirSession? = null
+        var session: AmirTunnelSession? = null
         try {
             socket.tcpNoDelay = true
             socket.keepAlive = true

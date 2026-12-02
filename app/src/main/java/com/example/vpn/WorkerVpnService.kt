@@ -146,13 +146,15 @@ class WorkerVpnService : VpnService() {
 
         VpnStateStore.setState(VpnState.Connecting(profile.name, mode))
 
-        if (RustCoreBridge.isAvailable) {
+        val upstream = settings.upstreamProxy
+        val requiresKotlinUpstreamFeatures = upstream.isUsable &&
+            (upstream.httpRelayMode || upstream.allowInsecureTls)
+        if (RustCoreBridge.isAvailable && !requiresKotlinUpstreamFeatures) {
             startNativeRustVpn(profile, settings, mode)
             return
         }
 
         val protoTag = profile.protocol.displayName
-        val upstream = settings.upstreamProxy
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
         VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag) -> ${profile.workerHost}$upstreamNote")
 

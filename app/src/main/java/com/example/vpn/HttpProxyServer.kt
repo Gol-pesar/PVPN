@@ -34,7 +34,7 @@ interface ProxyTunnelChannel {
 }
 
 internal class DirectAmirTunnelChannel(
-    private val session: DirectAmirSession
+    private val session: AmirTunnelSession
 ) : ProxyTunnelChannel {
     override val isOpen: Boolean get() = session.isOpen
     override fun write(data: ByteArray, offset: Int, length: Int): Boolean =

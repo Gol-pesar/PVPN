@@ -79,17 +79,23 @@ data class UpstreamProxyConfig(
     val host: String = "",
     val port: Int = DEFAULT_HTTP_UPSTREAM_PORT,
     val username: String = "",
-    val password: String = ""
+    val password: String = "",
+    val httpRelayMode: Boolean = false,
+    val allowInsecureTls: Boolean = false
 ) {
     val isUsable: Boolean
         get() = enabled && host.trim().isNotEmpty() && port in 1..65535
 
     val endpointSummary: String
-        get() = "${type.id}://${host.trim()}:$port"
+        get() {
+            val base = "${type.id}://${host.trim()}:$port"
+            return if (httpRelayMode) "$base (HTTP-Relay)" else base
+        }
 
     companion object {
         const val DEFAULT_HTTP_UPSTREAM_PORT = 8080
         const val DEFAULT_SOCKS_UPSTREAM_PORT = 1080
+        const val DEFAULT_MASTER_HTTP_RELAY_PORT = 8085
     }
 }
 

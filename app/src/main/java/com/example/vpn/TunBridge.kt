@@ -113,7 +113,7 @@ class TunBridge(
         @Volatile var inFastRecovery: Boolean = false
         @Volatile var recoverySeq: Long = serverSeq
         @Volatile var unackedRxPkts: Int = 0
-        @Volatile var amirSession: DirectAmirSession? = null
+        @Volatile var amirSession: AmirTunnelSession? = null
         @Volatile var connectFuture: Future<*>? = null
         @Volatile var readerFuture: Future<*>? = null
         @Volatile var writerFuture: Future<*>? = null
@@ -290,7 +290,7 @@ class TunBridge(
         var resolved: ByteArray? = null
         for (dnsHost in DNS_UPSTREAMS) {
             if (!running.get()) return
-            var ws: DirectAmirSession? = null
+            var ws: AmirTunnelSession? = null
             try {
                 ws = dialer.openTunnel(
                     profile = profile,

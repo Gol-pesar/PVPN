@@ -58,6 +58,8 @@ class VpnPrefsRepo(private val context: Context) {
         val UPSTREAM_PORT = intPreferencesKey("upstream_port")
         val UPSTREAM_USERNAME = stringPreferencesKey("upstream_username")
         val UPSTREAM_PASSWORD = stringPreferencesKey("upstream_password")
+        val UPSTREAM_HTTP_RELAY = booleanPreferencesKey("upstream_http_relay")
+        val UPSTREAM_ALLOW_INSECURE_TLS = booleanPreferencesKey("upstream_allow_insecure_tls")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -252,6 +254,8 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.UPSTREAM_PORT] = config.port.coerceIn(1, 65535)
             prefs[Keys.UPSTREAM_USERNAME] = config.username
             prefs[Keys.UPSTREAM_PASSWORD] = config.password
+            prefs[Keys.UPSTREAM_HTTP_RELAY] = config.httpRelayMode
+            prefs[Keys.UPSTREAM_ALLOW_INSECURE_TLS] = config.allowInsecureTls
         }
     }
 
@@ -411,7 +415,9 @@ class VpnPrefsRepo(private val context: Context) {
             host = prefs[Keys.UPSTREAM_HOST].orEmpty().trim(),
             port = (prefs[Keys.UPSTREAM_PORT] ?: defaultUpstreamPort).coerceIn(1, 65535),
             username = prefs[Keys.UPSTREAM_USERNAME].orEmpty(),
-            password = prefs[Keys.UPSTREAM_PASSWORD].orEmpty()
+            password = prefs[Keys.UPSTREAM_PASSWORD].orEmpty(),
+            httpRelayMode = prefs[Keys.UPSTREAM_HTTP_RELAY] ?: false,
+            allowInsecureTls = prefs[Keys.UPSTREAM_ALLOW_INSECURE_TLS] ?: false
         )
         return StoredSettings(
             profiles = profiles,

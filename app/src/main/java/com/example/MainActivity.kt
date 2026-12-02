@@ -612,6 +612,14 @@ private fun PalangApp(vm: VpnViewModel = viewModel()) {
                                         snackbar.showSnackbar(strings.settingsUpstreamInvalidToast)
                                     }
                                 },
+                                onCopyHttpRelayWorker = {
+                                    val uuid = settings.activeProfile?.uuid.orEmpty()
+                                    val script = com.example.vpn.AmirHttpRelayWorker.generateScript(uuid)
+                                    copyToClipboard(context, script)
+                                    uiScope.launch {
+                                        snackbar.showSnackbar(strings.settingsUpstreamWorkerCopiedToast)
+                                    }
+                                },
                                 onOpenPerAppDialog = { showPerAppDialog = true },
                                 onCheckUpdates = { vm.checkForUpdates(silent = false) },
                                 onCopyText = { text ->

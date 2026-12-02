@@ -498,12 +498,26 @@ fun SignupScreen(
                                 .weight(1f)
                                 .testTag("signup_preset_amir2")
                         )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PresetChip(
+                            label = strings.signupPresetHttpRelay,
+                            selected = state.preset == DeployPreset.HTTP_RELAY,
+                            onClick = { onSelectPreset(DeployPreset.HTTP_RELAY) },
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .testTag("signup_preset_http_relay")
+                        )
                         PresetChip(
                             label = strings.signupPresetCustom,
                             selected = state.preset == DeployPreset.CUSTOM,
                             onClick = { onSelectPreset(DeployPreset.CUSTOM) },
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.9f)
                                 .testTag("signup_preset_custom")
                         )
                     }
@@ -524,19 +538,21 @@ fun SignupScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    if (state.preset != DeployPreset.HTTP_RELAY) {
+                        Spacer(Modifier.height(10.dp))
 
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = state.workerUrl,
-                            onValueChange = onUpdateWorkerUrl,
-                            label = { Text(strings.signupWorkerUrlLabel) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("signup_worker_url_input")
-                        )
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            OutlinedTextField(
+                                value = state.workerUrl,
+                                onValueChange = onUpdateWorkerUrl,
+                                label = { Text(strings.signupWorkerUrlLabel) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signup_worker_url_input")
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(10.dp))

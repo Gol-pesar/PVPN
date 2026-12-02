@@ -39,10 +39,10 @@ class DirectAmirSession(
     private val socket: Socket,
     private val input: BufferedInputStream,
     private val rawOutput: OutputStream,
-    val key: ByteArray,
-    val viaCleanIp: Boolean,
-    val routeLabel: String
-) {
+    override val key: ByteArray,
+    override val viaCleanIp: Boolean,
+    override val routeLabel: String
+) : AmirTunnelSession {
     private val closed = AtomicBoolean(false)
     private val countedAsTunnel = AtomicBoolean(false)
     private val writeLock = Any()
@@ -54,16 +54,16 @@ class DirectAmirSession(
         }
     }
 
-    val isOpen: Boolean
+    override val isOpen: Boolean
         get() = !closed.get() && !socket.isClosed
 
-    fun hasBufferedInput(): Boolean = runCatching { input.available() > 0 }.getOrDefault(false)
+    override fun hasBufferedInput(): Boolean = runCatching { input.available() > 0 }.getOrDefault(false)
 
-    fun setReadTimeout(timeoutMs: Int) {
+    override fun setReadTimeout(timeoutMs: Int) {
         runCatching { socket.soTimeout = timeoutMs }
     }
 
-    fun sendPlaintext(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): Boolean {
+    override fun sendPlaintext(data: ByteArray, offset: Int, length: Int): Boolean {
         if (closed.get() || length <= 0) return false
         var pos = offset
         val end = offset + length
@@ -88,7 +88,7 @@ class DirectAmirSession(
         return true
     }
 
-    fun readPlaintext(): ByteArray? = readBinaryMessage(decryptWithKey = key)
+    override fun readPlaintext(): ByteArray? = readBinaryMessage(decryptWithKey = key)
 
     internal fun sendRawBinary(payload: ByteArray) {
         writeFrameLocked(
@@ -264,7 +264,7 @@ class DirectAmirSession(
         }
     }
 
-    fun close() {
+    override fun close() {
         if (closed.compareAndSet(false, true)) {
             runCatching { socket.close() }
             if (countedAsTunnel.compareAndSet(true, false)) {
@@ -375,6 +375,10 @@ class DirectAmirDialer(
         }
     ) {
         stopPool()
+        if (upstreamProxy.isUsable && upstreamProxy.httpRelayMode) {
+            // Stateless HTTP-Relay opens sessions on demand (no persistent WebSocket pool)
+            return
+        }
         val key = profilePoolKey(profile)
         poolProfileKey = key
         poolRunning.set(true)
@@ -433,7 +437,7 @@ class DirectAmirDialer(
     }
 
     private fun profilePoolKey(profile: VpnProfile): String =
-        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}"
+        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${upstreamProxy.httpRelayMode}|${upstreamProxy.allowInsecureTls}"
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
         val waitMs = if (profile.protocol == AmirProtocolType.AMIR2) {
@@ -461,7 +465,18 @@ class DirectAmirDialer(
         countAsActiveTunnel: Boolean = true,
         usePool: Boolean = true,
         initialPayload: ByteArray = ByteArray(0)
-    ): DirectAmirSession {
+    ): AmirTunnelSession {
+        if (upstreamProxy.isUsable && upstreamProxy.httpRelayMode) {
+            return HttpRelayClient.openSession(
+                profile = profile,
+                targetHost = targetHost,
+                targetPort = targetPort,
+                upstreamProxy = upstreamProxy,
+                socketProtector = socketProtector,
+                countAsActiveTunnel = countAsActiveTunnel,
+                initialPayload = initialPayload
+            )
+        }
         val (rawWs, fromPool) = acquireRawWs(profile, usePool)
         return try {
             handshakeAmir(
@@ -550,7 +565,9 @@ class DirectAmirDialer(
         val cleanIps = profile.cleanIpList
 
         var cleanError: Exception? = null
-        if (profile.useCleanIp && cleanIps.isNotEmpty()) {
+        val skipCleanIpForUpstreamMitm = upstreamProxy.isUsable &&
+            (upstreamProxy.allowInsecureTls || upstreamProxy.httpRelayMode)
+        if (!skipCleanIpForUpstreamMitm && profile.useCleanIp && cleanIps.isNotEmpty()) {
             val ordered = orderCleanIps(cleanIps)
             for (cleanIp in ordered.take(2)) {
                 val startNs = System.nanoTime()
@@ -640,23 +657,18 @@ class DirectAmirDialer(
             }
 
             if (isTls) {
+                val allowMitm = upstreamProxy.isUsable && upstreamProxy.allowInsecureTls
+                val factory = UpstreamTlsHelper.factoryFor(allowMitm)
                 val cleanSni = sniHost.trim().trimEnd('.')
-                val sslSocket = sslSocketFactory.createSocket(rawSocket, cleanSni, port, true) as SSLSocket
+                val sslSocket = factory.createSocket(rawSocket, cleanSni, port, true) as SSLSocket
                 activeSocket = sslSocket
                 sslSocket.tcpNoDelay = true
                 sslSocket.soTimeout = connectTimeoutMs
-                val params = sslSocket.sslParameters
-                if (cleanSni.isNotEmpty() &&
-                    AmirProtocol.parseIpv4Literal(cleanSni) == null &&
-                    AmirProtocol.parseIpv6Literal(cleanSni) == null
-                ) {
-                    runCatching { params.serverNames = listOf(SNIHostName(cleanSni)) }
-                }
-                params.endpointIdentificationAlgorithm = "HTTPS"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    params.applicationProtocols = arrayOf("http/1.1")
-                }
-                sslSocket.sslParameters = params
+                UpstreamTlsHelper.configureSslSocket(
+                    sslSocket = sslSocket,
+                    sniHost = cleanSni,
+                    allowInsecureTls = allowMitm
+                )
                 sslSocket.startHandshake()
             }
 

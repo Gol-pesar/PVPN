@@ -711,7 +711,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                 DeployPreset.AMIR2 -> {
                     if (curAuth.isEmpty() || curAuth.contains('-')) CloudflareDeployer.DEFAULT_AMIR2_SECRET else curAuth
                 }
-                DeployPreset.AMIR1, DeployPreset.CUSTOM -> {
+                DeployPreset.AMIR1, DeployPreset.HTTP_RELAY, DeployPreset.CUSTOM -> {
                     if (curAuth.isEmpty() || curAuth.all { it.isDigit() }) UUID.randomUUID().toString() else curAuth
                 }
             }

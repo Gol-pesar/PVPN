@@ -69,6 +69,7 @@ fun SettingsScreen(
     onToggleUpstreamProxy: (Boolean) -> Unit,
     onSaveUpstreamProxy: (UpstreamProxyConfig) -> Unit,
     onInvalidUpstreamInput: () -> Unit,
+    onCopyHttpRelayWorker: () -> Unit,
     onOpenPerAppDialog: () -> Unit,
     onCheckUpdates: () -> Unit,
     onCopyText: (String) -> Unit
@@ -332,7 +333,8 @@ fun SettingsScreen(
                     cardBorder = cardBorder,
                     onToggleEnabled = onToggleUpstreamProxy,
                     onSave = onSaveUpstreamProxy,
-                    onInvalid = onInvalidUpstreamInput
+                    onInvalid = onInvalidUpstreamInput,
+                    onCopyHttpRelayWorker = onCopyHttpRelayWorker
                 )
             }
 
