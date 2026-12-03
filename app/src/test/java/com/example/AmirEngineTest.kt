@@ -1366,6 +1366,9 @@ class AmirEngineTest {
         var extensionArch = 0f
         var flexionArch = 0f
 
+        var maxLegDist = 0f
+        var minLegDist = Float.POSITIVE_INFINITY
+
         for (i in 0 until 100) {
             val phase = i / 100f
             val m = com.example.ui.components.LeopardMotionState(
@@ -1383,7 +1386,7 @@ class AmirEngineTest {
             val allFourAirborne = p.nearHindPawY < -3.0f && p.farHindPawY < -3.0f &&
                 p.nearForePawY < -3.0f && p.farForePawY < -3.0f
             if (allFourAirborne && (phase < 0.12f || phase > 0.90f)) hadExtendedFlight = true
-            if (allFourAirborne && phase in 0.45f..0.58f) hadGatheredFlight = true
+            if (allFourAirborne && phase in 0.42f..0.60f) hadGatheredFlight = true
 
             val spineSpan = p.chestX - p.hipX
             if (spineSpan < minSpineSpan) minSpineSpan = spineSpan
@@ -1393,21 +1396,37 @@ class AmirEngineTest {
             val arch = midY - p.waistY
             if (i == 0) extensionArch = arch
             if (i == 50) flexionArch = arch
+
+            val legDists = floatArrayOf(
+                kotlin.math.hypot(p.nearHindPawX - p.hipX, p.nearHindPawY - p.hipY),
+                kotlin.math.hypot(p.farHindPawX - p.hipX, p.farHindPawY - p.hipY),
+                kotlin.math.hypot(p.nearForePawX - p.nearForeShoulderX, p.nearForePawY - p.nearForeShoulderY),
+                kotlin.math.hypot(p.farForePawX - p.farForeShoulderX, p.farForePawY - p.farForeShoulderY)
+            )
+            for (d in legDists) {
+                if (d > maxLegDist) maxLegDist = d
+                if (d < minLegDist) minLegDist = d
+            }
         }
 
+        val spineSpanDelta = maxSpineSpan - minSpineSpan
         assertTrue(
             "In fast rotary gallop, hind paws must sweep forward ahead of forepaws during flexion (got $maxHindAheadOfFore)",
-            maxHindAheadOfFore > 8.0f
+            maxHindAheadOfFore > 4.0f
         )
         assertTrue("Fast rotary gallop must have an extended airborne flight phase", hadExtendedFlight)
         assertTrue("Fast rotary gallop must have a gathered airborne suspension phase", hadGatheredFlight)
         assertTrue(
-            "Flexible spring spine must expand and contract substantially (${maxSpineSpan - minSpineSpan})",
-            (maxSpineSpan - minSpineSpan) > 18.0f
+            "Constant-arc-length spine must NOT accordion (expected chord delta in 1.2..6.5u, got $spineSpanDelta)",
+            spineSpanDelta in 1.2f..6.5f
         )
         assertTrue(
-            "Spine must arch strongly upward during flexion ($flexionArch) compared to flat extension ($extensionArch)",
-            flexionArch > extensionArch + 5.0f
+            "Spine must arch upward during flexion ($flexionArch) compared to flat extension ($extensionArch)",
+            flexionArch > extensionArch + 3.0f
+        )
+        assertTrue(
+            "Limbs must keep realistic anatomical reach with zero spaghetti overshoot (min=$minLegDist, max=$maxLegDist)",
+            minLegDist >= 12.0f && maxLegDist <= 28.5f
         )
 
         // B. Slow Diagonal Trot (high latency / slow cruise)

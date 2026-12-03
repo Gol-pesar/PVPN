@@ -541,13 +541,13 @@ fun PalangLeopardStage(
             cap = StrokeCap.Round
         )
 
-        // 3. Ground Contact Shadow reacting dynamically to spring spine stretch & BOTH airborne flight phases
+        // 3. Ground Contact Shadow reacting subtly to airborne flight lift (no accordion stretching!)
         val gallopCycleAngle = m.gallopPhase01 * (2.0 * PI).toFloat()
         val gallopStretch = cos(gallopCycleAngle)
-        val airborneLift = (cos(gallopCycleAngle * 2f) * 0.5f + 0.5f) * (2.2f + speedIntensity * 1.8f) * runW
-        val runSpanW = 80f + gallopStretch * (14f * speedIntensity)
+        val airborneLift = (cos(gallopCycleAngle * 2f) * 0.5f + 0.5f) * (1.8f + speedIntensity * 1.2f) * runW
+        val runSpanW = 76f + gallopStretch * (4.5f * speedIntensity)
         val shadowBaseW = (sleepW * 74f + sitW * 52f + runW * runSpanW) * u
-        val shadowLiftFactor = (1f - airborneLift / 9.5f).coerceIn(0.60f, 1f)
+        val shadowLiftFactor = (1f - airborneLift / 9.5f).coerceIn(0.68f, 1f)
         val shadowW = shadowBaseW * (0.86f + 0.14f * shadowLiftFactor)
         val shadowH = (3.4f + sleepW * 1.4f) * u * shadowLiftFactor
         val shadowBaseColor = if (driver.isDark) Color.Black else Color(0xFF1F160E)

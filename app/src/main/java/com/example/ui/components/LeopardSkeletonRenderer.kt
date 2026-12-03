@@ -456,14 +456,13 @@ internal object LeopardSkeletonRenderer {
     }
 
     /**
-     * Authentic feline Rotary Gallop (تاخت سریع پلنگ):
-     * - `p ≈ 0.00`: Extended airborne suspension (پرواز کشیده) — spine stretched taut like a spring,
-     *   all 4 paws off ground, forelegs reaching far ahead, muscular hind legs thrusting far back.
-     * - `p ≈ 0.12 -> 0.22`: Trailing foreleg then leading foreleg plant and vault forward.
-     * - `p ≈ 0.50`: Gathered airborne suspension (جمع شدن فنری) — spine arches strongly upward storing
-     *   elastic energy; hind legs sweep far forward BETWEEN and AHEAD of the sweeping-back forelegs!
-     * - `p ≈ 0.58 -> 0.68`: Trailing hind leg then leading hind leg strike forward beneath the chest
-     *   and explode backward as the spine snaps into full extension!
+     * Authentic constant-bone-length Cheetah Rotary Gallop (تاخت یوزپلنگ):
+     * - **Constant spine arc length** (`~34.4u`): bending into an arch during gather naturally shortens
+     *   the horizontal chord by only ~7–10% (ZERO accordion squishing — spots stay round!).
+     * - **Stabilized predator head**: skull glides calmly forward with minimal vertical bob.
+     * - **Exact rotary footfall order**: `farHind (0.60) -> nearHind (0.70) -> [Extended Flight]
+     *   -> farFore (0.11) -> nearFore (0.20) -> [Gathered Flight]` with hind legs sweeping cleanly
+     *   between and ahead of the forelegs while preserving realistic anatomical limb lengths.
      */
     private fun fillRotaryGallopPose(
         out: MutableLeopardPose,
@@ -471,117 +470,115 @@ internal object LeopardSkeletonRenderer {
         speedNorm: Float
     ) {
         val theta = p * TWO_PI
-        val stretch = cos(theta)       // +1 at p=0.00 (full extension), -1 at p=0.50 (peak coiled gather)
+        val stretch = cos(theta)       // +1 at p=0.00 (flat extension), -1 at p=0.50 (arched gather)
         val gather = -stretch          // +1 at p=0.50 (flexion), -1 at p=0.00 (extension)
-        val pitchWave = sin(theta)     // +1 at p=0.25 (fore landing dip), -1 at p=0.75 (hind propulsion lift)
+        val pitchWave = sin(theta)     // +1 at p=0.25 (fore catch), -1 at p=0.75 (hind propulsion)
 
-        // Two distinct airborne suspension moments: big extended leap (p=0.00) + compact gathered flight (p=0.50)
-        val extFlight = powPositive(stretch, 1.55f) * (3.8f + speedNorm * 2.6f)
-        val gathFlight = powPositive(gather, 1.55f) * (2.0f + speedNorm * 1.6f)
-        val baseBodyY = -24.8f - extFlight - gathFlight
+        // Crisp athletic airborne flight lift (extended leap at 0.00, compact gathered suspension at 0.50)
+        val extFlight = powPositive(stretch, 1.5f) * (2.6f + speedNorm * 1.6f)
+        val gathFlight = powPositive(gather, 1.5f) * (1.3f + speedNorm * 1.0f)
+        val baseBodyY = -22.6f - extFlight - gathFlight
 
-        // Spring-like flexible spine: pelvis surges dramatically forward during flexion, extends far back in leap
-        val halfSpine = 16.8f + stretch * (4.6f + speedNorm * 1.4f)
-        val pelvisSurgeX = max(0f, gather) * (2.4f + speedNorm * 0.8f)
+        // Constant-arc-length flexible spine (NO accordion!): chord shortens ONLY geometrically from arching
+        val spineArcLen = 34.4f
+        val lumbarArch = 0.5f + max(0f, gather) * (3.4f + speedNorm * 1.1f)
+        val archTerm = (8f / 3f) * lumbarArch
+        val chordLen = kotlin.math.sqrt(max(400f, spineArcLen * spineArcLen - archTerm * archTerm))
 
-        out.hipX = -halfSpine - 1.0f + pelvisSurgeX
-        out.chestX = halfSpine - 0.8f + pelvisSurgeX * 0.18f
+        // Chest glides almost steadily forward; pelvis swings subtly under the arching lumbar spine
+        out.chestX = 16.4f + stretch * (0.6f + speedNorm * 0.3f)
+        out.hipX = out.chestX - chordLen
 
-        // Physically grounded body pitch: chest dips gently on foreleg catch (0.25), rises powerfully on hind push-off (0.75)
-        out.hipY = baseBodyY + 1.6f - pitchWave * (2.8f + speedNorm * 0.8f) - max(0f, gather) * 1.2f
-        out.chestY = baseBodyY + 0.6f + pitchWave * (2.6f + speedNorm * 0.8f)
+        // Grounded body pitch: gentle fore dip at 0.25, athletic hind drive lift at 0.75
+        out.hipY = baseBodyY + 1.1f - pitchWave * (1.7f + speedNorm * 0.5f) - max(0f, gather) * 0.5f
+        out.chestY = baseBodyY + 0.5f + pitchWave * (1.5f + speedNorm * 0.5f)
 
-        // Lumbar spring arch: taut & flat in full extension (0.00), strongly flexed upward in gather (0.50)
-        out.waistX = out.hipX * 0.52f + out.chestX * 0.48f
-        val lumbarArch = 0.9f + max(0f, gather) * (6.2f + speedNorm * 1.8f)
+        out.waistX = (out.hipX + out.chestX) * 0.5f
         out.waistY = (out.hipY + out.chestY) * 0.5f - lumbarArch
 
-        // Predator head stabilization: skull stays steady & forward-locked on target despite spine oscillation
-        out.neckX = out.chestX + 7.8f + stretch * 1.1f
-        out.neckY = out.chestY - 2.4f - pitchWave * 1.2f
-        out.headX = out.neckX + 6.5f + stretch * 0.45f
-        out.headY = out.neckY - 2.1f - pitchWave * 0.8f
-        out.headAngleDeg = 1.8f + pitchWave * 1.8f
+        // Predator head stabilization: head stays locked level and steady on target
+        out.neckX = out.chestX + 7.2f
+        out.neckY = out.chestY - 2.6f - pitchWave * 0.9f
+        out.headX = out.neckX + 5.8f
+        out.headY = out.neckY - 2.0f - pitchWave * 0.5f
+        out.headAngleDeg = 1.6f + pitchWave * 1.2f
 
         out.eyeOpen01 = 1f
-        out.earFlatten01 = 0.48f + speedNorm * 0.28f
-        out.torsoDepthScale = 0.89f - max(0f, stretch) * 0.03f
+        out.earFlatten01 = 0.48f + speedNorm * 0.25f
+        out.torsoDepthScale = 0.90f
 
-        // Long counterbalance tail (60–90 cm): streams sleekly behind during extended flight, whips upward on gather
-        val tailWhip1 = sin(theta - 0.70f)
-        val tailWhip2 = sin(theta - 1.55f)
-        val tailWhip3 = sin(theta - 2.35f)
-        val tailStretch = stretch * (2.2f + speedNorm * 1.0f)
-        out.tail0X = out.hipX - 5.4f
-        out.tail0Y = out.hipY + 0.6f
-        out.tail1X = out.hipX - 20.5f - tailStretch
-        out.tail1Y = out.hipY + 2.2f + tailWhip1 * (4.4f + speedNorm * 1.4f) - max(0f, gather) * 2.0f
-        out.tail2X = out.hipX - 36.5f - tailStretch * 1.3f
-        out.tail2Y = out.hipY - 2.2f + tailWhip2 * (7.2f + speedNorm * 2.0f) - max(0f, gather) * 3.2f
-        out.tail3X = out.hipX - 50.5f - tailStretch * 1.2f
-        out.tail3Y = out.hipY - 7.5f + tailWhip3 * (8.4f + speedNorm * 2.2f)
+        // Long sleek counterbalance tail flowing smoothly in travelling wave behind the rump
+        val tailWhip1 = sin(theta - 0.75f)
+        val tailWhip2 = sin(theta - 1.65f)
+        val tailWhip3 = sin(theta - 2.45f)
+        out.tail0X = out.hipX - 5.2f
+        out.tail0Y = out.hipY + 0.4f
+        out.tail1X = out.hipX - 19.8f
+        out.tail1Y = out.hipY + 1.8f + tailWhip1 * (3.2f + speedNorm * 1.0f) - max(0f, gather) * 1.4f
+        out.tail2X = out.hipX - 35.2f
+        out.tail2Y = out.hipY - 1.6f + tailWhip2 * (5.2f + speedNorm * 1.5f) - max(0f, gather) * 2.2f
+        out.tail3X = out.hipX - 48.6f
+        out.tail3Y = out.hipY - 5.2f + tailWhip3 * (6.2f + speedNorm * 1.8f)
 
-        // Exact feline rotary gallop footfall sequence:
+        // Exact rotary gallop footfall sequence with realistic constant-length cheetah leg arcs:
         // 1) farHind (0.60) -> 2) nearHind (0.70) -> [Extended Flight ~0.92..0.11]
-        // -> 3) farFore (0.11) -> 4) nearFore (0.20) -> [Gathered Flight ~0.42..0.60 with hind-over-fore overlap!]
+        // -> 3) farFore (0.11) -> 4) nearFore (0.20) -> [Gathered Flight ~0.42..0.60 with hind-between-fore overlap!]
         val stanceFrac = 0.24f - speedNorm * 0.03f
 
-        // Powerful hindquarters: swing far forward BETWEEN & AHEAD of forelegs (+6..+10u), drive explosively back (-33..-37u)
         solveGallopHindLeg(
-            hipX = out.hipX - 0.6f,
+            hipX = out.hipX - 0.5f,
             hipY = out.hipY,
             phase01 = p,
             touchPhase = 0.60f,
             stanceFrac = stanceFrac,
-            touchX = 6.2f + speedNorm * 2.8f,
-            liftOffX = -32.0f - speedNorm * 4.2f,
-            swingLift = 8.4f + speedNorm * 2.4f,
+            touchX = 1.4f + speedNorm * 1.4f,
+            liftOffX = -29.0f - speedNorm * 2.0f,
+            swingLift = 5.8f + speedNorm * 1.4f,
             outKnee = { x, y -> out.farHindKneeX = x; out.farHindKneeY = y },
             outHock = { x, y -> out.farHindHockX = x; out.farHindHockY = y },
             outPaw = { x, y -> out.farHindPawX = x; out.farHindPawY = y }
         )
         solveGallopHindLeg(
-            hipX = out.hipX + 0.6f,
+            hipX = out.hipX + 0.5f,
             hipY = out.hipY,
             phase01 = p,
             touchPhase = 0.70f,
             stanceFrac = stanceFrac,
-            touchX = 8.6f + speedNorm * 3.0f,
-            liftOffX = -30.4f - speedNorm * 4.0f,
-            swingLift = 8.8f + speedNorm * 2.4f,
+            touchX = 3.0f + speedNorm * 1.4f,
+            liftOffX = -27.5f - speedNorm * 2.0f,
+            swingLift = 6.2f + speedNorm * 1.4f,
             outKnee = { x, y -> out.nearHindKneeX = x; out.nearHindKneeY = y },
             outHock = { x, y -> out.nearHindHockX = x; out.nearHindHockY = y },
             outPaw = { x, y -> out.nearHindPawX = x; out.nearHindPawY = y }
         )
 
-        // Agile forelegs: reach far forward (+31..+37u), vault cleanly back underneath belly (-8..-13u)
-        out.farForeShoulderX = out.chestX + 1.8f
-        out.farForeShoulderY = out.chestY + 2.1f
+        out.farForeShoulderX = out.chestX + 1.4f
+        out.farForeShoulderY = out.chestY + 2.0f
         solveGallopForeLeg(
             shoulderX = out.farForeShoulderX,
             shoulderY = out.farForeShoulderY,
             phase01 = p,
             touchPhase = 0.11f,
             stanceFrac = stanceFrac,
-            touchX = 31.0f + speedNorm * 4.2f,
-            liftOffX = -8.8f - speedNorm * 3.2f,
-            swingLift = 9.0f + speedNorm * 2.4f,
+            touchX = 28.4f + speedNorm * 2.2f,
+            liftOffX = -4.2f - speedNorm * 1.6f,
+            swingLift = 6.2f + speedNorm * 1.4f,
             outElbow = { x, y -> out.farForeElbowX = x; out.farForeElbowY = y },
             outWrist = { x, y -> out.farForeWristX = x; out.farForeWristY = y },
             outPaw = { x, y -> out.farForePawX = x; out.farForePawY = y }
         )
 
-        out.nearForeShoulderX = out.chestX - 0.4f
-        out.nearForeShoulderY = out.chestY + 2.1f
+        out.nearForeShoulderX = out.chestX - 0.5f
+        out.nearForeShoulderY = out.chestY + 2.0f
         solveGallopForeLeg(
             shoulderX = out.nearForeShoulderX,
             shoulderY = out.nearForeShoulderY,
             phase01 = p,
             touchPhase = 0.20f,
             stanceFrac = stanceFrac,
-            touchX = 33.4f + speedNorm * 4.4f,
-            liftOffX = -6.8f - speedNorm * 3.0f,
-            swingLift = 9.4f + speedNorm * 2.4f,
+            touchX = 30.0f + speedNorm * 2.2f,
+            liftOffX = -2.6f - speedNorm * 1.6f,
+            swingLift = 6.6f + speedNorm * 1.4f,
             outElbow = { x, y -> out.nearForeElbowX = x; out.nearForeElbowY = y },
             outWrist = { x, y -> out.nearForeWristX = x; out.nearForeWristY = y },
             outPaw = { x, y -> out.nearForePawX = x; out.nearForePawY = y }
@@ -696,10 +693,10 @@ internal object LeopardSkeletonRenderer {
     }
 
     /**
-     * Evaluates a C¹-continuous paw trajectory over a 1-cycle stride:
-     * - Stance `[0, stanceFrac]`: flat ground-speed sweep from [touchX] to [liftOffX] (`pawY = -2.0`).
-     * - Swing `[stanceFrac, 1]`: Hermite loop matching stance tangents at liftoff & touchdown for
-     *   authentic follow-through kick, forward reach overshoot, and smooth airborne clearance.
+     * Evaluates a smooth, bounded, zero-overshoot paw trajectory over a 1-cycle stride:
+     * - Stance `[0, stanceFrac]`: steady ground-speed sweep from [touchX] to [liftOffX] (`pawY = -2.0`).
+     * - Swing `[stanceFrac, 1]`: smooth cycloidal forward swing with subtle 5% natural follow-through
+     *   and crisp airborne arc (keeps anatomical leg lengths constant with ZERO rubber-band stretching!).
      */
     private inline fun evalFootfallTrajectory(
         phase01: Float,
@@ -720,15 +717,10 @@ internal object LeopardSkeletonRenderer {
         } else {
             val swingFrac = 1f - stanceFrac
             val v = (local - stanceFrac) / swingFrac
-            val v2 = v * v
-            val v3 = v2 * v
-            // C¹ Hermite tangents scaled for organic follow-through kick & ground-speed-matched landing
-            val tangent = (liftOffX - touchX) * (swingFrac / stanceFrac) * 0.34f
-            val h00 = 2f * v3 - 3f * v2 + 1f
-            val h10 = v3 - 2f * v2 + v
-            val h01 = -2f * v3 + 3f * v2
-            val h11 = v3 - v2
-            val pawX = h00 * liftOffX + h10 * tangent + h01 * touchX + h11 * tangent
+            val smoothV = smootherStep01(v)
+            val span = touchX - liftOffX
+            // Subtle 5% natural follow-through at liftoff & pre-landing retraction without spaghetti overshoot
+            val pawX = liftOffX + span * smoothV - sin(v * TWO_PI) * span * 0.055f
 
             val s = sin(v * PI.toFloat()).coerceAtLeast(0f)
             val lift = powPositive(s, 0.90f) * swingLift
@@ -749,17 +741,26 @@ internal object LeopardSkeletonRenderer {
         outHock: (Float, Float) -> Unit,
         outPaw: (Float, Float) -> Unit
     ) {
-        evalFootfallTrajectory(phase01, touchPhase, stanceFrac, touchX, liftOffX, swingLift) { pawX, pawY ->
-            val dx = pawX - hipX
-            val dy = pawY - hipY
+        evalFootfallTrajectory(phase01, touchPhase, stanceFrac, touchX, liftOffX, swingLift) { rawPawX, rawPawY ->
+            var dx = rawPawX - hipX
+            var dy = rawPawY - hipY
+            val maxReach = 26.5f
+            val dist = hypot(dx, dy)
+            if (dist > maxReach) {
+                val scale = maxReach / dist
+                dx *= scale
+                dy *= scale
+            }
+            val pawX = hipX + dx
+            val pawY = (hipY + dy).coerceAtMost(-1.9f)
             val rearExtension = ((-dx) / 16f).coerceIn(0f, 1f)
             val forwardTuck = (dx / 18f).coerceIn(0f, 1f)
 
             // Muscular thigh driving forward (stifle bends ahead) and springy hock angled behind
-            val kneeX = hipX + dx * 0.36f + (5.8f - rearExtension * 1.8f + forwardTuck * 1.4f)
-            val kneeY = (hipY + dy * 0.38f + 1.0f - forwardTuck * 1.6f).coerceAtMost(pawY - 3.6f)
+            val kneeX = hipX + dx * 0.36f + (5.4f - rearExtension * 1.8f + forwardTuck * 1.2f)
+            val kneeY = (hipY + dy * 0.38f + 1.0f - forwardTuck * 1.4f).coerceAtMost(pawY - 3.6f)
 
-            val hockX = hipX + dx * 0.70f - (5.6f - rearExtension * 2.8f)
+            val hockX = hipX + dx * 0.70f - (5.2f - rearExtension * 2.6f)
             val hockY = (hipY + dy * 0.70f - 0.8f).coerceAtMost(pawY - 2.0f)
 
             outKnee(kneeX, kneeY)
@@ -781,18 +782,27 @@ internal object LeopardSkeletonRenderer {
         outWrist: (Float, Float) -> Unit,
         outPaw: (Float, Float) -> Unit
     ) {
-        evalFootfallTrajectory(phase01, touchPhase, stanceFrac, touchX, liftOffX, swingLift) { pawX, pawY ->
-            val dx = pawX - shoulderX
-            val dy = pawY - shoulderY
+        evalFootfallTrajectory(phase01, touchPhase, stanceFrac, touchX, liftOffX, swingLift) { rawPawX, rawPawY ->
+            var dx = rawPawX - shoulderX
+            var dy = rawPawY - shoulderY
+            val maxReach = 26.5f
+            val dist = hypot(dx, dy)
+            if (dist > maxReach) {
+                val scale = maxReach / dist
+                dx *= scale
+                dy *= scale
+            }
+            val pawX = shoulderX + dx
+            val pawY = (shoulderY + dy).coerceAtMost(-1.9f)
             val airTuck = ((-2.0f - pawY) / 7.5f).coerceIn(0f, 1f)
             val reachForward = (dx / 18f).coerceIn(0f, 1f)
 
             // Feline elbow trails naturally backward; wrist tucks gracefully in flight & locks taut on landing
-            val elbowX = shoulderX + dx * 0.34f - (3.4f - reachForward * 1.4f)
-            val elbowY = (shoulderY + dy * 0.42f + 1.0f - airTuck * 1.2f).coerceAtMost(pawY - 3.4f)
+            val elbowX = shoulderX + dx * 0.34f - (3.2f - reachForward * 1.3f)
+            val elbowY = (shoulderY + dy * 0.42f + 1.0f - airTuck * 1.1f).coerceAtMost(pawY - 3.4f)
 
-            val wristX = shoulderX + dx * 0.72f + (1.6f + airTuck * 2.4f - reachForward * 0.8f)
-            val wristY = (shoulderY + dy * 0.72f - airTuck * 1.8f).coerceAtMost(pawY - 1.9f)
+            val wristX = shoulderX + dx * 0.72f + (1.5f + airTuck * 2.2f - reachForward * 0.7f)
+            val wristY = (shoulderY + dy * 0.72f - airTuck * 1.6f).coerceAtMost(pawY - 1.9f)
 
             outElbow(elbowX, elbowY)
             outWrist(wristX, wristY)
@@ -1083,18 +1093,22 @@ internal object LeopardSkeletonRenderer {
         val cx = anchorX + pose.chestX * u; val cy = groundY + pose.chestY * u
         val nx = anchorX + pose.neckX * u; val ny = groundY + pose.neckY * u
 
-        // Extend slightly behind hip for rounded rump & slightly into neck collar for invisible head overlap
+        // Clean single-arch spine centerline from rump -> mid-back arch -> chest/neck base (zero S-wobble!)
         val backDx = hx - wx
         val backDy = hy - wy
         val backLen = max(0.001f, hypot(backDx, backDy))
-        val p0x = hx + (backDx / backLen) * 8.2f * u
-        val p0y = hy + (backDy / backLen) * 8.2f * u
+        val p0x = hx + (backDx / backLen) * 7.6f * u
+        val p0y = hy + (backDy / backLen) * 7.6f * u
 
         val fwdDx = nx - cx
         val fwdDy = ny - cy
         val fwdLen = max(0.001f, hypot(fwdDx, fwdDy))
-        val p3x = nx + (fwdDx / fwdLen) * 3.8f * u
-        val p3y = ny + (fwdDy / fwdLen) * 3.8f * u
+        val p2x = cx + (fwdDx / fwdLen) * 8.2f * u
+        val p2y = cy + (fwdDy / fwdLen) * 8.2f * u
+
+        // Smooth quadratic control point centered on the lumbar arch (keeps cheetah torso taut & solid!)
+        val ctrlX = wx * 1.15f - (p0x + p2x) * 0.075f
+        val ctrlY = wy * 1.45f - (p0y + p2y) * 0.225f
 
         val cols = LeopardVectorRig.TORSO_COLS
         val rows = LeopardVectorRig.TORSO_ROWS
@@ -1106,12 +1120,11 @@ internal object LeopardSkeletonRenderer {
         for (c in 0..cols) {
             val t = c.toFloat() / cols.toFloat()
             val mt = 1f - t
-            // Smooth cubic Bezier spine centerline from rump -> waist -> chest -> neck
-            val sx = mt * mt * mt * p0x + 3f * mt * mt * t * wx + 3f * mt * t * t * cx + t * t * t * p3x
-            val sy = mt * mt * mt * p0y + 3f * mt * mt * t * wy + 3f * mt * t * t * cy + t * t * t * p3y
+            val sx = mt * mt * p0x + 2f * mt * t * ctrlX + t * t * p2x
+            val sy = mt * mt * p0y + 2f * mt * t * ctrlY + t * t * p2y
 
-            val dx = 3f * mt * mt * (wx - p0x) + 6f * mt * t * (cx - wx) + 3f * t * t * (p3x - cx)
-            val dy = 3f * mt * mt * (wy - p0y) + 6f * mt * t * (cy - wy) + 3f * t * t * (p3y - cy)
+            val dx = 2f * mt * (ctrlX - p0x) + 2f * t * (p2x - ctrlX)
+            val dy = 2f * mt * (ctrlY - p0y) + 2f * t * (p2y - ctrlY)
             val len = max(0.001f, hypot(dx, dy))
 
             // Upward perpendicular normal (-Y in Canvas space) with parallel-transport continuity
