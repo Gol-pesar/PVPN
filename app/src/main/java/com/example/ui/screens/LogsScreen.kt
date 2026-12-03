@@ -1,22 +1,29 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -25,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.LogEntry
 import com.example.model.LogLevel
@@ -40,10 +48,16 @@ fun LogsScreen(
     isDark: Boolean,
     strings: AppStrings,
     logs: List<LogEntry>,
-    onClearLogs: () -> Unit
+    onClearLogs: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    onCopyLogs: ((String) -> Unit)? = null
 ) {
     val okColor = if (isDark) StatusConnectedDark else StatusConnectedLight
     val warnColor = if (isDark) StatusConnectingDark else StatusConnectingLight
+
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -61,18 +75,64 @@ fun LogsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = strings.logsTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                TextButton(
-                    onClick = onClearLogs,
-                    modifier = Modifier.testTag("clear_logs_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Filled.DeleteSweep, contentDescription = strings.clearLogsAction)
-                    Text(strings.clearLogsAction)
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("logs_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = strings.logsBackAction,
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                    Text(
+                        text = strings.logsTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onCopyLogs != null && logs.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                val text = logs.joinToString("\n") {
+                                    "${it.timeText} [${it.tag}] ${it.message}"
+                                }
+                                onCopyLogs(text)
+                            },
+                            modifier = Modifier.testTag("copy_logs_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.ContentCopy,
+                                contentDescription = strings.copyLogsAction,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.copyLogsAction)
+                        }
+                    }
+                    TextButton(
+                        onClick = onClearLogs,
+                        modifier = Modifier.testTag("clear_logs_button")
+                    ) {
+                        Icon(
+                            Icons.Filled.DeleteSweep,
+                            contentDescription = strings.clearLogsAction,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.clearLogsAction)
+                    }
                 }
             }
 

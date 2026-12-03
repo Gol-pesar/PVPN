@@ -13,6 +13,7 @@ interface AppStrings {
     val navSignup: String
     val navSettings: String
     val navLogs: String
+    val navGuide: String
     val statusDisconnected: String
     val statusConnecting: String
     val statusConnected: String
@@ -260,6 +261,16 @@ interface AppStrings {
     val settingsBackupImportedToast: String
     val settingsBackupFailedToast: String
     val vpnRestartingOnChangeToast: String
+    val settingsLogsTitle: String
+    val settingsLogsSubtitle: String
+    val settingsLogsCountSuffix: String
+    val logsBackAction: String
+    val copyLogsAction: String
+    val logsCopiedToast: String
+    val guideTitle: String
+    val guideSubtitle: String
+    val guideExpandAll: String
+    val guideCollapseAll: String
 
     fun colorThemeName(theme: AppColorTheme): String = when (theme) {
         AppColorTheme.PUMPKIN -> themePumpkinName
@@ -284,6 +295,7 @@ private object FaStrings : AppStrings {
     override val navSignup = "ثبت‌نام"
     override val navSettings = "تنظیمات"
     override val navLogs = "گزارش‌ها"
+    override val navGuide = "راهنما"
     override val statusDisconnected = "قطع است"
     override val statusConnecting = "در حال اتصال..."
     override val statusConnected = "متصل و ایمن"
@@ -531,6 +543,16 @@ private object FaStrings : AppStrings {
     override val settingsBackupImportedToast = "پشتیبان با موفقیت بازیابی شد"
     override val settingsBackupFailedToast = "خطا در پردازش فایل پشتیبان"
     override val vpnRestartingOnChangeToast = "تنظیمات اعمال شد • در حال راه‌اندازی مجدد VPN..."
+    override val settingsLogsTitle = "گزارش‌های زنده هسته (Logs)"
+    override val settingsLogsSubtitle = "مشاهده لاگ‌های زنده اتصال، خطاها و عیب‌یابی فنی"
+    override val settingsLogsCountSuffix = "گزارش"
+    override val logsBackAction = "بازگشت"
+    override val copyLogsAction = "کپی"
+    override val logsCopiedToast = "گزارش‌ها در کلیپ‌بورد کپی شدند"
+    override val guideTitle = "راهنمای کامل PalaNG"
+    override val guideSubtitle = "همه‌چیز به زبان ساده برای اتصال سریع، ساخت سرور رایگان و رفع مشکلات رایج"
+    override val guideExpandAll = "باز کردن همه"
+    override val guideCollapseAll = "بستن همه"
 }
 
 @Immutable
@@ -542,6 +564,7 @@ private object EnStrings : AppStrings {
     override val navSignup = "Signup"
     override val navSettings = "Settings"
     override val navLogs = "Logs"
+    override val navGuide = "Guide"
     override val statusDisconnected = "Disconnected"
     override val statusConnecting = "Connecting..."
     override val statusConnected = "Connected & Secure"
@@ -789,4 +812,14 @@ private object EnStrings : AppStrings {
     override val settingsBackupImportedToast = "Backup restored successfully"
     override val settingsBackupFailedToast = "Backup operation failed"
     override val vpnRestartingOnChangeToast = "Settings updated • Restarting VPN..."
+    override val settingsLogsTitle = "Live Engine Logs"
+    override val settingsLogsSubtitle = "View real-time connection logs and technical diagnostics"
+    override val settingsLogsCountSuffix = "logs"
+    override val logsBackAction = "Back"
+    override val copyLogsAction = "Copy"
+    override val logsCopiedToast = "Logs copied to clipboard"
+    override val guideTitle = "Complete PalaNG Guide"
+    override val guideSubtitle = "Simple step-by-step help for connecting, creating free servers, and troubleshooting"
+    override val guideExpandAll = "Expand all"
+    override val guideCollapseAll = "Collapse all"
 }

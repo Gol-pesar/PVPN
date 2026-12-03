@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
@@ -101,6 +101,7 @@ import com.example.ui.components.buildBatteryExemptionIntent
 import com.example.ui.components.isBatteryOptimizationIgnored
 import com.example.ui.i18n.stringsFor
 import com.example.ui.screens.ConfigsScreen
+import com.example.ui.screens.GuideScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.SUB_FILTER_ALL
@@ -207,6 +208,7 @@ private fun PalangApp(
     var showThemePicker by remember { mutableStateOf(false) }
     var showHomeAmir2Picker by remember { mutableStateOf(false) }
     var showCleanIpScanner by remember { mutableStateOf(false) }
+    var showSettingsLogs by remember { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -395,7 +397,7 @@ private fun PalangApp(
         }
     }
 
-    BackHandler(enabled = selectedTab != 0) {
+    BackHandler(enabled = selectedTab != 0 && !showSettingsLogs) {
         selectedTab = 0
     }
 
@@ -498,38 +500,53 @@ private fun PalangApp(
                         ) {
                             NavigationBarItem(
                                 selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
+                                onClick = {
+                                    showSettingsLogs = false
+                                    selectedTab = 0
+                                },
                                 icon = { Icon(Icons.Filled.PowerSettingsNew, contentDescription = strings.navHome) },
                                 label = { Text(strings.navHome, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_home")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
+                                onClick = {
+                                    showSettingsLogs = false
+                                    selectedTab = 1
+                                },
                                 icon = { Icon(Icons.Filled.Tune, contentDescription = strings.navConfigs) },
                                 label = { Text(strings.navConfigs, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_configs")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
+                                onClick = {
+                                    showSettingsLogs = false
+                                    selectedTab = 2
+                                },
                                 icon = { Icon(Icons.Filled.CloudUpload, contentDescription = strings.navSignup) },
                                 label = { Text(strings.navSignup, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_signup")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 3,
-                                onClick = { selectedTab = 3 },
+                                onClick = {
+                                    showSettingsLogs = false
+                                    selectedTab = 3
+                                },
                                 icon = { Icon(Icons.Filled.Settings, contentDescription = strings.navSettings) },
                                 label = { Text(strings.navSettings, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_settings")
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 4,
-                                onClick = { selectedTab = 4 },
-                                icon = { Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = strings.navLogs) },
-                                label = { Text(strings.navLogs, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_logs")
+                                onClick = {
+                                    showSettingsLogs = false
+                                    selectedTab = 4
+                                },
+                                icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = strings.navGuide) },
+                                label = { Text(strings.navGuide, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_guide")
                             )
                         }
                     }
@@ -736,92 +753,119 @@ private fun PalangApp(
                                 }
                             )
 
-                            3 -> SettingsScreen(
-                                isDark = isDark,
-                                strings = strings,
-                                vpnState = vpnState,
-                                tunnelMode = settings.tunnelMode,
-                                allowLan = settings.allowLan,
-                                bypassIran = settings.bypassIran,
-                                autoReconnect = settings.autoReconnect,
-                                autoFailover = settings.autoFailover,
-                                upstreamProxy = settings.upstreamProxy,
-                                activeProfile = settings.activeProfile,
-                                perAppMode = settings.perAppMode,
-                                perAppCount = settings.perAppPackages.size,
-                                isCheckingUpdate = isCheckingUpdate,
-                                updateStatusMsg = updateStatusMsg,
-                                onSelectMode = { mode ->
-                                    vm.setTunnelMode(mode) {
-                                        restartVpnIfActive(mode)
+                            3 -> if (showSettingsLogs) {
+                                LogsScreen(
+                                    isDark = isDark,
+                                    strings = strings,
+                                    logs = logs,
+                                    onClearLogs = { vm.clearLogs() },
+                                    onBack = { showSettingsLogs = false },
+                                    onCopyLogs = { text ->
+                                        copyToClipboard(context, text)
+                                        uiScope.launch { snackbar.showSnackbar(strings.logsCopiedToast) }
                                     }
-                                },
-                                onToggleAllowLan = { enabled ->
-                                    vm.setAllowLan(enabled) {
-                                        restartVpnIfActive(null)
-                                    }
-                                },
-                                onToggleBypassIran = { enabled ->
-                                    vm.setBypassIran(enabled) {
-                                        restartVpnIfActive(null)
-                                    }
-                                },
-                                onToggleAutoReconnect = { enabled ->
-                                    vm.setAutoReconnect(enabled) {
-                                        restartVpnIfActive(null)
-                                    }
-                                },
-                                onToggleAutoFailover = { enabled ->
-                                    vm.setAutoFailover(enabled) {
-                                        restartVpnIfActive(null)
-                                    }
-                                },
-                                onToggleUpstreamProxy = { enabled ->
-                                    val hasValidEndpoint = settings.upstreamProxy.host.isNotBlank() &&
-                                        settings.upstreamProxy.port in 1..65535
-                                    vm.setUpstreamProxyEnabled(enabled) {
-                                        if (!enabled || hasValidEndpoint) {
+                                )
+                            } else {
+                                SettingsScreen(
+                                    isDark = isDark,
+                                    strings = strings,
+                                    vpnState = vpnState,
+                                    tunnelMode = settings.tunnelMode,
+                                    allowLan = settings.allowLan,
+                                    bypassIran = settings.bypassIran,
+                                    autoReconnect = settings.autoReconnect,
+                                    autoFailover = settings.autoFailover,
+                                    upstreamProxy = settings.upstreamProxy,
+                                    activeProfile = settings.activeProfile,
+                                    perAppMode = settings.perAppMode,
+                                    perAppCount = settings.perAppPackages.size,
+                                    isCheckingUpdate = isCheckingUpdate,
+                                    updateStatusMsg = updateStatusMsg,
+                                    logsCount = logs.size,
+                                    onSelectMode = { mode ->
+                                        vm.setTunnelMode(mode) {
+                                            restartVpnIfActive(mode)
+                                        }
+                                    },
+                                    onToggleAllowLan = { enabled ->
+                                        vm.setAllowLan(enabled) {
                                             restartVpnIfActive(null)
                                         }
-                                    }
-                                },
-                                onSaveUpstreamProxy = { config ->
-                                    vm.setUpstreamProxy(config) {
-                                        uiScope.launch {
-                                            snackbar.showSnackbar(strings.settingsUpstreamSavedToast)
+                                    },
+                                    onToggleBypassIran = { enabled ->
+                                        vm.setBypassIran(enabled) {
+                                            restartVpnIfActive(null)
                                         }
-                                        restartVpnIfActive(null)
+                                    },
+                                    onToggleAutoReconnect = { enabled ->
+                                        vm.setAutoReconnect(enabled) {
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onToggleAutoFailover = { enabled ->
+                                        vm.setAutoFailover(enabled) {
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onToggleUpstreamProxy = { enabled ->
+                                        val hasValidEndpoint = settings.upstreamProxy.host.isNotBlank() &&
+                                            settings.upstreamProxy.port in 1..65535
+                                        vm.setUpstreamProxyEnabled(enabled) {
+                                            if (!enabled || hasValidEndpoint) {
+                                                restartVpnIfActive(null)
+                                            }
+                                        }
+                                    },
+                                    onSaveUpstreamProxy = { config ->
+                                        vm.setUpstreamProxy(config) {
+                                            uiScope.launch {
+                                                snackbar.showSnackbar(strings.settingsUpstreamSavedToast)
+                                            }
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onInvalidUpstreamInput = {
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.settingsUpstreamInvalidToast)
+                                        }
+                                    },
+                                    onOpenPerAppDialog = { showPerAppDialog = true },
+                                    onOpenLogs = { showSettingsLogs = true },
+                                    onExportBackup = {
+                                        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                                        runCatching {
+                                            exportBackupLauncher.launch("palang-backup-$stamp.json")
+                                        }
+                                    },
+                                    onImportBackup = {
+                                        runCatching {
+                                            importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        }
+                                    },
+                                    onCheckUpdates = { vm.checkForUpdates(silent = false) },
+                                    onCopyText = { text ->
+                                        copyToClipboard(context, text)
+                                        uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
                                     }
-                                },
-                                onInvalidUpstreamInput = {
-                                    uiScope.launch {
-                                        snackbar.showSnackbar(strings.settingsUpstreamInvalidToast)
-                                    }
-                                },
-                                onOpenPerAppDialog = { showPerAppDialog = true },
-                                onExportBackup = {
-                                    val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                                    runCatching {
-                                        exportBackupLauncher.launch("palang-backup-$stamp.json")
-                                    }
-                                },
-                                onImportBackup = {
-                                    runCatching {
-                                        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                    }
-                                },
-                                onCheckUpdates = { vm.checkForUpdates(silent = false) },
-                                onCopyText = { text ->
-                                    copyToClipboard(context, text)
-                                    uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
-                                }
-                            )
+                                )
+                            }
 
-                            else -> LogsScreen(
+                            else -> GuideScreen(
                                 isDark = isDark,
+                                lang = settings.lang,
                                 strings = strings,
-                                logs = logs,
-                                onClearLogs = { vm.clearLogs() }
+                                onOpenConfigs = {
+                                    showSettingsLogs = false
+                                    selectedTab = 1
+                                },
+                                onOpenSignup = {
+                                    showSettingsLogs = false
+                                    selectedTab = 2
+                                },
+                                onOpenLogsInSettings = {
+                                    selectedTab = 3
+                                    showSettingsLogs = true
+                                }
                             )
                         }
                     }

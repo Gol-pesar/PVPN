@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Backup
@@ -75,6 +77,7 @@ fun SettingsScreen(
     perAppCount: Int,
     isCheckingUpdate: Boolean,
     updateStatusMsg: String?,
+    logsCount: Int,
     onSelectMode: (TunnelMode) -> Unit,
     onToggleAllowLan: (Boolean) -> Unit,
     onToggleBypassIran: (Boolean) -> Unit,
@@ -84,6 +87,7 @@ fun SettingsScreen(
     onSaveUpstreamProxy: (UpstreamProxyConfig) -> Unit,
     onInvalidUpstreamInput: () -> Unit,
     onOpenPerAppDialog: () -> Unit,
+    onOpenLogs: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onCheckUpdates: () -> Unit,
@@ -632,6 +636,51 @@ fun SettingsScreen(
                                 Text(strings.settingsBackupImport, style = MaterialTheme.typography.labelMedium)
                             }
                         }
+                    }
+                }
+            }
+
+            // Live Engine Logs Card (moved from bottom nav into Settings)
+            item {
+                Card(
+                    onClick = onOpenLogs,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_open_logs_card"),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = cardBg),
+                    border = BorderStroke(1.dp, cardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                            contentDescription = strings.settingsLogsTitle,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.settingsLogsTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${strings.settingsLogsSubtitle} • $logsCount ${strings.settingsLogsCountSuffix}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
