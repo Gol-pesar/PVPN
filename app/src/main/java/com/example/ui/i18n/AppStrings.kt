@@ -35,10 +35,6 @@ interface AppStrings {
     val testAllRealDelayAction: String
     val testingDelay: String
     val delayFailed: String
-    val leopardSleeping: String
-    val leopardSitting: String
-    val leopardConnecting: String
-    val leopardRunning: String
     val cleanIpToggleTitle: String
     val cleanIpSlowHint: String
     val geoLocationTitle: String
@@ -310,10 +306,6 @@ private object FaStrings : AppStrings {
     override val testAllRealDelayAction = "تست تأخیر واقعی کانفیگ‌ها"
     override val testingDelay = "در حال تست..."
     override val delayFailed = "ناموفق"
-    override val leopardSleeping = "اینترنت قطع • پلنگ در حال چرت زدن"
-    override val leopardSitting = "اینترنت متصل • پلنگ آماده حرکت"
-    override val leopardConnecting = "پلنگ آماده خیز..."
-    override val leopardRunning = "در حال دویدن"
     override val cleanIpToggleTitle = "استفاده از آی‌پی تمیز (Clean IP)"
     override val cleanIpSlowHint = "در صورت کند بودن، خاموش و روشن کردن این گزینه را تست کنید!"
     override val geoLocationTitle = "موقعیت مکانی اتصال"
@@ -572,10 +564,6 @@ private object EnStrings : AppStrings {
     override val testAllRealDelayAction = "Test All Real Delays"
     override val testingDelay = "Testing..."
     override val delayFailed = "Failed"
-    override val leopardSleeping = "Offline • Leopard is napping"
-    override val leopardSitting = "Online • Leopard is ready"
-    override val leopardConnecting = "Crouching to sprint..."
-    override val leopardRunning = "Running"
     override val cleanIpToggleTitle = "Use Clean IP"
     override val cleanIpSlowHint = "If the connection feels slow, try toggling this option on or off!"
     override val geoLocationTitle = "Connection Location"

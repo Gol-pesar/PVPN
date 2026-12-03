@@ -75,7 +75,6 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.ui.components.BatteryGateCard
-import com.example.ui.components.PalangLeopardStage
 import com.example.ui.components.UpdateBannerCard
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
@@ -178,16 +177,6 @@ fun HomeScreen(
                     onRequestDisable = onRequestBatteryExempt
                 )
             }
-
-            // Animated Line-Art Leopard chasing Sun (Light) or real-phase Moon (Dark)
-            PalangLeopardStage(
-                isInternetAvailable = isInternetAvailable,
-                vpnState = vpnState,
-                pingMs = stats.lastPingMs,
-                accentColor = accentColor,
-                strings = strings,
-                isDark = isDark
-            )
 
             // Executive Full-Width Connection Control Bar with Integrated Real Delay
             ConnectionControlBar(
