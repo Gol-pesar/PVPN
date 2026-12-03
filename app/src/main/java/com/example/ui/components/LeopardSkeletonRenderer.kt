@@ -1,8 +1,9 @@
 package com.example.ui.components
 
 import android.graphics.Bitmap
-import android.graphics.LightingColorFilter
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -137,14 +139,35 @@ internal class LeopardVectorRig {
     val headRect: RectF by lazy(LazyThreadSafetyMode.NONE) { RectF() }
     val eyelidPath: Path by lazy(LazyThreadSafetyMode.NONE) { Path() }
 
-    val nearPaint: Paint by lazy(LazyThreadSafetyMode.NONE) {
+    private val nearPaintBacking: Paint by lazy(LazyThreadSafetyMode.NONE) {
         Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     }
-    val farPaint: Paint by lazy(LazyThreadSafetyMode.NONE) {
-        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            // Subtle warm ~24% shadow on far-side limbs for natural photographic 3D depth
-            colorFilter = LightingColorFilter(0xFFC2B4A2.toInt(), 0)
+    private val farPaintBacking: Paint by lazy(LazyThreadSafetyMode.NONE) {
+        Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    }
+    private var cachedNearArgb: Int = 0
+    private var cachedFarArgb: Int = 0
+    private var nearFilterInit: Boolean = false
+    private var farFilterInit: Boolean = false
+
+    fun nearPaintFor(argb: Int): Paint {
+        val p = nearPaintBacking
+        if (!nearFilterInit || cachedNearArgb != argb) {
+            p.colorFilter = PorterDuffColorFilter(argb, PorterDuff.Mode.SRC_IN)
+            cachedNearArgb = argb
+            nearFilterInit = true
         }
+        return p
+    }
+
+    fun farPaintFor(argb: Int): Paint {
+        val p = farPaintBacking
+        if (!farFilterInit || cachedFarArgb != argb) {
+            p.colorFilter = PorterDuffColorFilter(argb, PorterDuff.Mode.SRC_IN)
+            cachedFarArgb = argb
+            farFilterInit = true
+        }
+        return p
     }
 
     companion object {
@@ -167,10 +190,6 @@ internal class LeopardVectorRig {
 internal object LeopardSkeletonRenderer {
 
     private const val TWO_PI = (2.0 * PI).toFloat()
-
-    // Warm fur eyelid color matched directly to the fur around the real eye on img_leopard_part_head
-    private val EYELID_FUR_COLOR = Color(0xFFC89042)
-    private val EYELASH_DARK_COLOR = Color(0xFF1F140B)
 
     /**
      * Evaluates the continuous Persian leopard skeleton pose for the current [LeopardMotionState].
@@ -894,103 +913,109 @@ internal object LeopardSkeletonRenderer {
     }
 
     /**
-     * Renders the real photorealistic Persian leopard via GPU mesh deformation (`drawBitmapMesh`)
-     * with layered photographic depth and a living animated blinking/sleeping eyelid.
+     * Renders the transparent theme-adaptive Asiatic Cheetah via GPU mesh deformation (`drawBitmapMesh`).
+     * Body contour lines, solid cheetah spots, tear marks, and ringed tail adapt dynamically to [lineColor]
+     * with a 100% transparent interior so any light, dark, or accent theme shines cleanly through.
      */
     fun DrawScope.drawRealLeopard(
         pose: MutableLeopardPose,
         rig: LeopardVectorRig,
         parts: RealLeopardParts,
+        lineColor: Color,
         anchorX: Float,
         groundY: Float,
         u: Float
     ) {
+        val nearPaint = rig.nearPaintFor(lineColor.toArgb())
+        val farPaint = rig.farPaintFor(lineColor.copy(alpha = (lineColor.alpha * 0.42f).coerceIn(0f, 1f)).toArgb())
+
+        // Sleek aerodynamic Asiatic Cheetah head dimensions
+        val headW = 19.2f * u
+        val headH = headW * (parts.head.height.toFloat() / parts.head.width.coerceAtLeast(1).toFloat())
+        val headCenterX = anchorX + (pose.headX - 1.2f) * u
+        val headCenterY = groundY + (pose.headY + 1.0f) * u
+
         drawIntoCanvas { composeCanvas ->
             val nc = composeCanvas.nativeCanvas
 
-            // 1. Far-side Fore Leg (outer far track so far hind leg visually sweeps INSIDE between forelegs!)
+            // 1. Far-side Slender Fore Leg (translucent depth layer; outer far track)
             drawDeformedLegMesh(
                 nc = nc,
                 bitmap = parts.foreLeg,
                 verts = rig.legVerts,
-                paint = rig.farPaint,
-                j0x = anchorX + (pose.farForeShoulderX + 0.4f) * u, j0y = groundY + (pose.farForeShoulderY - 3.8f) * u,
+                paint = farPaint,
+                j0x = anchorX + (pose.farForeShoulderX + 0.4f) * u, j0y = groundY + (pose.farForeShoulderY - 3.6f) * u,
                 j1x = anchorX + pose.farForeElbowX * u, j1y = groundY + pose.farForeElbowY * u,
                 j2x = anchorX + pose.farForeWristX * u, j2y = groundY + pose.farForeWristY * u,
                 j3x = anchorX + pose.farForePawX * u, j3y = groundY + (pose.farForePawY + 2.0f) * u,
-                halfWidthPx = 4.5f * u
+                halfWidthPx = 3.8f * u
             )
 
-            // 2. Far-side Muscular Hind Leg (passes cleanly inside far foreleg during gathered flexion!)
+            // 2. Far-side Athletic Hind Leg (passes cleanly INSIDE between forelegs during rotary gallop!)
             drawDeformedLegMesh(
                 nc = nc,
                 bitmap = parts.hindLeg,
                 verts = rig.legVerts,
-                paint = rig.farPaint,
-                j0x = anchorX + (pose.hipX - 0.8f) * u, j0y = groundY + (pose.hipY - 3.8f) * u,
+                paint = farPaint,
+                j0x = anchorX + (pose.hipX - 0.8f) * u, j0y = groundY + (pose.hipY - 3.6f) * u,
                 j1x = anchorX + pose.farHindKneeX * u, j1y = groundY + pose.farHindKneeY * u,
                 j2x = anchorX + pose.farHindHockX * u, j2y = groundY + pose.farHindHockY * u,
                 j3x = anchorX + pose.farHindPawX * u, j3y = groundY + (pose.farHindPawY + 2.0f) * u,
-                halfWidthPx = 5.8f * u
+                halfWidthPx = 4.7f * u
             )
 
-            // 3. Long Plush Spotted Banded Counterbalance Tail (curved smoothly along cubic Bezier!)
+            // 3. Long Slender Spotted-to-Ringed Cheetah Counterbalance Tail
             drawDeformedTailMesh(
                 nc = nc,
                 bitmap = parts.tail,
                 verts = rig.tailVerts,
-                paint = rig.nearPaint,
+                paint = nearPaint,
                 p0x = anchorX + pose.tail0X * u, p0y = groundY + pose.tail0Y * u,
                 p1x = anchorX + pose.tail1X * u, p1y = groundY + pose.tail1Y * u,
                 p2x = anchorX + pose.tail2X * u, p2y = groundY + pose.tail2Y * u,
                 p3x = anchorX + pose.tail3X * u, p3y = groundY + pose.tail3Y * u,
-                halfHeightPx = 3.3f * u
+                halfHeightPx = 2.65f * u
             )
 
-            // 4. Real Muscular Spotted Persian Leopard Torso (deformed smoothly along spring spine!)
+            // 4. Transparent Aerodynamic Cheetah Torso (deep chest, tucked wasp waist, solid round spots)
             drawDeformedTorsoMesh(
                 nc = nc,
                 bitmap = parts.torso,
                 verts = rig.torsoVerts,
-                paint = rig.nearPaint,
+                paint = nearPaint,
                 pose = pose,
                 anchorX = anchorX,
                 groundY = groundY,
                 u = u
             )
 
-            // 5. Near-side Muscular Hind Leg (powerful thigh + passes cleanly inside near foreleg!)
+            // 5. Near-side Athletic Hind Leg (slender sprinter thigh sweeping between forelegs!)
             drawDeformedLegMesh(
                 nc = nc,
                 bitmap = parts.hindLeg,
                 verts = rig.legVerts,
-                paint = rig.nearPaint,
-                j0x = anchorX + (pose.hipX + 0.6f) * u, j0y = groundY + (pose.hipY - 4.2f) * u,
+                paint = nearPaint,
+                j0x = anchorX + (pose.hipX + 0.6f) * u, j0y = groundY + (pose.hipY - 3.8f) * u,
                 j1x = anchorX + pose.nearHindKneeX * u, j1y = groundY + pose.nearHindKneeY * u,
                 j2x = anchorX + pose.nearHindHockX * u, j2y = groundY + pose.nearHindHockY * u,
                 j3x = anchorX + pose.nearHindPawX * u, j3y = groundY + (pose.nearHindPawY + 2.0f) * u,
-                halfWidthPx = 6.2f * u
+                halfWidthPx = 5.0f * u
             )
 
-            // 6. Near-side Fore Leg (outer near track so hind legs visibly travel BETWEEN the forelegs!)
+            // 6. Near-side Slender Fore Leg (outer near track)
             drawDeformedLegMesh(
                 nc = nc,
                 bitmap = parts.foreLeg,
                 verts = rig.legVerts,
-                paint = rig.nearPaint,
-                j0x = anchorX + pose.nearForeShoulderX * u, j0y = groundY + (pose.nearForeShoulderY - 4.2f) * u,
+                paint = nearPaint,
+                j0x = anchorX + pose.nearForeShoulderX * u, j0y = groundY + (pose.nearForeShoulderY - 3.8f) * u,
                 j1x = anchorX + pose.nearForeElbowX * u, j1y = groundY + pose.nearForeElbowY * u,
                 j2x = anchorX + pose.nearForeWristX * u, j2y = groundY + pose.nearForeWristY * u,
                 j3x = anchorX + pose.nearForePawX * u, j3y = groundY + (pose.nearForePawY + 2.0f) * u,
-                halfWidthPx = 4.9f * u
+                halfWidthPx = 4.1f * u
             )
 
-            // 7. Real Photorealistic Persian Leopard Head (feathered furry neck overlaps chest cleanly!)
-            val headW = 22.8f * u
-            val headH = headW * (parts.head.height.toFloat() / parts.head.width.coerceAtLeast(1).toFloat())
-            val headCenterX = anchorX + (pose.headX - 1.2f) * u
-            val headCenterY = groundY + (pose.headY + 1.2f) * u
-
+            // 7. Sleek Small Rounded Asiatic Cheetah Head with Iconic Tear Marks
             rig.headRect.set(
                 headCenterX - headW * 0.48f,
                 headCenterY - headH * 0.48f,
@@ -1000,48 +1025,41 @@ internal object LeopardSkeletonRenderer {
 
             nc.save()
             nc.rotate(pose.headAngleDeg, headCenterX, headCenterY)
-            nc.drawBitmap(parts.head, null, rig.headRect, rig.nearPaint)
+            nc.drawBitmap(parts.head, null, rig.headRect, nearPaint)
             nc.restore()
         }
 
-        // 8. Living Animated Eyelid over the real amber eye (peacefully closed in SLEEPING, natural blink in SITTING!)
-        val closedness = (1f - pose.eyeOpen01).coerceIn(0f, 1f)
-        if (closedness > 0.04f) {
-            val headW = 22.8f * u
-            val headH = headW * (parts.head.height.toFloat() / parts.head.width.coerceAtLeast(1).toFloat())
-            val headCenterX = anchorX + (pose.headX - 1.2f) * u
-            val headCenterY = groundY + (pose.headY + 1.2f) * u
-            val headLeft = headCenterX - headW * 0.48f
-            val headTop = headCenterY - headH * 0.48f
+        // 8. Living Theme-Colored Transparent-Safe Cheetah Eye (alert almond -> smooth blink -> peaceful sleeping curve)
+        val headLeft = headCenterX - headW * 0.48f
+        val headTop = headCenterY - headH * 0.48f
+        val eyeCx = headLeft + headW * 0.674f
+        val eyeCy = headTop + headH * 0.330f
+        val eyeRx = headW * 0.068f
+        val eyeRy = headH * 0.044f
+        val open01 = pose.eyeOpen01.coerceIn(0f, 1f)
 
-            // Exact normalized pixel position of the real amber eye on img_leopard_part_head.png
-            val eyeCx = headLeft + headW * 0.722f
-            val eyeCy = headTop + headH * 0.372f
-            val eyeRx = headW * 0.056f
-            val eyeRy = headH * 0.045f
-
-            rotate(degrees = pose.headAngleDeg, pivot = Offset(headCenterX, headCenterY)) {
-                // Soft golden-fur eyelid lowering smoothly over the real eye
-                val lidH = eyeRy * 2.1f * closedness
-                drawOval(
-                    color = EYELID_FUR_COLOR.copy(alpha = (0.35f + 0.65f * closedness).coerceIn(0f, 1f)),
-                    topLeft = Offset(eyeCx - eyeRx * 1.05f, eyeCy - eyeRy * 1.05f),
-                    size = Size(eyeRx * 2.1f, lidH)
+        rotate(degrees = pose.headAngleDeg, pivot = Offset(headCenterX, headCenterY)) {
+            if (open01 > 0.22f) {
+                // Crisp sleek alert feline almond eye in live theme color
+                val h = eyeRy * (0.35f + 0.65f * open01)
+                val p = rig.eyelidPath
+                p.reset()
+                p.moveTo(eyeCx - eyeRx, eyeCy + h * 0.15f)
+                p.quadraticTo(eyeCx, eyeCy - h * 1.15f, eyeCx + eyeRx, eyeCy + h * 0.05f)
+                p.quadraticTo(eyeCx, eyeCy + h * 0.95f, eyeCx - eyeRx, eyeCy + h * 0.15f)
+                p.close()
+                drawPath(path = p, color = lineColor)
+            } else {
+                // Peaceful curved sleeping/blinking eye seam in live theme color (100% transparent interior)
+                val p = rig.eyelidPath
+                p.reset()
+                p.moveTo(eyeCx - eyeRx * 1.05f, eyeCy - 0.15f * u)
+                p.quadraticTo(eyeCx, eyeCy + eyeRy * 1.15f, eyeCx + eyeRx * 0.95f, eyeCy + 0.10f * u)
+                drawPath(
+                    path = p,
+                    color = lineColor,
+                    style = Stroke(width = (1.15f * u).coerceIn(1.1f, 2.4f), cap = StrokeCap.Round)
                 )
-                // Peaceful curved dark eyelash seam when eye closes
-                if (closedness > 0.35f) {
-                    val lashAlpha = ((closedness - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                    val p = rig.eyelidPath
-                    p.reset()
-                    val lashY = eyeCy - eyeRy + lidH * 0.88f
-                    p.moveTo(eyeCx - eyeRx * 0.95f, lashY - 0.25f * u)
-                    p.quadraticTo(eyeCx, lashY + 0.75f * u, eyeCx + eyeRx * 0.95f, lashY + 0.10f * u)
-                    drawPath(
-                        path = p,
-                        color = EYELASH_DARK_COLOR.copy(alpha = lashAlpha * 0.92f),
-                        style = Stroke(width = (1.15f * u).coerceIn(1.0f, 2.2f), cap = StrokeCap.Round)
-                    )
-                }
             }
         }
     }
@@ -1080,7 +1098,7 @@ internal object LeopardSkeletonRenderer {
 
         val cols = LeopardVectorRig.TORSO_COLS
         val rows = LeopardVectorRig.TORSO_ROWS
-        val halfH = 10.6f * u * pose.torsoDepthScale
+        val halfH = 9.4f * u * pose.torsoDepthScale
 
         var prevNx = 0f
         var prevNy = -1f
@@ -1227,8 +1245,8 @@ internal object LeopardSkeletonRenderer {
             }
             prevRx = rx; prevRy = ry
 
-            // Broad cushioned feline paws with retracted claws (slight widening at bottom paw pad rows)
-            val pawPadMul = if (t > 0.84f) 1f + ((t - 0.84f) / 0.16f) * 0.14f else 1f
+            // Sleek compact athletic cheetah paws
+            val pawPadMul = if (t > 0.85f) 1f + ((t - 0.85f) / 0.15f) * 0.06f else 1f
             val rowHalfW = halfWidthPx * pawPadMul
 
             // Col 0 = left/back of leg (-rx), Col 1 = center, Col 2 = right/front of leg (+rx)

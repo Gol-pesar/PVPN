@@ -425,15 +425,15 @@ fun PalangLeopardStage(
         LeopardMood.RUNNING -> strings.leopardRunning
     }
 
-    // Decode the 5 transparent photorealistic Persian leopard rig parts ONCE (zero per-frame allocations)
+    // Decode the 5 transparent theme-adaptive Asiatic Cheetah ink masks ONCE (zero per-frame allocations)
     val res = LocalContext.current.resources
     val realParts = remember(res) {
         val opts = BitmapFactory.Options().apply { inScaled = false }
-        val head = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_head, opts)
-        val torso = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_torso, opts)
-        val tail = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_tail, opts)
-        val hind = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_hind, opts)
-        val fore = BitmapFactory.decodeResource(res, R.drawable.img_leopard_part_fore, opts)
+        val head = BitmapFactory.decodeResource(res, R.drawable.img_cheetah_part_head, opts)
+        val torso = BitmapFactory.decodeResource(res, R.drawable.img_cheetah_part_torso, opts)
+        val tail = BitmapFactory.decodeResource(res, R.drawable.img_cheetah_part_tail, opts)
+        val hind = BitmapFactory.decodeResource(res, R.drawable.img_cheetah_part_hind, opts)
+        val fore = BitmapFactory.decodeResource(res, R.drawable.img_cheetah_part_fore, opts)
         if (head != null && torso != null && tail != null && hind != null && fore != null) {
             RealLeopardParts(head = head, torso = torso, tail = tail, hindLeg = hind, foreLeg = fore)
         } else {
@@ -648,7 +648,7 @@ fun PalangLeopardStage(
             }
         }
 
-        // 6. Real Photorealistic Persian Leopard (60/120fps GPU mesh-deformed rig, zero sprite swaps!)
+        // 6. Transparent Theme-Adaptive Asiatic Cheetah (60/120fps GPU mesh-deformed ink & spots!)
         if (realParts != null) {
             val pose = LeopardSkeletonRenderer.evaluatePose(m, driver.vectorRig)
             with(LeopardSkeletonRenderer) {
@@ -656,6 +656,7 @@ fun PalangLeopardStage(
                     pose = pose,
                     rig = driver.vectorRig,
                     parts = realParts,
+                    lineColor = lineColor,
                     anchorX = leopardCenterX,
                     groundY = groundY,
                     u = u
