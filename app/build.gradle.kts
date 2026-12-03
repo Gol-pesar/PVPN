@@ -16,8 +16,8 @@ android {
     applicationId = "com.golpesar.pvpn"
     minSdk = 24
     targetSdk = 36
-    versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 5
-    versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "3.0.1"
+    versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 6
+    versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "6.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

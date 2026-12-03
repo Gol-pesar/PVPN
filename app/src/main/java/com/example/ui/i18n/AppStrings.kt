@@ -271,6 +271,14 @@ interface AppStrings {
     val guideSubtitle: String
     val guideExpandAll: String
     val guideCollapseAll: String
+    val settingsPlayStoreTitle: String
+    val settingsPlayStoreSubtitle: String
+    val settingsPlayStoreOpenAction: String
+    val settingsPlayStoreShareAction: String
+    val settingsPlayStoreCopiedToast: String
+    val settingsPlayStoreOpenErrorToast: String
+    val settingsPlayStoreShareChooser: String
+    val guideOpenPlayStoreChip: String
 
     fun colorThemeName(theme: AppColorTheme): String = when (theme) {
         AppColorTheme.PUMPKIN -> themePumpkinName
@@ -553,6 +561,14 @@ private object FaStrings : AppStrings {
     override val guideSubtitle = "همه‌چیز به زبان ساده برای اتصال سریع، ساخت سرور رایگان و رفع مشکلات رایج"
     override val guideExpandAll = "باز کردن همه"
     override val guideCollapseAll = "بستن همه"
+    override val settingsPlayStoreTitle = "نصب از گوگل پلی (Google Play)"
+    override val settingsPlayStoreSubtitle = "نسخه رسمی PalaNG را از گوگل پلی نصب یا به‌روزرسانی کنید و لینک نصب را برای دوستانتان بفرستید"
+    override val settingsPlayStoreOpenAction = "باز کردن گوگل پلی"
+    override val settingsPlayStoreShareAction = "اشتراک‌گذاری"
+    override val settingsPlayStoreCopiedToast = "لینک گوگل پلی کپی شد"
+    override val settingsPlayStoreOpenErrorToast = "امکان باز کردن صفحه گوگل پلی وجود ندارد"
+    override val settingsPlayStoreShareChooser = "اشتراک‌گذاری لینک نصب PalaNG"
+    override val guideOpenPlayStoreChip = "نصب از گوگل پلی"
 }
 
 @Immutable
@@ -822,4 +838,12 @@ private object EnStrings : AppStrings {
     override val guideSubtitle = "Simple step-by-step help for connecting, creating free servers, and troubleshooting"
     override val guideExpandAll = "Expand all"
     override val guideCollapseAll = "Collapse all"
+    override val settingsPlayStoreTitle = "Install on Google Play"
+    override val settingsPlayStoreSubtitle = "Install or update the official PalaNG app on Google Play, or share the install link with friends"
+    override val settingsPlayStoreOpenAction = "Open Google Play"
+    override val settingsPlayStoreShareAction = "Share Link"
+    override val settingsPlayStoreCopiedToast = "Google Play link copied"
+    override val settingsPlayStoreOpenErrorToast = "Could not open Google Play"
+    override val settingsPlayStoreShareChooser = "Share PalaNG install link"
+    override val guideOpenPlayStoreChip = "Google Play"
 }

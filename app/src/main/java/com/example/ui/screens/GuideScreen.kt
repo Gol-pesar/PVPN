@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -92,7 +93,8 @@ fun GuideScreen(
     strings: AppStrings,
     onOpenConfigs: () -> Unit,
     onOpenSignup: () -> Unit,
-    onOpenLogsInSettings: () -> Unit
+    onOpenLogsInSettings: () -> Unit,
+    onOpenPlayStore: () -> Unit
 ) {
     val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
     val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
@@ -298,6 +300,23 @@ fun GuideScreen(
                                     )
                                 },
                                 modifier = Modifier.testTag("guide_jump_logs")
+                            )
+                            AssistChip(
+                                onClick = onOpenPlayStore,
+                                label = {
+                                    Text(
+                                        text = strings.guideOpenPlayStoreChip,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Shop,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("guide_open_play_store")
                             )
                         }
                     }

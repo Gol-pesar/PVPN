@@ -843,6 +843,26 @@ private fun PalangApp(
                                         }
                                     },
                                     onCheckUpdates = { vm.checkForUpdates(silent = false) },
+                                    onOpenPlayStore = {
+                                        if (!openGooglePlayListing(context)) {
+                                            uiScope.launch {
+                                                snackbar.showSnackbar(strings.settingsPlayStoreOpenErrorToast)
+                                            }
+                                        }
+                                    },
+                                    onSharePlayStoreLink = {
+                                        shareGooglePlayLink(
+                                            context = context,
+                                            chooserTitle = strings.settingsPlayStoreShareChooser,
+                                            url = googlePlayStoreUrl()
+                                        )
+                                    },
+                                    onCopyPlayStoreLink = {
+                                        copyToClipboard(context, googlePlayStoreUrl())
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.settingsPlayStoreCopiedToast)
+                                        }
+                                    },
                                     onCopyText = { text ->
                                         copyToClipboard(context, text)
                                         uiScope.launch { snackbar.showSnackbar(strings.copiedToast) }
@@ -865,6 +885,13 @@ private fun PalangApp(
                                 onOpenLogsInSettings = {
                                     selectedTab = 3
                                     showSettingsLogs = true
+                                },
+                                onOpenPlayStore = {
+                                    if (!openGooglePlayListing(context)) {
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.settingsPlayStoreOpenErrorToast)
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -998,5 +1025,43 @@ private fun PalangApp(
 
 private fun copyToClipboard(context: Context, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    cm.setPrimaryClip(ClipData.newPlainText("AMIR Config", text))
+    cm.setPrimaryClip(ClipData.newPlainText("PalaNG", text))
+}
+
+private fun googlePlayStoreUrl(): String =
+    "https://play.google.com/store/apps/details?id=${BuildConfig.APPLICATION_ID}"
+
+private fun openGooglePlayListing(context: Context): Boolean {
+    val pkg = BuildConfig.APPLICATION_ID
+    val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
+        setPackage("com.android.vending")
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(marketIntent) }.isSuccess) {
+        return true
+    }
+    val genericMarketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    if (runCatching { context.startActivity(genericMarketIntent) }.isSuccess) {
+        return true
+    }
+    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(googlePlayStoreUrl())).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    return runCatching { context.startActivity(webIntent) }.isSuccess
+}
+
+private fun shareGooglePlayLink(context: Context, chooserTitle: String, url: String) {
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, url)
+    }
+    runCatching {
+        context.startActivity(
+            Intent.createChooser(sendIntent, chooserTitle).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }
 }
