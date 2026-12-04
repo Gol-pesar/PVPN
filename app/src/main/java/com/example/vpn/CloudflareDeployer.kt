@@ -82,7 +82,7 @@ object CloudflareDeployer {
     val PRESET_URLS: Map<DeployPreset, String> = mapOf(
         DeployPreset.AMIR1 to "https://github.com/Gol-pesar/AmirProtocol/blob/main/worker.js",
         DeployPreset.AMIR2 to "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js",
-        DeployPreset.AMIR2_1 to "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js"
+        DeployPreset.AMIR2_1 to "https://github.com/Gol-pesar/AMIR2.1/blob/main/worker.js"
     )
 
     val AZURE_REGIONS: List<AzureRegion> = listOf(
@@ -147,7 +147,11 @@ object CloudflareDeployer {
     private val AZURE_REGION_REGEX = Regex("""^[a-z0-9_-]{2,40}$""")
     private val PROXY_IP_REGEX = Regex("""^[0-9A-Za-z.:\-\[\]]{1,128}$""")
     private val AMIR2_SECRET_LINE_REGEX = Regex(
-        pattern = """^(\s*const\s+SECRET_DEFAULT\s*=\s*)(['"])(.*?)(\2\s*;)""",
+        pattern = """^(\s*(?:const|let|var)\s+SECRET_DEFAULT\s*=\s*)(['"])(.*?)(\2\s*;?)""",
+        option = RegexOption.MULTILINE
+    )
+    private val AMIR2_SECRET_ALT_REGEX = Regex(
+        pattern = """^(\s*(?:const|let|var)\s+SECRET\s*=\s*)(['"])(.*?)(\2\s*;?)""",
         option = RegexOption.MULTILINE
     )
     private val AMIR1_UUID_LINE_REGEX = Regex(
@@ -238,9 +242,10 @@ object CloudflareDeployer {
         if (value.isEmpty()) return code
         if (preset.usesAmir2Worker) {
             val match = AMIR2_SECRET_LINE_REGEX.find(code)
+                ?: AMIR2_SECRET_ALT_REGEX.find(code)
                 ?: throw IllegalStateException(
-                    if (isFa) "مقدار SECRET_DEFAULT در اسکریپت ورکر AMIR2 پیدا نشد."
-                    else "SECRET_DEFAULT not found in AMIR2 worker script."
+                    if (isFa) "مقدار SECRET_DEFAULT در اسکریپت ورکر ${preset.id} پیدا نشد."
+                    else "SECRET_DEFAULT not found in ${preset.id} worker script."
                 )
             val replacement = "${match.groupValues[1]}${match.groupValues[2]}$value${match.groupValues[4]}"
             return code.replaceRange(match.range, replacement)

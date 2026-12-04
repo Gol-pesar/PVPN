@@ -1219,11 +1219,15 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `cloudflareDeployer amir21 reuses amir2 worker patches secret and builds amir21 config key`() {
+    fun `cloudflareDeployer amir21 uses dedicated amir21 worker patches secret and builds amir21 config key`() {
         val amir2Url = com.example.vpn.CloudflareDeployer.PRESET_URLS[com.example.vpn.DeployPreset.AMIR2]
         val amir21Url = com.example.vpn.CloudflareDeployer.PRESET_URLS[com.example.vpn.DeployPreset.AMIR2_1]
         assertEquals("https://github.com/Gol-pesar/AMIR2/blob/main/worker.js", amir2Url)
-        assertEquals(amir2Url, amir21Url)
+        assertEquals("https://github.com/Gol-pesar/AMIR2.1/blob/main/worker.js", amir21Url)
+        assertEquals(
+            "https://raw.githubusercontent.com/Gol-pesar/AMIR2.1/main/worker.js",
+            com.example.vpn.CloudflareDeployer.validateRemoteScriptUrl(amir21Url!!)
+        )
         assertTrue(com.example.vpn.DeployPreset.AMIR2_1.usesAmir2Worker)
 
         val src = "const SECRET_DEFAULT = 'old';\nexport default {};"
