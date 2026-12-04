@@ -58,6 +58,11 @@ data class DeployResult(
     val nat64Prefix: String = ""
 )
 
+data class PatchedWorkerScript(
+    val code: String,
+    val envBindings: Map<String, String> = emptyMap()
+)
+
 object CloudflareDeployer {
     const val CF_API = "https://api.cloudflare.com/client/v4"
 
@@ -146,13 +151,59 @@ object CloudflareDeployer {
     private val AMIR2_SECRET_REGEX = Regex("""^[0-9A-Za-z_-]{1,64}$""")
     private val AZURE_REGION_REGEX = Regex("""^[a-z0-9_-]{2,40}$""")
     private val PROXY_IP_REGEX = Regex("""^[0-9A-Za-z.:\-\[\]]{1,128}$""")
-    private val AMIR2_SECRET_LINE_REGEX = Regex(
-        pattern = """^(\s*(?:const|let|var)\s+SECRET_DEFAULT\s*=\s*)(['"])(.*?)(\2\s*;?)""",
-        option = RegexOption.MULTILINE
+    private const val PRIMARY_SECRET_NAMES =
+        """SECRET_DEFAULT|DEFAULT_SECRET|AMIR_SECRET|WORKER_SECRET|AUTH_SECRET|SECRET_KEY|SECRET_TOKEN|SECRET_PASS|SECRET"""
+    private const val SECONDARY_SECRET_NAMES =
+        """PASSWORD_DEFAULT|DEFAULT_PASSWORD|PASS_DEFAULT|DEFAULT_PASS|TOKEN_DEFAULT|DEFAULT_TOKEN|KEY_DEFAULT|DEFAULT_KEY|PASSWORD|PASS|AUTH_KEY|AUTH_TOKEN|ACCESS_TOKEN|TOKEN|UUID_DEFAULT|DEFAULT_UUID|UUID|USER_ID|USERID"""
+    private const val ALL_ENV_SECRET_NAMES =
+        """$PRIMARY_SECRET_NAMES|$SECONDARY_SECRET_NAMES"""
+
+    // Tier 1: direct string/template literal assignment to primary secret identifier (handles BOM, minified, export, destructuring defaults, multiline)
+    private val AMIR2_PRIMARY_DIRECT_REGEX = Regex(
+        pattern = """(\b(?:$PRIMARY_SECRET_NAMES)\s*(?<![=!<>])=(?!=)\s*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
     )
-    private val AMIR2_SECRET_ALT_REGEX = Regex(
-        pattern = """^(\s*(?:const|let|var)\s+SECRET\s*=\s*)(['"])(.*?)(\2\s*;?)""",
-        option = RegexOption.MULTILINE
+    // Tier 2: env.<SECRET> || 'default' or env.<SECRET> ?? 'default' (dot or bracket access)
+    private val AMIR2_ENV_FALLBACK_REGEX = Regex(
+        pattern = """(\benv(?:(?:\?\.|\.)(?:$ALL_ENV_SECRET_NAMES)|(?:\?\.)?\[\s*['"](?:$ALL_ENV_SECRET_NAMES)['"]\s*])(?:\?\.trim\(\)|\.trim\(\))?\s*(?:\|\||\?\?)\s*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    // Tier 3: primary secret declaration/assignment with expression on same statement (e.g. String(env?.SECRET || '1234'), new TextEncoder().encode('1234'))
+    private val AMIR2_PRIMARY_EXPR_REGEX = Regex(
+        pattern = """(\b(?:$PRIMARY_SECRET_NAMES)\s*(?<![=!<>])=(?!=)\s*(?:(?!//)[^;,\r\n])*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    // Tier 4: secondary auth variable direct or expression assignment (e.g. const PASSWORD = '1234', const TOKEN = env.TOKEN || '1234', const KEY = '1234')
+    private val AMIR2_SECONDARY_DIRECT_REGEX = Regex(
+        pattern = """((?:const|let|var)\s+(?:$SECONDARY_SECRET_NAMES|AUTH|KEY)\s*(?<![=!<>])=(?!=)\s*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val AMIR2_SECONDARY_EXPR_REGEX = Regex(
+        pattern = """((?:const|let|var)\s+(?:$SECONDARY_SECRET_NAMES)\s*(?<![=!<>])=(?!=)\s*(?:(?!//)[^;,\r\n])*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    // Tier 5: object property literal (e.g. const CONFIG = { SECRET_DEFAULT: '1234' } or "SECRET": "1234")
+    private val AMIR2_OBJECT_PROP_REGEX = Regex(
+        pattern = """((?:['"])?\b(?:$PRIMARY_SECRET_NAMES|PASSWORD|UUID|USER_ID)\b(?:['"])?\s*:\s*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    // Tier 6: unquoted numeric secret literal (e.g. const SECRET_DEFAULT = 1234;)
+    private val AMIR2_NUMERIC_SECRET_REGEX = Regex(
+        pattern = """(\b(?:$PRIMARY_SECRET_NAMES)\s*(?:(?<![=!<>])=(?!=)|:)\s*)(\d+)(\b)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    // Tier 7: Cloudflare Worker env bindings (env.SECRET, env?.SECRET_DEFAULT, env["SECRET"], const { SECRET } = env)
+    private val AMIR2_ENV_DOT_REGEX = Regex(
+        pattern = """\benv(?:\?\.|\.)($ALL_ENV_SECRET_NAMES)\b""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val AMIR2_ENV_BRACKET_REGEX = Regex(
+        pattern = """\benv\s*\[\s*['"]($ALL_ENV_SECRET_NAMES)['"]\s*]""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val AMIR2_ENV_DESTRUCTURE_REGEX = Regex(
+        pattern = """\{[^}\r\n]*\b($ALL_ENV_SECRET_NAMES)\b[^}\r\n]*\}\s*=\s*env\b""",
+        option = RegexOption.IGNORE_CASE
     )
     private val AMIR1_UUID_LINE_REGEX = Regex(
         pattern = """((?:const|let|var)\s+(?:uuid|user_?id|id)\s*=\s*["'])([^"']+)(["'])""",
@@ -238,26 +289,85 @@ object CloudflareDeployer {
         return cleaned
     }
 
+    private fun findFirstActiveMatch(regex: Regex, code: String): MatchResult? {
+        return regex.findAll(code).firstOrNull { match ->
+            val lineStart = code.lastIndexOf('\n', match.range.first).let { if (it < 0) 0 else it + 1 }
+            val beforeOnLine = code.substring(lineStart, match.range.first)
+            val trimmed = beforeOnLine.trimStart()
+            !trimmed.startsWith("//") &&
+                !trimmed.startsWith("*") &&
+                !trimmed.startsWith("/*") &&
+                !beforeOnLine.contains("//")
+        }
+    }
+
+    private fun replaceQuotedMatch(code: String, match: MatchResult, value: String): String {
+        val replacement = "${match.groupValues[1]}${match.groupValues[2]}$value${match.groupValues[4]}"
+        return code.replaceRange(match.range, replacement)
+    }
+
     fun injectAuth(code: String, preset: DeployPreset, value: String, isFa: Boolean = false): String {
-        if (value.isEmpty()) return code
+        return injectAuthWithBindings(code, preset, value, isFa).code
+    }
+
+    fun injectAuthWithBindings(
+        code: String,
+        preset: DeployPreset,
+        value: String,
+        isFa: Boolean = false
+    ): PatchedWorkerScript {
+        if (value.isEmpty()) return PatchedWorkerScript(code)
         if (preset.usesAmir2Worker) {
-            val match = AMIR2_SECRET_LINE_REGEX.find(code)
-                ?: AMIR2_SECRET_ALT_REGEX.find(code)
-                ?: throw IllegalStateException(
-                    if (isFa) "مقدار SECRET_DEFAULT در اسکریپت ورکر ${preset.id} پیدا نشد."
-                    else "SECRET_DEFAULT not found in ${preset.id} worker script."
+            val quotedTiers = listOf(
+                AMIR2_PRIMARY_DIRECT_REGEX,
+                AMIR2_ENV_FALLBACK_REGEX,
+                AMIR2_PRIMARY_EXPR_REGEX,
+                AMIR2_SECONDARY_DIRECT_REGEX,
+                AMIR2_SECONDARY_EXPR_REGEX,
+                AMIR2_OBJECT_PROP_REGEX
+            )
+            for (regex in quotedTiers) {
+                val match = findFirstActiveMatch(regex, code)
+                if (match != null) {
+                    return PatchedWorkerScript(code = replaceQuotedMatch(code, match, value))
+                }
+            }
+
+            val numericMatch = findFirstActiveMatch(AMIR2_NUMERIC_SECRET_REGEX, code)
+            if (numericMatch != null) {
+                val literal = if (value.all { it.isDigit() }) value else "'$value'"
+                val replacement = "${numericMatch.groupValues[1]}$literal${numericMatch.groupValues[3]}"
+                return PatchedWorkerScript(code = code.replaceRange(numericMatch.range, replacement))
+            }
+
+            val envNames = linkedSetOf<String>()
+            for (regex in listOf(AMIR2_ENV_DOT_REGEX, AMIR2_ENV_BRACKET_REGEX, AMIR2_ENV_DESTRUCTURE_REGEX)) {
+                regex.findAll(code).forEach { m ->
+                    val name = m.groupValues[1].trim()
+                    if (name.isNotEmpty()) envNames.add(name)
+                }
+            }
+            if (envNames.isNotEmpty()) {
+                return PatchedWorkerScript(
+                    code = code,
+                    envBindings = envNames.associateWith { value }
                 )
-            val replacement = "${match.groupValues[1]}${match.groupValues[2]}$value${match.groupValues[4]}"
-            return code.replaceRange(match.range, replacement)
+            }
+
+            throw IllegalStateException(
+                if (isFa) "مقدار SECRET_DEFAULT یا SECRET در اسکریپت ورکر ${preset.id} پیدا نشد."
+                else "SECRET_DEFAULT or SECRET not found in ${preset.id} worker script."
+            )
         }
 
         val match = AMIR1_UUID_LINE_REGEX.find(code)
-        return if (match != null) {
+        val patched = if (match != null) {
             val replacement = "${match.groupValues[1]}$value${match.groupValues[3]}"
             code.replaceRange(match.range, replacement)
         } else {
             "const UUID = \"$value\";\n$code"
         }
+        return PatchedWorkerScript(code = patched)
     }
 
     fun makeConfigKey(
@@ -402,7 +512,7 @@ object CloudflareDeployer {
 
         onStage(DeployStage.FETCHING_SCRIPT)
         val rawScript = fetchTextScript(safeRawUrl, isFa)
-        val patchedScript = injectAuth(rawScript, preset, resolvedAuth, isFa)
+        val patched = injectAuthWithBindings(rawScript, preset, resolvedAuth, isFa)
 
         onStage(DeployStage.PREPARING_SUBDOMAIN)
         val subdomain = ensureSubdomain(accountId, cleanToken)
@@ -413,9 +523,10 @@ object CloudflareDeployer {
             accountId = accountId,
             token = cleanToken,
             workerName = cleanName,
-            scriptCode = patchedScript,
+            scriptCode = patched.code,
             azureRegion = cleanRegion,
-            isFa = isFa
+            isFa = isFa,
+            envBindings = patched.envBindings
         )
 
         onStage(DeployStage.ENABLING_SUBDOMAIN)
@@ -460,13 +571,26 @@ object CloudflareDeployer {
         workerName: String,
         scriptCode: String,
         azureRegion: String,
-        isFa: Boolean
+        isFa: Boolean,
+        envBindings: Map<String, String> = emptyMap()
     ) {
-        val metadataJson = JSONObject()
+        val metadataObj = JSONObject()
             .put("main_module", "worker.js")
             .put("compatibility_date", "2025-05-01")
             .put("placement", JSONObject().put("region", "azure:$azureRegion"))
-            .toString()
+        if (envBindings.isNotEmpty()) {
+            val bindingsArr = JSONArray()
+            envBindings.forEach { (k, v) ->
+                bindingsArr.put(
+                    JSONObject()
+                        .put("type", "plain_text")
+                        .put("name", k)
+                        .put("text", v)
+                )
+            }
+            metadataObj.put("bindings", bindingsArr)
+        }
+        val metadataJson = metadataObj.toString()
 
         val boundary = "----PalaNGCFBoundary${UUID.randomUUID().toString().replace("-", "")}"
         val bodyBytes = ByteArrayOutputStream().apply {

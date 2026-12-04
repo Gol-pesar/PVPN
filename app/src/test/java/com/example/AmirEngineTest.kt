@@ -1274,6 +1274,53 @@ class AmirEngineTest {
         assertEquals("", decodedWithoutNat64.nat64Prefix)
     }
 
+    @Test
+    fun `cloudflareDeployer injectAuthWithBindings handles minified env fallbacks object config numeric and env bindings`() {
+        val preset = com.example.vpn.DeployPreset.AMIR2_1
+
+        // 1. Minified single-line script + BOM
+        val minified = "\uFEFFimport{connect}from\"cloudflare:sockets\";const SECRET_DEFAULT=\"1234\",NAT64=\"2a02::\";export default{};"
+        val patchedMin = com.example.vpn.CloudflareDeployer.injectAuth(minified, preset, "9988")
+        assertTrue(patchedMin.contains("const SECRET_DEFAULT=\"9988\",NAT64=\"2a02::\""))
+
+        // 2. env.SECRET || '1234' inside fetch (lowercase secret + expression)
+        val envFallback = "export default { async fetch(req, env) { const secret = env.SECRET || '1234'; return new Response(secret); } };"
+        val patchedEnvFallback = com.example.vpn.CloudflareDeployer.injectAuth(envFallback, preset, "5566")
+        assertTrue(patchedEnvFallback.contains("env.SECRET || '5566'"))
+
+        // 3. Object literal config (CONFIG.SECRET_DEFAULT)
+        val objCfg = "const CONFIG = { SECRET_DEFAULT: 'old', NAT64_PREFIX: '2a02:898:146:64::' };"
+        val patchedObj = com.example.vpn.CloudflareDeployer.injectAuth(objCfg, preset, "4433")
+        assertTrue(patchedObj.contains("SECRET_DEFAULT: '4433'"))
+        assertTrue(patchedObj.contains("NAT64_PREFIX: '2a02:898:146:64::'"))
+
+        // 4. Destructured default from env
+        val destructured = "const { SECRET = '1234' } = env;"
+        val patchedDestr = com.example.vpn.CloudflareDeployer.injectAuth(destructured, preset, "2211")
+        assertTrue(patchedDestr.contains("SECRET = '2211'"))
+
+        // 5. Skips commented-out example and comparison operators (===)
+        val withComments = """
+            // const SECRET_DEFAULT = 'commented';
+            if (secret === 'check') {}
+            const DEFAULT_SECRET = "1234";
+        """.trimIndent()
+        val patchedComments = com.example.vpn.CloudflareDeployer.injectAuth(withComments, preset, "7788")
+        assertTrue(patchedComments.contains("// const SECRET_DEFAULT = 'commented';"))
+        assertTrue(patchedComments.contains("if (secret === 'check')"))
+        assertTrue(patchedComments.contains("const DEFAULT_SECRET = \"7788\";"))
+
+        // 6. Unquoted numeric literal
+        val numeric = "const SECRET_DEFAULT = 1234;"
+        assertEquals("const SECRET_DEFAULT = 9090;", com.example.vpn.CloudflareDeployer.injectAuth(numeric, preset, "9090"))
+
+        // 7. Pure env.SECRET with no hardcoded literal -> populates Cloudflare plain_text bindings
+        val envOnly = "export default { async fetch(req, env) { const s = env.SECRET; return new Response(s); } };"
+        val patchedEnvOnly = com.example.vpn.CloudflareDeployer.injectAuthWithBindings(envOnly, preset, "8899")
+        assertEquals(envOnly, patchedEnvOnly.code)
+        assertEquals(mapOf("SECRET" to "8899"), patchedEnvOnly.envBindings)
+    }
+
 }
 
 
