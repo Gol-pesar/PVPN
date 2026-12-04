@@ -1190,7 +1190,7 @@ class AmirEngineTest {
         val uri = AmirConfigCodec.encode(original)
         assertTrue("Expected amir2.1:// prefix: $uri", uri.startsWith("amir2.1://5678?"))
         assertTrue("Expected proxy param: $uri", uri.contains("proxy=140.82.34.205"))
-        assertTrue("Expected nat64 param: $uri", uri.contains("nat64=2602%3Afc59%3Ab0%3A64%3A%3A"))
+        assertFalse("NAT64 is worker-only and should not be emitted in client URI: $uri", uri.contains("nat64="))
 
         val decoded = AmirConfigCodec.decode(uri).getOrThrow()
         assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decoded.protocol)
@@ -1198,17 +1198,10 @@ class AmirEngineTest {
         assertEquals(original.name, decoded.name)
         assertEquals("5678", decoded.uuid)
         assertEquals("140.82.34.205", decoded.proxyIp)
-        assertEquals("2602:fc59:b0:64::", decoded.nat64Prefix)
+        assertEquals("", decoded.nat64Prefix)
         assertTrue(decoded.useCleanIp)
 
-        // Disabled NAT64 omits nat64= parameter and decodes to blank nat64Prefix
-        val noNat64Uri = AmirConfigCodec.encode(original.copy(nat64Prefix = ""))
-        assertFalse(noNat64Uri.contains("nat64="))
-        val decodedNoNat64 = AmirConfigCodec.decode(noNat64Uri).getOrThrow()
-        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decodedNoNat64.protocol)
-        assertEquals("", decodedNoNat64.nat64Prefix)
-
-        // amir21:// alias with unencoded IPv6 colons and decodeMany support
+        // amir21:// alias with legacy nat64 param still decodes cleanly via decodeMany
         val aliasUri = "amir21://9999?wss://alias.workers.dev/&&proxy=104.16.1.1&nat64=2a02:898:146:64::#Alias21"
         val batch = AmirConfigCodec.decodeMany("$uri\n$aliasUri")
         assertEquals(2, batch.size)
@@ -1219,7 +1212,7 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `cloudflareDeployer amir21 uses dedicated amir21 worker patches secret and builds amir21 config key`() {
+    fun `cloudflareDeployer amir21 uses dedicated amir21 worker patches secret and nat64 in worker only`() {
         val amir2Url = com.example.vpn.CloudflareDeployer.PRESET_URLS[com.example.vpn.DeployPreset.AMIR2]
         val amir21Url = com.example.vpn.CloudflareDeployer.PRESET_URLS[com.example.vpn.DeployPreset.AMIR2_1]
         assertEquals("https://github.com/Gol-pesar/AMIR2/blob/main/worker.js", amir2Url)
@@ -1230,15 +1223,41 @@ class AmirEngineTest {
         )
         assertTrue(com.example.vpn.DeployPreset.AMIR2_1.usesAmir2Worker)
 
-        val src = "const SECRET_DEFAULT = 'old';\nexport default {};"
-        val patched = com.example.vpn.CloudflareDeployer.injectAuth(
+        val src = "const SECRET_DEFAULT = 'old';\nconst NAT64_PREFIX = '2a02:898:146:64::';\nexport default {};"
+        val authPatched = com.example.vpn.CloudflareDeployer.injectAuthWithBindings(
             src,
             com.example.vpn.DeployPreset.AMIR2_1,
             "7777"
         )
-        assertTrue(patched.contains("const SECRET_DEFAULT = '7777';"))
+        val natPatched = com.example.vpn.CloudflareDeployer.injectNat64Prefix(authPatched, "2602:fc59:b0:64::")
+        assertTrue(natPatched.code.contains("const SECRET_DEFAULT = '7777';"))
+        assertTrue(natPatched.code.contains("const NAT64_PREFIX = '2602:fc59:b0:64::';"))
 
-        val keyWithNat64 = com.example.vpn.CloudflareDeployer.makeConfigKey(
+        // Preserves /96 CIDR suffix when original worker literal has /96
+        val cidrSrc = com.example.vpn.PatchedWorkerScript("const NAT64_DEFAULT = '2a02:898:146:64::/96';")
+        val cidrPatched = com.example.vpn.CloudflareDeployer.injectNat64Prefix(cidrSrc, "2602:fc59:11:64::")
+        assertEquals("const NAT64_DEFAULT = '2602:fc59:11:64::/96';", cidrPatched.code)
+
+        // Handles env fallback, known literal fallback, and pure env binding
+        val envNatFallback = com.example.vpn.PatchedWorkerScript("const p = env.NAT64_PREFIX || '2a02:898:146:64::';")
+        assertTrue(
+            com.example.vpn.CloudflareDeployer.injectNat64Prefix(envNatFallback, "2602:fc59:b0:64::")
+                .code.contains("'2602:fc59:b0:64::'")
+        )
+        val literalOnly = com.example.vpn.PatchedWorkerScript("const POOL = ['2a02:898:146:64::'];")
+        assertEquals(
+            "const POOL = ['2602:fc59:11:64::'];",
+            com.example.vpn.CloudflareDeployer.injectNat64Prefix(literalOnly, "2602:fc59:11:64::").code
+        )
+        val envNatOnly = com.example.vpn.PatchedWorkerScript("const p = env.NAT64_PREFIX;")
+        val boundNat = com.example.vpn.CloudflareDeployer.injectNat64Prefix(envNatOnly, "2602:fc59:b0:64::")
+        assertEquals(mapOf("NAT64_PREFIX" to "2602:fc59:b0:64::"), boundNat.envBindings)
+
+        // Blank NAT64 leaves worker default untouched
+        assertEquals(cidrSrc, com.example.vpn.CloudflareDeployer.injectNat64Prefix(cidrSrc, ""))
+
+        // Config key never carries client-side &nat64= parameter
+        val key = com.example.vpn.CloudflareDeployer.makeConfigKey(
             preset = com.example.vpn.DeployPreset.AMIR2_1,
             authValue = "7777",
             host = "my-worker.sub.workers.dev",
@@ -1247,31 +1266,14 @@ class AmirEngineTest {
             nat64Prefix = "2a02:898:146:64::"
         )
         assertEquals(
-            "amir2.1://7777?wss://my-worker.sub.workers.dev/&&proxy=140.82.34.205&nat64=2a02%3A898%3A146%3A64%3A%3A#my-worker%20Config",
-            keyWithNat64
+            "amir2.1://7777?wss://my-worker.sub.workers.dev/&&proxy=140.82.34.205#my-worker%20Config",
+            key
         )
-        val decodedWithNat64 = AmirConfigCodec.decode(keyWithNat64).getOrThrow()
-        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decodedWithNat64.protocol)
-        assertEquals("7777", decodedWithNat64.uuid)
-        assertEquals("140.82.34.205", decodedWithNat64.proxyIp)
-        assertEquals("2a02:898:146:64::", decodedWithNat64.nat64Prefix)
-
-        val keyWithoutNat64 = com.example.vpn.CloudflareDeployer.makeConfigKey(
-            preset = com.example.vpn.DeployPreset.AMIR2_1,
-            authValue = "7777",
-            host = "my-worker.sub.workers.dev",
-            workerName = "my-worker",
-            proxyIp = "",
-            nat64Prefix = ""
-        )
-        assertEquals(
-            "amir2.1://7777?wss://my-worker.sub.workers.dev/&&proxy=${com.example.vpn.CloudflareDeployer.DEFAULT_PROXY_IP}#my-worker%20Config",
-            keyWithoutNat64
-        )
-        val decodedWithoutNat64 = AmirConfigCodec.decode(keyWithoutNat64).getOrThrow()
-        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decodedWithoutNat64.protocol)
-        assertEquals(com.example.vpn.CloudflareDeployer.DEFAULT_PROXY_IP, decodedWithoutNat64.proxyIp)
-        assertEquals("", decodedWithoutNat64.nat64Prefix)
+        val decoded = AmirConfigCodec.decode(key).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decoded.protocol)
+        assertEquals("7777", decoded.uuid)
+        assertEquals("140.82.34.205", decoded.proxyIp)
+        assertEquals("", decoded.nat64Prefix)
     }
 
     @Test

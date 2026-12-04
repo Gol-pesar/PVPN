@@ -581,11 +581,6 @@ private fun PalangApp(
                                 },
                                 onOpenCleanIpScanner = { showCleanIpScanner = true },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
-                                onSelectNat64Prefix = { prefix ->
-                                    vm.setActiveProfileNat64Prefix(prefix) {
-                                        restartVpnIfActive(null)
-                                    }
-                                },
                                 onTestPing = { vm.testActiveProfileLatency() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
                                 onRequestBatteryExempt = {

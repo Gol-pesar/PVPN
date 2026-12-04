@@ -509,7 +509,7 @@ class DirectAmirDialer(
     }
 
     private fun profilePoolKey(profile: VpnProfile): String =
-        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.nat64Prefix}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}"
+        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}"
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
         val waitMs = if (profile.protocol.isV2Family) {
@@ -801,12 +801,8 @@ class DirectAmirDialer(
     ): DirectAmirSession {
         val secret = profile.uuid.trim()
         val isAmir2 = profile.protocol.isV2Family
-        val isAmir21 = profile.protocol == AmirProtocolType.AMIR2_1
-        val nat64V6 = if (isAmir21 && profile.nat64Prefix.isNotBlank()) {
-            resolveTargetForNat64(targetHost, profile.nat64Prefix)
-        } else {
-            null
-        }
+        // NAT64 is configured on the AMIR2.1 worker during signup; keep client-side NAT64 disabled
+        // so local DNS/IPv6 synthesis never interferes with client connections.
         val initFrame = if (isAmir2) {
             AmirProtocol.buildInitV2Frame(
                 secret = secret,
@@ -814,20 +810,15 @@ class DirectAmirDialer(
                 port = targetPort,
                 proxyIp = profile.proxyIp.trim(),
                 initialPayload = initialPayload,
-                nat64V6 = nat64V6
+                nat64V6 = null
             )
         } else {
             AmirProtocol.buildInitFrame(secret, targetHost, targetPort)
         }
-        val effectiveRoute = buildString {
-            append(rawWs.routeLabel)
-            if (isAmir2 && profile.proxyIp.isNotBlank()) {
-                append(" • Proxy ").append(profile.proxyIp.trim())
-            }
-            if (isAmir21 && profile.nat64Prefix.isNotBlank()) {
-                val preset = VpnProfile.findNat64Preset(profile.nat64Prefix)
-                append(" • NAT64 ").append(preset?.shortLabelEn ?: profile.nat64Prefix.trim())
-            }
+        val effectiveRoute = if (isAmir2 && profile.proxyIp.isNotBlank()) {
+            "${rawWs.routeLabel} • Proxy ${profile.proxyIp.trim()}"
+        } else {
+            rawWs.routeLabel
         }
         val session = DirectAmirSession(
             socket = rawWs.socket,

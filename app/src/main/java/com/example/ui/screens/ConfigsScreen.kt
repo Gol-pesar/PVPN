@@ -799,14 +799,8 @@ private fun SlimProfileCard(
                         } else {
                             ""
                         }
-                        val nat64Suffix = if (profile.protocol == AmirProtocolType.AMIR2_1 && profile.nat64Prefix.isNotBlank()) {
-                            val preset = VpnProfile.findNat64Preset(profile.nat64Prefix)
-                            " • NAT64 ${preset?.shortLabelEn ?: profile.nat64Prefix}"
-                        } else {
-                            ""
-                        }
                         Text(
-                            text = "${profile.workerHost}$proxySuffix$nat64Suffix",
+                            text = "${profile.workerHost}$proxySuffix",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                             color = subColor,
                             maxLines = 1,
@@ -1062,11 +1056,6 @@ private fun ProfileEditorDialog(
     var useCleanIp by remember { mutableStateOf(initial?.useCleanIp ?: (protocol == AmirProtocolType.AMIR)) }
     var proxyDomain by remember { mutableStateOf(initial?.proxyDomain ?: VpnProfile.DEFAULT_PROXY_DOMAIN) }
     var proxyIp by remember { mutableStateOf(initial?.proxyIp.orEmpty()) }
-    var nat64Prefix by remember {
-        mutableStateOf(
-            initial?.nat64Prefix ?: if (protocol == AmirProtocolType.AMIR2_1) VpnProfile.DEFAULT_NAT64_PREFIX else ""
-        )
-    }
     var socksPort by remember { mutableStateOf((initial?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT).toString()) }
     var selectedSubId by remember { mutableStateOf(initial?.subscriptionId ?: defaultSubscriptionId) }
     var showProxyPicker by remember { mutableStateOf(false) }
@@ -1116,12 +1105,7 @@ private fun ProfileEditorDialog(
                     )
                     FilterChip(
                         selected = protocol == AmirProtocolType.AMIR2_1,
-                        onClick = {
-                            protocol = AmirProtocolType.AMIR2_1
-                            if (nat64Prefix.isBlank() && initial == null) {
-                                nat64Prefix = VpnProfile.DEFAULT_NAT64_PREFIX
-                            }
-                        },
+                        onClick = { protocol = AmirProtocolType.AMIR2_1 },
                         label = { Text(strings.protocolAmir21Name, maxLines = 1) },
                         modifier = Modifier
                             .weight(1f)
@@ -1210,53 +1194,6 @@ private fun ProfileEditorDialog(
                     }
                 }
 
-                if (protocol == AmirProtocolType.AMIR2_1) {
-                    Text(
-                        text = strings.nat64SelectorTitle,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = nat64Prefix.isBlank(),
-                            onClick = { nat64Prefix = "" },
-                            label = { Text(strings.nat64DisabledLabel, maxLines = 1) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("editor_nat64_disabled_chip")
-                        )
-                        VpnProfile.NAT64_PRESETS.forEachIndexed { idx, preset ->
-                            FilterChip(
-                                selected = nat64Prefix.trim().equals(preset.prefix, ignoreCase = true),
-                                onClick = { nat64Prefix = preset.prefix },
-                                label = {
-                                    Text("${preset.flagEmoji} ${preset.shortLabel(lang)}", maxLines = 1)
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("editor_nat64_preset_$idx")
-                            )
-                        }
-                    }
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = nat64Prefix,
-                            onValueChange = { nat64Prefix = it },
-                            label = { Text(strings.nat64CustomHint) },
-                            placeholder = { Text(VpnProfile.DEFAULT_NAT64_PREFIX) },
-                            singleLine = true,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("editor_nat64_input")
-                        )
-                    }
-                }
-
                 OutlinedTextField(
                     value = cleanIp,
                     onValueChange = { cleanIp = it },
@@ -1311,7 +1248,7 @@ private fun ProfileEditorDialog(
                             protocol = protocol,
                             proxyIp = if (protocol.isV2Family) proxyIp.trim() else "",
                             proxyDomain = proxyDomain.trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
-                            nat64Prefix = if (protocol == AmirProtocolType.AMIR2_1) nat64Prefix.trim() else "",
+                            nat64Prefix = "",
                             subscriptionId = selectedSubId
                         )
                     )

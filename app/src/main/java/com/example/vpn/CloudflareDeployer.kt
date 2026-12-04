@@ -209,6 +209,40 @@ object CloudflareDeployer {
         pattern = """((?:const|let|var)\s+(?:uuid|user_?id|id)\s*=\s*["'])([^"']+)(["'])""",
         option = RegexOption.IGNORE_CASE
     )
+    private const val NAT64_VAR_NAMES =
+        """NAT64_PREFIX_DEFAULT|DEFAULT_NAT64_PREFIX|NAT64_PREFIX|NAT64_DEFAULT|DEFAULT_NAT64|NAT64_CIDR|NAT64_NET|NAT64_ADDR|NAT64_HOST|NAT64_IP|NAT64_V6|NAT64_GATEWAY|NAT64_SERVER|NAT64"""
+    private val NAT64_DIRECT_REGEX = Regex(
+        pattern = """(\b(?:$NAT64_VAR_NAMES)\s*(?<![=!<>])=(?!=)\s*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NAT64_ENV_FALLBACK_REGEX = Regex(
+        pattern = """(\benv(?:(?:\?\.|\.)(?:$NAT64_VAR_NAMES)|(?:\?\.)?\[\s*['"](?:$NAT64_VAR_NAMES)['"]\s*])(?:\?\.trim\(\)|\.trim\(\))?\s*(?:\|\||\?\?)\s*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NAT64_EXPR_REGEX = Regex(
+        pattern = """(\b(?:$NAT64_VAR_NAMES)\s*(?<![=!<>])=(?!=)\s*(?:(?!//)[^;,\r\n])*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NAT64_OBJECT_PROP_REGEX = Regex(
+        pattern = """((?:['"])?\b(?:$NAT64_VAR_NAMES)\b(?:['"])?\s*:\s*)(['"`])([^'"`\r\n]*?)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NAT64_LITERAL_IPV6_REGEX = Regex(
+        pattern = """()(['"`])((?:2a02:898:146:64::|2602:fc59:b0:64::|2602:fc59:11:64::|2001:67c:2b0::|2001:67c:2960:6464::|2a00:1098:2b::|2a00:1098:2c::|2a01:4f8:c2c:123f:64::|2a01:4f9:c010:3f02:64::|64:ff9b::|[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){1,5}:64::)(?:/96)?|[0-9a-f:]+::/96)(\2)""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NAT64_ENV_DOT_REGEX = Regex(
+        pattern = """\benv(?:\?\.|\.)($NAT64_VAR_NAMES)\b""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NAT64_ENV_BRACKET_REGEX = Regex(
+        pattern = """\benv\s*\[\s*['"]($NAT64_VAR_NAMES)['"]\s*]""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val NAT64_ENV_DESTRUCTURE_REGEX = Regex(
+        pattern = """\{[^}\r\n]*\b($NAT64_VAR_NAMES)\b[^}\r\n]*\}\s*=\s*env\b""",
+        option = RegexOption.IGNORE_CASE
+    )
     private val SANITIZE_WORKER_REGEX = Regex("""[^a-zA-Z0-9_-]""")
     private val SANITIZE_SUBDOMAIN_REGEX = Regex("""[^a-z0-9-]""")
     private const val MAX_SCRIPT_BYTES = 2 * 1024 * 1024 // 2 MB cap
@@ -370,6 +404,64 @@ object CloudflareDeployer {
         return PatchedWorkerScript(code = patched)
     }
 
+    /**
+     * Patches the selected NAT64 (/96) prefix directly into the AMIR2.1 worker script
+     * (or binds env.NAT64_PREFIX if the script reads it exclusively from Cloudflare env).
+     * Preserves any `/96` CIDR suffix if the original worker literal included `/96`.
+     */
+    fun injectNat64Prefix(
+        script: PatchedWorkerScript,
+        nat64Prefix: String
+    ): PatchedWorkerScript {
+        val rawPrefix = nat64Prefix.trim()
+        if (rawPrefix.isEmpty()) return script
+        val basePrefix = if (rawPrefix.endsWith("/96", ignoreCase = true)) {
+            rawPrefix.dropLast(3).trim()
+        } else {
+            rawPrefix
+        }
+        if (basePrefix.isEmpty()) return script
+
+        val code = script.code
+        fun formatReplacement(originalInner: String): String {
+            return if (originalInner.trim().endsWith("/96", ignoreCase = true)) {
+                "$basePrefix/96"
+            } else {
+                basePrefix
+            }
+        }
+
+        val tiers = listOf(
+            NAT64_DIRECT_REGEX,
+            NAT64_ENV_FALLBACK_REGEX,
+            NAT64_EXPR_REGEX,
+            NAT64_OBJECT_PROP_REGEX,
+            NAT64_LITERAL_IPV6_REGEX
+        )
+        for (regex in tiers) {
+            val match = findFirstActiveMatch(regex, code)
+            if (match != null) {
+                val formatted = formatReplacement(match.groupValues[3])
+                return script.copy(code = replaceQuotedMatch(code, match, formatted))
+            }
+        }
+
+        val envNames = linkedSetOf<String>()
+        for (regex in listOf(NAT64_ENV_DOT_REGEX, NAT64_ENV_BRACKET_REGEX, NAT64_ENV_DESTRUCTURE_REGEX)) {
+            regex.findAll(code).forEach { m ->
+                val name = m.groupValues[1].trim()
+                if (name.isNotEmpty()) envNames.add(name)
+            }
+        }
+        if (envNames.isNotEmpty()) {
+            val merged = LinkedHashMap(script.envBindings)
+            envNames.forEach { merged[it] = basePrefix }
+            return script.copy(envBindings = merged)
+        }
+
+        return script
+    }
+
     fun makeConfigKey(
         preset: DeployPreset,
         authValue: String,
@@ -382,12 +474,7 @@ object CloudflareDeployer {
             val ip = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
             val encodedTag = URLEncoder.encode("$workerName Config", "UTF-8").replace("+", "%20")
             val scheme = if (preset == DeployPreset.AMIR2_1) "amir2.1://" else "amir2://"
-            val nat64Param = if (preset == DeployPreset.AMIR2_1 && nat64Prefix.trim().isNotEmpty()) {
-                "&nat64=" + URLEncoder.encode(nat64Prefix.trim(), "UTF-8")
-            } else {
-                ""
-            }
-            return "$scheme$authValue?wss://$host/&&proxy=$ip$nat64Param#$encodedTag"
+            return "$scheme$authValue?wss://$host/&&proxy=$ip#$encodedTag"
         }
         return "amir://$authValue?wss://$host/&#$workerName"
     }
@@ -512,7 +599,12 @@ object CloudflareDeployer {
 
         onStage(DeployStage.FETCHING_SCRIPT)
         val rawScript = fetchTextScript(safeRawUrl, isFa)
-        val patched = injectAuthWithBindings(rawScript, preset, resolvedAuth, isFa)
+        val authPatched = injectAuthWithBindings(rawScript, preset, resolvedAuth, isFa)
+        val patched = if (preset == DeployPreset.AMIR2_1 && cleanNat64.isNotEmpty()) {
+            injectNat64Prefix(authPatched, cleanNat64)
+        } else {
+            authPatched
+        }
 
         onStage(DeployStage.PREPARING_SUBDOMAIN)
         val subdomain = ensureSubdomain(accountId, cleanToken)

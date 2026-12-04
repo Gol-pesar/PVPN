@@ -28,9 +28,6 @@ object AmirConfigCodec {
                 if (profile.proxyIp.trim().isNotEmpty()) {
                     append("&proxy=").append(URLEncoder.encode(profile.proxyIp.trim(), "UTF-8"))
                 }
-                if (profile.protocol == AmirProtocolType.AMIR2_1 && profile.nat64Prefix.trim().isNotEmpty()) {
-                    append("&nat64=").append(URLEncoder.encode(profile.nat64Prefix.trim(), "UTF-8"))
-                }
                 val dom = profile.proxyDomain.trim()
                 if (dom.isNotEmpty() && dom != VpnProfile.DEFAULT_PROXY_DOMAIN) {
                     append("&domain=").append(URLEncoder.encode(dom, "UTF-8"))

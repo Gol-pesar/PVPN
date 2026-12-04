@@ -325,15 +325,10 @@ object TunnelDiagnostics {
         } else {
             "Direct (${profile.workerHost.trim()})"
         }
-        return buildString {
-            append(base)
-            if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
-                append(" • Proxy ").append(profile.proxyIp.trim())
-            }
-            if (profile.protocol == com.example.model.AmirProtocolType.AMIR2_1 && profile.nat64Prefix.isNotBlank()) {
-                val preset = VpnProfile.findNat64Preset(profile.nat64Prefix)
-                append(" • NAT64 ").append(preset?.shortLabelEn ?: profile.nat64Prefix.trim())
-            }
+        return if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
+            "$base • Proxy ${profile.proxyIp.trim()}"
+        } else {
+            base
         }
     }
 

@@ -110,7 +110,6 @@ fun HomeScreen(
     onToggleUseCleanIp: (Boolean) -> Unit,
     onOpenCleanIpScanner: () -> Unit,
     onPickAmir2Proxy: () -> Unit,
-    onSelectNat64Prefix: (String) -> Unit,
     onTestPing: () -> Unit,
     onTestGeoLocation: () -> Unit,
     onRequestBatteryExempt: () -> Unit,
@@ -442,72 +441,6 @@ fun HomeScreen(
                                         )
                                         Spacer(Modifier.width(5.dp))
                                         Text(strings.pickProxyIpAction, style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                        }
-
-                        if (activeProfile.protocol == AmirProtocolType.AMIR2_1) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = strings.nat64ActiveLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                            Text(
-                                                text = activeProfile.nat64Prefix.ifBlank { strings.nat64DisabledLabel },
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontFamily = if (activeProfile.nat64Prefix.isNotBlank()) MonoFont else MaterialTheme.typography.labelSmall.fontFamily,
-                                                    fontWeight = FontWeight.SemiBold
-                                                ),
-                                                color = MaterialTheme.colorScheme.secondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        FilterChip(
-                                            selected = activeProfile.nat64Prefix.isBlank(),
-                                            onClick = { onSelectNat64Prefix("") },
-                                            label = { Text(strings.nat64DisabledLabel, maxLines = 1) },
-                                            modifier = Modifier
-                                                .heightIn(min = 40.dp)
-                                                .testTag("home_nat64_disabled_chip")
-                                        )
-                                        VpnProfile.NAT64_PRESETS.forEachIndexed { idx, preset ->
-                                            FilterChip(
-                                                selected = activeProfile.nat64Prefix.trim().equals(preset.prefix, ignoreCase = true),
-                                                onClick = { onSelectNat64Prefix(preset.prefix) },
-                                                label = {
-                                                    Text("${preset.flagEmoji} ${preset.shortLabel(lang)}", maxLines = 1)
-                                                },
-                                                modifier = Modifier
-                                                    .heightIn(min = 40.dp)
-                                                    .testTag("home_nat64_preset_$idx")
-                                            )
-                                        }
                                     }
                                 }
                             }
