@@ -110,9 +110,10 @@ object AmirProtocol {
     }
 
     /**
-     * Exact 1:1 Kotlin port of AMIR2 build_init from main.rs:
+     * Exact 1:1 Kotlin port of AMIR2 / AMIR2.1 build_init from main.rs:
      * body = [1u8 (TCP)] [port: u16 BE] [atyp + addr] [proxy_len: u16 BE] [proxy_ip_bytes] [initialPayload]
      * out  = [nonce: 16B] [XOR(body, key)] (no trailing 8-byte HMAC tag)
+     * When [nat64V6] is non-null (AMIR2.1 NAT64 mode), atyp=3 + 16-byte synthesized IPv6 address is written.
      */
     fun buildInitV2Frame(
         secret: String,
@@ -120,18 +121,23 @@ object AmirProtocol {
         port: Int,
         proxyIp: String = "",
         initialPayload: ByteArray = ByteArray(0),
-        nonce: ByteArray = generateNonce()
+        nonce: ByteArray = generateNonce(),
+        nat64V6: ByteArray? = null
     ): InitFrame {
         require(port in 1..65535) { "Invalid port: $port" }
+        if (nat64V6 != null) {
+            require(nat64V6.size == 16) { "NAT64 IPv6 address must be 16 bytes" }
+        }
         val key = deriveKey(secret, nonce)
 
         val proxyBytes = proxyIp.trim().toByteArray(Charsets.UTF_8)
         val proxyLen = proxyBytes.size.coerceAtMost(65_535)
 
-        val v4 = parseIpv4Literal(host)
-        val v6 = if (v4 == null) parseIpv6Literal(host) else null
+        val v4 = if (nat64V6 == null) parseIpv4Literal(host) else null
+        val v6 = if (nat64V6 == null && v4 == null) parseIpv6Literal(host) else null
 
         val addrHeaderLen = when {
+            nat64V6 != null -> 1 + 16
             v4 != null -> 1 + 4
             v6 != null -> 1 + 16
             else -> {
@@ -148,6 +154,11 @@ object AmirProtocol {
         body[p++] = (port and 0xFF).toByte()
 
         when {
+            nat64V6 != null -> {
+                body[p++] = 3
+                System.arraycopy(nat64V6, 0, body, p, 16)
+                p += 16
+            }
             v4 != null -> {
                 body[p++] = 1
                 System.arraycopy(v4, 0, body, p, 4)
@@ -367,5 +378,32 @@ object AmirProtocol {
             val addr = InetAddress.getByName(cleaned)
             if (addr is Inet6Address && addr.address.size == 16) addr.address else null
         }.getOrNull()
+    }
+
+    /**
+     * Parses a NAT64 /96 IPv6 prefix string (e.g. "2a02:898:146:64::" or "2a02:898:146:64::/96")
+     * into its 16-byte IPv6 representation.
+     */
+    fun parseNat64Prefix96(prefix: String): ByteArray? {
+        val raw = prefix.trim()
+        if (raw.isEmpty()) return null
+        val withoutCidr = if (raw.endsWith("/96", ignoreCase = true)) {
+            raw.dropLast(3).trim()
+        } else {
+            raw
+        }
+        return parseIpv6Literal(withoutCidr)
+    }
+
+    /**
+     * Synthesizes an RFC 6052 /96 NAT64 IPv6 address by placing the 4 IPv4 octets
+     * into bytes 12..15 of the 16-byte IPv6 prefix (1:1 with ipv4_to_nat64 in AMIR2.1 main.rs).
+     */
+    fun ipv4ToNat64(prefix96: ByteArray, ipv4: ByteArray): ByteArray {
+        require(prefix96.size == 16) { "NAT64 prefix must be 16 bytes" }
+        require(ipv4.size == 4) { "IPv4 address must be 4 bytes" }
+        val out = prefix96.copyOf()
+        System.arraycopy(ipv4, 0, out, 12, 4)
+        return out
     }
 }

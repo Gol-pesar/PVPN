@@ -63,7 +63,7 @@ object TunnelDiagnostics {
 
     fun routeCacheKey(profile: VpnProfile?): String {
         if (profile == null) return "none"
-        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
+        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp.trim()}|${profile.nat64Prefix.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
     }
 
     fun resolveLocationWithCache(
@@ -325,10 +325,15 @@ object TunnelDiagnostics {
         } else {
             "Direct (${profile.workerHost.trim()})"
         }
-        return if (profile.protocol == com.example.model.AmirProtocolType.AMIR2 && profile.proxyIp.isNotBlank()) {
-            "$base • Proxy ${profile.proxyIp.trim()}"
-        } else {
-            base
+        return buildString {
+            append(base)
+            if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
+                append(" • Proxy ").append(profile.proxyIp.trim())
+            }
+            if (profile.protocol == com.example.model.AmirProtocolType.AMIR2_1 && profile.nat64Prefix.isNotBlank()) {
+                val preset = VpnProfile.findNat64Preset(profile.nat64Prefix)
+                append(" • NAT64 ").append(preset?.shortLabelEn ?: profile.nat64Prefix.trim())
+            }
         }
     }
 

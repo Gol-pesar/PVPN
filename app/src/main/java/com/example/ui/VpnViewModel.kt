@@ -70,6 +70,7 @@ data class SignupUiState(
     val workerUrl: String = CloudflareDeployer.PRESET_URLS[DeployPreset.AMIR1].orEmpty(),
     val authValue: String = UUID.randomUUID().toString(),
     val proxyIp: String = CloudflareDeployer.DEFAULT_PROXY_IP,
+    val nat64Prefix: String = VpnProfile.DEFAULT_NAT64_PREFIX,
     val azureRegion: String = CloudflareDeployer.DEFAULT_AZURE_REGION,
     val customAzureRegion: String = "",
     val isVerifying: Boolean = false,
@@ -328,6 +329,17 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         val active = settings.value.activeProfile ?: return
         viewModelScope.launch {
             repo.setProfileProxyIp(active.id, proxyIp, proxyDomain)
+            onSaved()
+        }
+    }
+
+    fun setActiveProfileNat64Prefix(
+        nat64Prefix: String,
+        onSaved: () -> Unit = {}
+    ) {
+        val active = settings.value.activeProfile ?: return
+        viewModelScope.launch {
+            repo.setProfileNat64Prefix(active.id, nat64Prefix)
             onSaved()
         }
     }
@@ -971,7 +983,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             val nextUrl = CloudflareDeployer.PRESET_URLS[preset] ?: current.workerUrl
             val curAuth = current.authValue.trim()
             val nextAuth = when (preset) {
-                DeployPreset.AMIR2 -> {
+                DeployPreset.AMIR2, DeployPreset.AMIR2_1 -> {
                     if (curAuth.isEmpty() || curAuth.contains('-')) CloudflareDeployer.DEFAULT_AMIR2_SECRET else curAuth
                 }
                 DeployPreset.AMIR1, DeployPreset.CUSTOM -> {
@@ -1005,6 +1017,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSignupProxyIp(ip: String) {
         _signupState.update { it.copy(proxyIp = ip, errorMessage = null) }
+    }
+
+    fun updateSignupNat64Prefix(prefix: String) {
+        _signupState.update { it.copy(nat64Prefix = prefix, errorMessage = null) }
     }
 
     fun selectSignupAzureRegion(code: String) {
@@ -1078,6 +1094,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     proxyIp = snap.proxyIp,
                     azureRegion = snap.effectiveAzureRegion,
                     isFa = isFa,
+                    nat64Prefix = if (snap.preset == DeployPreset.AMIR2_1) snap.nat64Prefix else "",
                     onStage = { stage ->
                         _signupState.update { it.copy(deployStage = stage) }
                     }

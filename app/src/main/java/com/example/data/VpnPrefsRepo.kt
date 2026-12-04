@@ -130,6 +130,20 @@ class VpnPrefsRepo(private val context: Context) {
         }
     }
 
+    suspend fun setProfileNat64Prefix(profileId: String, nat64Prefix: String) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            val current = decode(prefs)
+            val list = current.profiles.map { p ->
+                if (p.id == profileId) {
+                    p.copy(nat64Prefix = nat64Prefix.trim())
+                } else {
+                    p
+                }
+            }
+            prefs[Keys.PROFILES_JSON] = encodeProfiles(list)
+        }
+    }
+
     suspend fun importProfiles(imported: List<VpnProfile>, subscriptionId: String = "") {
         if (imported.isEmpty()) return
         context.vpnPrefsDataStore.edit { prefs ->
@@ -690,6 +704,7 @@ class VpnPrefsRepo(private val context: Context) {
                         put("protocol", p.protocol.id)
                         put("proxyIp", p.proxyIp)
                         put("proxyDomain", p.proxyDomain)
+                        put("nat64Prefix", p.nat64Prefix)
                         put("subscriptionId", p.subscriptionId)
                     }
                 )
@@ -725,6 +740,7 @@ class VpnPrefsRepo(private val context: Context) {
                                 protocol = protocol,
                                 proxyIp = obj.optString("proxyIp").trim(),
                                 proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
+                                nat64Prefix = obj.optString("nat64Prefix").trim(),
                                 subscriptionId = obj.optString("subscriptionId").trim()
                             )
                         )

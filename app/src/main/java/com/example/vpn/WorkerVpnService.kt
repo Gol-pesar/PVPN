@@ -349,7 +349,8 @@ class WorkerVpnService : VpnService() {
         settings: StoredSettings,
         mode: TunnelMode
     ): Result<Unit> {
-        val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
+        val isAmir2 = profile.protocol.isV2Family
+        val nat64Prefix = if (profile.protocol == AmirProtocolType.AMIR2_1) profile.nat64Prefix.trim() else ""
         val protoTag = profile.protocol.displayName
         val upstream = settings.upstreamProxy
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
@@ -366,10 +367,15 @@ class WorkerVpnService : VpnService() {
         } else {
             "${profile.workerHost} (Rust)"
         }
-        val withAmir2Proxy = if (isAmir2 && profile.proxyIp.isNotBlank()) {
-            "$baseRoute • Proxy ${profile.proxyIp.trim()}"
-        } else {
-            baseRoute
+        val withAmir2Proxy = buildString {
+            append(baseRoute)
+            if (isAmir2 && profile.proxyIp.isNotBlank()) {
+                append(" • Proxy ").append(profile.proxyIp.trim())
+            }
+            if (nat64Prefix.isNotEmpty()) {
+                val preset = VpnProfile.findNat64Preset(nat64Prefix)
+                append(" • NAT64 ").append(preset?.shortLabelEn ?: nat64Prefix)
+            }
         }
         val routeLabel = if (upstream.isUsable) {
             "$withAmir2Proxy • ${upstream.type.displayName} Upstream"
@@ -388,6 +394,7 @@ class WorkerVpnService : VpnService() {
                 subprotocol = profile.subprotocol,
                 isAmir2 = isAmir2,
                 proxyIp = profile.proxyIp.trim(),
+                nat64Prefix = nat64Prefix,
                 upstreamEnabled = upstream.isUsable,
                 upstreamType = upstream.type.id,
                 upstreamHost = upstream.host.trim(),
@@ -431,6 +438,7 @@ class WorkerVpnService : VpnService() {
                 subprotocol = profile.subprotocol,
                 isAmir2 = isAmir2,
                 proxyIp = profile.proxyIp.trim(),
+                nat64Prefix = nat64Prefix,
                 allowLan = settings.allowLan,
                 upstreamEnabled = upstream.isUsable,
                 upstreamType = upstream.type.id,

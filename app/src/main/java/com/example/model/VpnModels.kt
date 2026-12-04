@@ -4,12 +4,33 @@ import java.util.UUID
 
 enum class AmirProtocolType(val id: String, val displayName: String) {
     AMIR("amir", "AMIR"),
-    AMIR2("amir2", "AMIR2");
+    AMIR2("amir2", "AMIR2"),
+    AMIR2_1("amir2.1", "AMIR2.1");
+
+    val isV2Family: Boolean
+        get() = this == AMIR2 || this == AMIR2_1
 
     companion object {
-        fun fromId(id: String?): AmirProtocolType =
-            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: AMIR
+        fun fromId(id: String?): AmirProtocolType {
+            return when (id?.trim()?.lowercase().orEmpty()) {
+                "amir2.1", "amir21", "amir2_1", "amir2-1" -> AMIR2_1
+                "amir2" -> AMIR2
+                else -> AMIR
+            }
+        }
     }
+}
+
+data class Nat64Preset(
+    val prefix: String,
+    val labelEn: String,
+    val labelFa: String,
+    val shortLabelEn: String,
+    val shortLabelFa: String,
+    val flagEmoji: String
+) {
+    fun displayLabel(lang: AppLang): String = if (lang == AppLang.FA) labelFa else labelEn
+    fun shortLabel(lang: AppLang): String = if (lang == AppLang.FA) shortLabelFa else shortLabelEn
 }
 
 enum class TunnelMode(val id: String) {
@@ -114,6 +135,7 @@ data class VpnProfile(
     val protocol: AmirProtocolType = AmirProtocolType.AMIR,
     val proxyIp: String = "",
     val proxyDomain: String = DEFAULT_PROXY_DOMAIN,
+    val nat64Prefix: String = "",
     val subscriptionId: String = ""
 ) {
     val cleanIpList: List<String>
@@ -131,6 +153,40 @@ data class VpnProfile(
         const val DEFAULT_HTTP_PORT = 40445
         const val DEFAULT_SOCKS_PORT = 40446
         const val DEFAULT_PROXY_DOMAIN = "Bpb.yousef.isegaro.com"
+        const val DEFAULT_NAT64_PREFIX = "2a02:898:146:64::"
+        val NAT64_PRESETS = listOf(
+            Nat64Preset(
+                prefix = "2a02:898:146:64::",
+                labelEn = "Netherland NAT64 (/96)",
+                labelFa = "هلند NAT64 (/96)",
+                shortLabelEn = "NL NAT64",
+                shortLabelFa = "هلند NAT64",
+                flagEmoji = "🇳🇱"
+            ),
+            Nat64Preset(
+                prefix = "2602:fc59:b0:64::",
+                labelEn = "USA NAT64 #1 (/96)",
+                labelFa = "آمریکا NAT64 #1 (/96)",
+                shortLabelEn = "US #1",
+                shortLabelFa = "آمریکا ۱",
+                flagEmoji = "🇺🇸"
+            ),
+            Nat64Preset(
+                prefix = "2602:fc59:11:64::",
+                labelEn = "USA NAT64 #2 (/96)",
+                labelFa = "آمریکا NAT64 #2 (/96)",
+                shortLabelEn = "US #2",
+                shortLabelFa = "آمریکا ۲",
+                flagEmoji = "🇺🇸"
+            )
+        )
+
+        fun findNat64Preset(prefix: String): Nat64Preset? {
+            val norm = prefix.trim().removeSuffix("/96").removeSuffix("/96").trim()
+            if (norm.isEmpty()) return null
+            return NAT64_PRESETS.firstOrNull { it.prefix.equals(norm, ignoreCase = true) }
+        }
+
         val DEFAULT_CLEAN_IPS = listOf(
             "172.67.70.244",
             "104.16.132.229",

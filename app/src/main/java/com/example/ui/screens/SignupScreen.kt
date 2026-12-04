@@ -9,10 +9,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -82,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.AppLang
+import com.example.model.VpnProfile
 import com.example.ui.SignupUiState
 import com.example.ui.components.AzureRegionPickerDialog
 import com.example.ui.components.CloudflareWebViewDialog
@@ -114,6 +117,7 @@ fun SignupScreen(
     onUpdateAuthValue: (String) -> Unit,
     onGenerateUuid: () -> Unit,
     onUpdateProxyIp: (String) -> Unit,
+    onUpdateNat64Prefix: (String) -> Unit,
     onSelectAzureRegion: (String) -> Unit,
     onUpdateCustomAzureRegion: (String) -> Unit,
     onDeployWorker: () -> Unit,
@@ -478,33 +482,60 @@ fun SignupScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(6.dp))
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        PresetChip(
-                            label = strings.signupPresetAmir1,
-                            selected = state.preset == DeployPreset.AMIR1,
-                            onClick = { onSelectPreset(DeployPreset.AMIR1) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("signup_preset_amir1")
-                        )
-                        PresetChip(
-                            label = strings.signupPresetAmir2,
-                            selected = state.preset == DeployPreset.AMIR2,
-                            onClick = { onSelectPreset(DeployPreset.AMIR2) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("signup_preset_amir2")
-                        )
-                        PresetChip(
-                            label = strings.signupPresetCustom,
-                            selected = state.preset == DeployPreset.CUSTOM,
-                            onClick = { onSelectPreset(DeployPreset.CUSTOM) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("signup_preset_custom")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PresetChip(
+                                label = strings.signupPresetAmir1,
+                                selected = state.preset == DeployPreset.AMIR1,
+                                onClick = { onSelectPreset(DeployPreset.AMIR1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("signup_preset_amir1")
+                            )
+                            PresetChip(
+                                label = strings.signupPresetAmir2,
+                                selected = state.preset == DeployPreset.AMIR2,
+                                onClick = { onSelectPreset(DeployPreset.AMIR2) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("signup_preset_amir2")
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PresetChip(
+                                label = strings.signupPresetAmir21,
+                                selected = state.preset == DeployPreset.AMIR2_1,
+                                onClick = { onSelectPreset(DeployPreset.AMIR2_1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("signup_preset_amir21")
+                            )
+                            PresetChip(
+                                label = strings.signupPresetCustom,
+                                selected = state.preset == DeployPreset.CUSTOM,
+                                onClick = { onSelectPreset(DeployPreset.CUSTOM) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("signup_preset_custom")
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = state.preset == DeployPreset.AMIR2_1) {
+                        Text(
+                            text = strings.nat64WorkerNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(top = 8.dp)
                         )
                     }
 
@@ -541,7 +572,8 @@ fun SignupScreen(
 
                     Spacer(Modifier.height(10.dp))
 
-                    val isAmir2 = state.preset == DeployPreset.AMIR2
+                    val isAmir2 = state.preset.usesAmir2Worker
+                    val isAmir21 = state.preset == DeployPreset.AMIR2_1
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(
                             value = state.authValue,
@@ -591,6 +623,57 @@ fun SignupScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("signup_proxy_ip_input")
+                                )
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(visible = isAmir21) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = strings.nat64SelectorTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FilterChip(
+                                    selected = state.nat64Prefix.isBlank(),
+                                    onClick = { onUpdateNat64Prefix("") },
+                                    label = { Text(strings.nat64DisabledLabel, maxLines = 1) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("signup_nat64_disabled_chip")
+                                )
+                                VpnProfile.NAT64_PRESETS.forEachIndexed { idx, preset ->
+                                    FilterChip(
+                                        selected = state.nat64Prefix.trim().equals(preset.prefix, ignoreCase = true),
+                                        onClick = { onUpdateNat64Prefix(preset.prefix) },
+                                        label = {
+                                            Text("${preset.flagEmoji} ${preset.shortLabel(lang)}", maxLines = 1)
+                                        },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("signup_nat64_preset_$idx")
+                                    )
+                                }
+                            }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                OutlinedTextField(
+                                    value = state.nat64Prefix,
+                                    onValueChange = onUpdateNat64Prefix,
+                                    label = { Text(strings.nat64CustomHint) },
+                                    placeholder = { Text(VpnProfile.DEFAULT_NAT64_PREFIX) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("signup_nat64_input")
                                 )
                             }
                         }
@@ -984,9 +1067,12 @@ private fun DeployResultCard(
             ResultMetaRow(strings.signupAccountId, result.accountId)
             ResultMetaRow(strings.signupPlacementLabel, result.placement)
             ResultMetaRow(
-                if (result.preset == DeployPreset.AMIR2) strings.secretHint else strings.uuidHint,
+                if (result.preset.usesAmir2Worker) strings.secretHint else strings.uuidHint,
                 result.authValue
             )
+            if (result.nat64Prefix.isNotBlank()) {
+                ResultMetaRow(strings.nat64ActiveLabel, result.nat64Prefix)
+            }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
 

@@ -1071,7 +1071,207 @@ class AmirEngineTest {
         assertEquals(listOf("fast", "slow", "idle", "fail"), sorted.map { it.id })
     }
 
+    @Test
+    fun `amir21 nat64 prefix parsing and rfc6052 synthesis match all presets`() {
+        assertEquals(3, VpnProfile.NAT64_PRESETS.size)
+        assertEquals("2a02:898:146:64::", VpnProfile.DEFAULT_NAT64_PREFIX)
+
+        val ipv4 = byteArrayOf(1, 2, 3, 4)
+
+        // Preset 1: Netherlands 2a02:898:146:64::/96 (both with and without /96)
+        val nlPrefix = AmirProtocol.parseNat64Prefix96("2a02:898:146:64::")
+        val nlPrefixCidr = AmirProtocol.parseNat64Prefix96("2a02:898:146:64::/96")
+        assertNotNull(nlPrefix)
+        assertArrayEquals(nlPrefix, nlPrefixCidr)
+        val nlSynth = AmirProtocol.ipv4ToNat64(nlPrefix!!, ipv4)
+        assertEquals(
+            java.net.InetAddress.getByName("2a02:898:146:64::102:304").address.toList(),
+            nlSynth.toList()
+        )
+
+        // Preset 2: USA #1 2602:fc59:b0:64::
+        val us1Prefix = AmirProtocol.parseNat64Prefix96("2602:fc59:b0:64::")!!
+        val us1Synth = AmirProtocol.ipv4ToNat64(us1Prefix, byteArrayOf(8, 8, 8, 8))
+        assertEquals(
+            java.net.InetAddress.getByName("2602:fc59:b0:64::808:808").address.toList(),
+            us1Synth.toList()
+        )
+
+        // Preset 3: USA #2 2602:fc59:11:64::
+        val us2Prefix = AmirProtocol.parseNat64Prefix96("2602:fc59:11:64::")!!
+        val us2Synth = AmirProtocol.ipv4ToNat64(us2Prefix, byteArrayOf(149.toByte(), 154.toByte(), 167.toByte(), 50))
+        assertEquals(
+            java.net.InetAddress.getByName("2602:fc59:11:64::959a:a732").address.toList(),
+            us2Synth.toList()
+        )
+
+        // Invalid prefixes return null
+        assertEquals(null, AmirProtocol.parseNat64Prefix96(""))
+        assertEquals(null, AmirProtocol.parseNat64Prefix96("1.2.3.4"))
+        assertEquals(null, AmirProtocol.parseNat64Prefix96("not-an-ipv6"))
+    }
+
+    @Test
+    fun `amir21 buildInitV2Frame writes atyp 3 with synthesized nat64 ipv6 address`() {
+        val secret = "4321"
+        val nonce = ByteArray(16) { (it * 7 + 5).toByte() }
+        val proxyIp = "140.82.34.205"
+        val initialPayload = "HELLO-AMIR21".toByteArray(Charsets.US_ASCII)
+        val prefix96 = AmirProtocol.parseNat64Prefix96("2a02:898:146:64::")!!
+        val nat64V6 = AmirProtocol.ipv4ToNat64(prefix96, byteArrayOf(1, 1, 1, 1))
+
+        val frame = AmirProtocol.buildInitV2Frame(
+            secret = secret,
+            host = "1.1.1.1",
+            port = 443,
+            proxyIp = proxyIp,
+            initialPayload = initialPayload,
+            nonce = nonce,
+            nat64V6 = nat64V6
+        )
+
+        val dec = AmirProtocol.xorCopy(frame.payload, 16, frame.payload.size - 16, frame.key)
+        assertEquals(1, dec[0].toInt()) // cmd TCP
+        assertEquals(443, ((dec[1].toInt() and 0xFF) shl 8) or (dec[2].toInt() and 0xFF))
+        assertEquals(3, dec[3].toInt()) // atyp IPv6 (NAT64 synthesized)
+        assertArrayEquals(nat64V6, dec.copyOfRange(4, 20))
+
+        val proxyBytes = proxyIp.toByteArray(Charsets.UTF_8)
+        val proxyLen = ((dec[20].toInt() and 0xFF) shl 8) or (dec[21].toInt() and 0xFF)
+        assertEquals(proxyBytes.size, proxyLen)
+        assertEquals(proxyIp, String(dec, 22, proxyLen, Charsets.UTF_8))
+        val tailOffset = 22 + proxyLen
+        assertArrayEquals(initialPayload, dec.copyOfRange(tailOffset, dec.size))
+        assertEquals(16 + tailOffset + initialPayload.size, frame.payload.size)
+    }
+
+    @Test
+    fun `amir21 dialer filters private or poisoned ipv4 and resolves literal targets for nat64`() {
+        assertFalse(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(10, 10, 34, 35)))
+        assertFalse(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(198.toByte(), 18, 0, 1)))
+        assertFalse(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(127, 0, 0, 1)))
+        assertFalse(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(192.toByte(), 168.toByte(), 1, 1)))
+        assertFalse(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(100, 64, 0, 1)))
+        assertFalse(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(169.toByte(), 254.toByte(), 1, 1)))
+        assertFalse(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(172.toByte(), 16, 0, 1)))
+
+        assertTrue(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(8, 8, 8, 8)))
+        assertTrue(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(1, 1, 1, 1)))
+        assertTrue(com.example.vpn.DirectAmirDialer.isPublicIpv4(byteArrayOf(149.toByte(), 154.toByte(), 167.toByte(), 50)))
+
+        // IPv4 literal synthesizes immediately without DNS
+        val synthesized = com.example.vpn.DirectAmirDialer.resolveTargetForNat64("1.1.1.1", "2a02:898:146:64::")
+        assertNotNull(synthesized)
+        assertEquals(
+            java.net.InetAddress.getByName("2a02:898:146:64::101:101").address.toList(),
+            synthesized!!.toList()
+        )
+
+        // IPv6 literal and blank prefix return null so target passes through unchanged
+        assertEquals(null, com.example.vpn.DirectAmirDialer.resolveTargetForNat64("2606:4700::1111", "2a02:898:146:64::"))
+        assertEquals(null, com.example.vpn.DirectAmirDialer.resolveTargetForNat64("1.1.1.1", ""))
+        assertEquals(null, com.example.vpn.DirectAmirDialer.resolveTargetForNat64("1.1.1.1", "invalid"))
+    }
+
+    @Test
+    fun `amirConfigCodec encodes and decodes amir21 uri with nat64 prefix and aliases`() {
+        val original = VpnProfile(
+            name = "پروفایل AMIR2.1",
+            uuid = "5678",
+            workerHost = "worker21.example.workers.dev",
+            workerUrl = "wss://worker21.example.workers.dev/",
+            cleanIp = "172.67.70.244",
+            useCleanIp = true,
+            protocol = com.example.model.AmirProtocolType.AMIR2_1,
+            proxyIp = "140.82.34.205",
+            nat64Prefix = "2602:fc59:b0:64::"
+        )
+
+        val uri = AmirConfigCodec.encode(original)
+        assertTrue("Expected amir2.1:// prefix: $uri", uri.startsWith("amir2.1://5678?"))
+        assertTrue("Expected proxy param: $uri", uri.contains("proxy=140.82.34.205"))
+        assertTrue("Expected nat64 param: $uri", uri.contains("nat64=2602%3Afc59%3Ab0%3A64%3A%3A"))
+
+        val decoded = AmirConfigCodec.decode(uri).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decoded.protocol)
+        assertTrue(decoded.protocol.isV2Family)
+        assertEquals(original.name, decoded.name)
+        assertEquals("5678", decoded.uuid)
+        assertEquals("140.82.34.205", decoded.proxyIp)
+        assertEquals("2602:fc59:b0:64::", decoded.nat64Prefix)
+        assertTrue(decoded.useCleanIp)
+
+        // Disabled NAT64 omits nat64= parameter and decodes to blank nat64Prefix
+        val noNat64Uri = AmirConfigCodec.encode(original.copy(nat64Prefix = ""))
+        assertFalse(noNat64Uri.contains("nat64="))
+        val decodedNoNat64 = AmirConfigCodec.decode(noNat64Uri).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decodedNoNat64.protocol)
+        assertEquals("", decodedNoNat64.nat64Prefix)
+
+        // amir21:// alias with unencoded IPv6 colons and decodeMany support
+        val aliasUri = "amir21://9999?wss://alias.workers.dev/&&proxy=104.16.1.1&nat64=2a02:898:146:64::#Alias21"
+        val batch = AmirConfigCodec.decodeMany("$uri\n$aliasUri")
+        assertEquals(2, batch.size)
+        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, batch[1].protocol)
+        assertEquals("9999", batch[1].uuid)
+        assertEquals("2a02:898:146:64::", batch[1].nat64Prefix)
+        assertEquals("Alias21", batch[1].name)
+    }
+
+    @Test
+    fun `cloudflareDeployer amir21 reuses amir2 worker patches secret and builds amir21 config key`() {
+        val amir2Url = com.example.vpn.CloudflareDeployer.PRESET_URLS[com.example.vpn.DeployPreset.AMIR2]
+        val amir21Url = com.example.vpn.CloudflareDeployer.PRESET_URLS[com.example.vpn.DeployPreset.AMIR2_1]
+        assertEquals("https://github.com/Gol-pesar/AMIR2/blob/main/worker.js", amir2Url)
+        assertEquals(amir2Url, amir21Url)
+        assertTrue(com.example.vpn.DeployPreset.AMIR2_1.usesAmir2Worker)
+
+        val src = "const SECRET_DEFAULT = 'old';\nexport default {};"
+        val patched = com.example.vpn.CloudflareDeployer.injectAuth(
+            src,
+            com.example.vpn.DeployPreset.AMIR2_1,
+            "7777"
+        )
+        assertTrue(patched.contains("const SECRET_DEFAULT = '7777';"))
+
+        val keyWithNat64 = com.example.vpn.CloudflareDeployer.makeConfigKey(
+            preset = com.example.vpn.DeployPreset.AMIR2_1,
+            authValue = "7777",
+            host = "my-worker.sub.workers.dev",
+            workerName = "my-worker",
+            proxyIp = "140.82.34.205",
+            nat64Prefix = "2a02:898:146:64::"
+        )
+        assertEquals(
+            "amir2.1://7777?wss://my-worker.sub.workers.dev/&&proxy=140.82.34.205&nat64=2a02%3A898%3A146%3A64%3A%3A#my-worker%20Config",
+            keyWithNat64
+        )
+        val decodedWithNat64 = AmirConfigCodec.decode(keyWithNat64).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decodedWithNat64.protocol)
+        assertEquals("7777", decodedWithNat64.uuid)
+        assertEquals("140.82.34.205", decodedWithNat64.proxyIp)
+        assertEquals("2a02:898:146:64::", decodedWithNat64.nat64Prefix)
+
+        val keyWithoutNat64 = com.example.vpn.CloudflareDeployer.makeConfigKey(
+            preset = com.example.vpn.DeployPreset.AMIR2_1,
+            authValue = "7777",
+            host = "my-worker.sub.workers.dev",
+            workerName = "my-worker",
+            proxyIp = "",
+            nat64Prefix = ""
+        )
+        assertEquals(
+            "amir2.1://7777?wss://my-worker.sub.workers.dev/&&proxy=${com.example.vpn.CloudflareDeployer.DEFAULT_PROXY_IP}#my-worker%20Config",
+            keyWithoutNat64
+        )
+        val decodedWithoutNat64 = AmirConfigCodec.decode(keyWithoutNat64).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR2_1, decodedWithoutNat64.protocol)
+        assertEquals(com.example.vpn.CloudflareDeployer.DEFAULT_PROXY_IP, decodedWithoutNat64.proxyIp)
+        assertEquals("", decodedWithoutNat64.nat64Prefix)
+    }
+
 }
+
 
 
 

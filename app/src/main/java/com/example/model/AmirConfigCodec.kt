@@ -5,13 +5,16 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
- * Codec for AMIR and AMIR2 protocol URIs:
- * - AMIR:  amir://<uuid>?<workerUrl>&<cleanIp>#<profileName>
- * - AMIR2: amir2://<secret>?<workerUrl>&<cleanIp>&proxy=<proxyIp>&domain=<proxyDomain>#<profileName>
+ * Codec for AMIR, AMIR2, and AMIR2.1 protocol URIs:
+ * - AMIR:    amir://<uuid>?<workerUrl>&<cleanIp>#<profileName>
+ * - AMIR2:   amir2://<secret>?<workerUrl>&<cleanIp>&proxy=<proxyIp>&domain=<proxyDomain>#<profileName>
+ * - AMIR2.1: amir2.1://<secret>?<workerUrl>&<cleanIp>&proxy=<proxyIp>&nat64=<nat64Prefix>&domain=<proxyDomain>#<profileName>
  */
 object AmirConfigCodec {
     const val SCHEME = "amir://"
     const val SCHEME_V2 = "amir2://"
+    const val SCHEME_V2_1 = "amir2.1://"
+    private const val SCHEME_V2_1_ALIAS = "amir21://"
 
     fun encode(profile: VpnProfile): String {
         val secret = profile.uuid.trim()
@@ -19,17 +22,21 @@ object AmirConfigCodec {
         val cleanIp = if (profile.useCleanIp) profile.cleanIp.trim() else ""
         val encodedName = URLEncoder.encode(profile.name.trim().ifEmpty { "PalaNG" }, "UTF-8")
             .replace("+", "%20")
-        return if (profile.protocol == AmirProtocolType.AMIR2) {
+        return if (profile.protocol.isV2Family) {
+            val scheme = if (profile.protocol == AmirProtocolType.AMIR2_1) SCHEME_V2_1 else SCHEME_V2
             val extra = buildString {
                 if (profile.proxyIp.trim().isNotEmpty()) {
                     append("&proxy=").append(URLEncoder.encode(profile.proxyIp.trim(), "UTF-8"))
+                }
+                if (profile.protocol == AmirProtocolType.AMIR2_1 && profile.nat64Prefix.trim().isNotEmpty()) {
+                    append("&nat64=").append(URLEncoder.encode(profile.nat64Prefix.trim(), "UTF-8"))
                 }
                 val dom = profile.proxyDomain.trim()
                 if (dom.isNotEmpty() && dom != VpnProfile.DEFAULT_PROXY_DOMAIN) {
                     append("&domain=").append(URLEncoder.encode(dom, "UTF-8"))
                 }
             }
-            "$SCHEME_V2$secret?$workerUrl&$cleanIp$extra#$encodedName"
+            "$scheme$secret?$workerUrl&$cleanIp$extra#$encodedName"
         } else {
             "$SCHEME$secret?$workerUrl&$cleanIp#$encodedName"
         }
@@ -38,10 +45,12 @@ object AmirConfigCodec {
     fun decode(rawInput: String): Result<VpnProfile> {
         val line = rawInput.trim()
         val (protocol, schemeLen) = when {
+            line.startsWith(SCHEME_V2_1, ignoreCase = true) -> AmirProtocolType.AMIR2_1 to SCHEME_V2_1.length
+            line.startsWith(SCHEME_V2_1_ALIAS, ignoreCase = true) -> AmirProtocolType.AMIR2_1 to SCHEME_V2_1_ALIAS.length
             line.startsWith(SCHEME_V2, ignoreCase = true) -> AmirProtocolType.AMIR2 to SCHEME_V2.length
             line.startsWith(SCHEME, ignoreCase = true) -> AmirProtocolType.AMIR to SCHEME.length
             else -> return Result.failure(
-                IllegalArgumentException("Invalid link (must start with amir:// or amir2://)")
+                IllegalArgumentException("Invalid link (must start with amir://, amir2://, or amir2.1://)")
             )
         }
         val body = line.substring(schemeLen)
@@ -71,6 +80,7 @@ object AmirConfigCodec {
         var cleanIp = ""
         var proxyIp = ""
         var proxyDomain = VpnProfile.DEFAULT_PROXY_DOMAIN
+        var nat64Prefix = ""
         var parsedProto = protocol
 
         for (i in 1 until segments.size) {
@@ -86,6 +96,7 @@ object AmirConfigCodec {
                 when (key) {
                     "proxy", "proxyip", "proxy_ip" -> proxyIp = decodedVal
                     "domain", "proxydomain", "proxy_domain" -> if (decodedVal.isNotEmpty()) proxyDomain = decodedVal
+                    "nat64", "nat64prefix", "nat64_prefix" -> nat64Prefix = decodedVal
                     "proto", "protocol" -> parsedProto = AmirProtocolType.fromId(decodedVal)
                     "cleanip", "clean_ip" -> cleanIp = decodedVal
                 }
@@ -110,7 +121,8 @@ object AmirConfigCodec {
                 useCleanIp = cleanIp.isNotEmpty(),
                 protocol = parsedProto,
                 proxyIp = proxyIp,
-                proxyDomain = proxyDomain
+                proxyDomain = proxyDomain,
+                nat64Prefix = nat64Prefix
             )
         )
     }
@@ -120,7 +132,9 @@ object AmirConfigCodec {
             .map { it.trim() }
             .filter {
                 it.startsWith(SCHEME, ignoreCase = true) ||
-                    it.startsWith(SCHEME_V2, ignoreCase = true)
+                    it.startsWith(SCHEME_V2, ignoreCase = true) ||
+                    it.startsWith(SCHEME_V2_1, ignoreCase = true) ||
+                    it.startsWith(SCHEME_V2_1_ALIAS, ignoreCase = true)
             }
             .mapNotNull { decode(it).getOrNull() }
             .toList()

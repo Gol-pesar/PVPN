@@ -14,7 +14,11 @@ import java.util.UUID
 enum class DeployPreset(val id: String) {
     AMIR1("AMIR1"),
     AMIR2("AMIR2"),
-    CUSTOM("CUSTOM")
+    AMIR2_1("AMIR2.1"),
+    CUSTOM("CUSTOM");
+
+    val usesAmir2Worker: Boolean
+        get() = this == AMIR2 || this == AMIR2_1
 }
 
 data class AzureRegion(
@@ -50,7 +54,8 @@ data class DeployResult(
     val accountId: String,
     val placement: String,
     val authValue: String,
-    val configKey: String
+    val configKey: String,
+    val nat64Prefix: String = ""
 )
 
 object CloudflareDeployer {
@@ -76,7 +81,8 @@ object CloudflareDeployer {
 
     val PRESET_URLS: Map<DeployPreset, String> = mapOf(
         DeployPreset.AMIR1 to "https://github.com/Gol-pesar/AmirProtocol/blob/main/worker.js",
-        DeployPreset.AMIR2 to "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js"
+        DeployPreset.AMIR2 to "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js",
+        DeployPreset.AMIR2_1 to "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js"
     )
 
     val AZURE_REGIONS: List<AzureRegion> = listOf(
@@ -230,7 +236,7 @@ object CloudflareDeployer {
 
     fun injectAuth(code: String, preset: DeployPreset, value: String, isFa: Boolean = false): String {
         if (value.isEmpty()) return code
-        if (preset == DeployPreset.AMIR2) {
+        if (preset.usesAmir2Worker) {
             val match = AMIR2_SECRET_LINE_REGEX.find(code)
                 ?: throw IllegalStateException(
                     if (isFa) "مقدار SECRET_DEFAULT در اسکریپت ورکر AMIR2 پیدا نشد."
@@ -254,12 +260,19 @@ object CloudflareDeployer {
         authValue: String,
         host: String,
         workerName: String,
-        proxyIp: String
+        proxyIp: String,
+        nat64Prefix: String = ""
     ): String {
-        if (preset == DeployPreset.AMIR2) {
+        if (preset.usesAmir2Worker) {
             val ip = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
             val encodedTag = URLEncoder.encode("$workerName Config", "UTF-8").replace("+", "%20")
-            return "amir2://$authValue?wss://$host/&&proxy=$ip#$encodedTag"
+            val scheme = if (preset == DeployPreset.AMIR2_1) "amir2.1://" else "amir2://"
+            val nat64Param = if (preset == DeployPreset.AMIR2_1 && nat64Prefix.trim().isNotEmpty()) {
+                "&nat64=" + URLEncoder.encode(nat64Prefix.trim(), "UTF-8")
+            } else {
+                ""
+            }
+            return "$scheme$authValue?wss://$host/&&proxy=$ip$nat64Param#$encodedTag"
         }
         return "amir://$authValue?wss://$host/&#$workerName"
     }
@@ -321,6 +334,7 @@ object CloudflareDeployer {
         proxyIp: String,
         azureRegion: String,
         isFa: Boolean,
+        nat64Prefix: String = "",
         onStage: (DeployStage) -> Unit = {}
     ): Result<DeployResult> = runCatching {
         val cleanToken = token.trim()
@@ -337,12 +351,12 @@ object CloudflareDeployer {
 
         val cleanName = sanitizeWorkerName(workerName, isFa)
 
-        val resolvedAuth = if (preset == DeployPreset.AMIR2) {
+        val resolvedAuth = if (preset.usesAmir2Worker) {
             val secret = authValue.trim().ifEmpty { DEFAULT_AMIR2_SECRET }
             if (!AMIR2_SECRET_REGEX.matches(secret)) {
                 throw IllegalArgumentException(
-                    if (isFa) "رمز معتبر (۱ تا ۶۴ کاراکتر عدد یا حروف انگلیسی) برای AMIR2 وارد کنید."
-                    else "Enter a valid AMIR2 secret (1-64 alphanumeric characters)."
+                    if (isFa) "رمز معتبر (۱ تا ۶۴ کاراکتر عدد یا حروف انگلیسی) برای ${preset.id} وارد کنید."
+                    else "Enter a valid ${preset.id} secret (1-64 alphanumeric characters)."
                 )
             }
             secret
@@ -356,9 +370,16 @@ object CloudflareDeployer {
         }
 
         val cleanProxyIp = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
-        if (preset == DeployPreset.AMIR2 && !PROXY_IP_REGEX.matches(cleanProxyIp)) {
+        if (preset.usesAmir2Worker && !PROXY_IP_REGEX.matches(cleanProxyIp)) {
             throw IllegalArgumentException(
                 if (isFa) "آی‌پی پروکسی معتبر نیست." else "Invalid Proxy IP."
+            )
+        }
+
+        val cleanNat64 = if (preset == DeployPreset.AMIR2_1) nat64Prefix.trim() else ""
+        if (cleanNat64.isNotEmpty() && AmirProtocol.parseNat64Prefix96(cleanNat64) == null) {
+            throw IllegalArgumentException(
+                if (isFa) "پیشوند NAT64 (/96) معتبر نیست." else "Invalid NAT64 (/96) prefix."
             )
         }
 
@@ -400,7 +421,8 @@ object CloudflareDeployer {
             authValue = resolvedAuth,
             host = workerHost,
             workerName = cleanName,
-            proxyIp = cleanProxyIp
+            proxyIp = cleanProxyIp,
+            nat64Prefix = cleanNat64
         )
 
         DeployResult(
@@ -410,7 +432,8 @@ object CloudflareDeployer {
             accountId = accountId,
             placement = "azure:$cleanRegion",
             authValue = resolvedAuth,
-            configKey = configKey
+            configKey = configKey,
+            nat64Prefix = cleanNat64
         )
     }
 

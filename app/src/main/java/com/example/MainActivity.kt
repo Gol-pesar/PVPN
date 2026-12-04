@@ -581,6 +581,11 @@ private fun PalangApp(
                                 },
                                 onOpenCleanIpScanner = { showCleanIpScanner = true },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
+                                onSelectNat64Prefix = { prefix ->
+                                    vm.setActiveProfileNat64Prefix(prefix) {
+                                        restartVpnIfActive(null)
+                                    }
+                                },
                                 onTestPing = { vm.testActiveProfileLatency() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
                                 onRequestBatteryExempt = {
@@ -729,6 +734,7 @@ private fun PalangApp(
                                 onUpdateAuthValue = { vm.updateSignupAuthValue(it) },
                                 onGenerateUuid = { vm.generateSignupUuid() },
                                 onUpdateProxyIp = { vm.updateSignupProxyIp(it) },
+                                onUpdateNat64Prefix = { vm.updateSignupNat64Prefix(it) },
                                 onSelectAzureRegion = { vm.selectSignupAzureRegion(it) },
                                 onUpdateCustomAzureRegion = { vm.updateSignupCustomAzureRegion(it) },
                                 onDeployWorker = { vm.deployCloudflareWorker() },

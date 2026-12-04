@@ -794,13 +794,19 @@ private fun SlimProfileCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        val proxySuffix = if (profile.protocol == AmirProtocolType.AMIR2 && profile.proxyIp.isNotBlank()) {
+                        val proxySuffix = if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
                             " • ${profile.proxyIp}"
                         } else {
                             ""
                         }
+                        val nat64Suffix = if (profile.protocol == AmirProtocolType.AMIR2_1 && profile.nat64Prefix.isNotBlank()) {
+                            val preset = VpnProfile.findNat64Preset(profile.nat64Prefix)
+                            " • NAT64 ${preset?.shortLabelEn ?: profile.nat64Prefix}"
+                        } else {
+                            ""
+                        }
                         Text(
-                            text = "${profile.workerHost}$proxySuffix",
+                            text = "${profile.workerHost}$proxySuffix$nat64Suffix",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                             color = subColor,
                             maxLines = 1,
@@ -1056,6 +1062,11 @@ private fun ProfileEditorDialog(
     var useCleanIp by remember { mutableStateOf(initial?.useCleanIp ?: (protocol == AmirProtocolType.AMIR)) }
     var proxyDomain by remember { mutableStateOf(initial?.proxyDomain ?: VpnProfile.DEFAULT_PROXY_DOMAIN) }
     var proxyIp by remember { mutableStateOf(initial?.proxyIp.orEmpty()) }
+    var nat64Prefix by remember {
+        mutableStateOf(
+            initial?.nat64Prefix ?: if (protocol == AmirProtocolType.AMIR2_1) VpnProfile.DEFAULT_NAT64_PREFIX else ""
+        )
+    }
     var socksPort by remember { mutableStateOf((initial?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT).toString()) }
     var selectedSubId by remember { mutableStateOf(initial?.subscriptionId ?: defaultSubscriptionId) }
     var showProxyPicker by remember { mutableStateOf(false) }
@@ -1083,12 +1094,12 @@ private fun ProfileEditorDialog(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FilterChip(
                         selected = protocol == AmirProtocolType.AMIR,
                         onClick = { protocol = AmirProtocolType.AMIR },
-                        label = { Text(strings.protocolName) },
+                        label = { Text(strings.protocolName, maxLines = 1) },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -1097,11 +1108,25 @@ private fun ProfileEditorDialog(
                     FilterChip(
                         selected = protocol == AmirProtocolType.AMIR2,
                         onClick = { protocol = AmirProtocolType.AMIR2 },
-                        label = { Text(strings.protocolAmir2Name) },
+                        label = { Text(strings.protocolAmir2Name, maxLines = 1) },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("proto_amir2_chip")
+                    )
+                    FilterChip(
+                        selected = protocol == AmirProtocolType.AMIR2_1,
+                        onClick = {
+                            protocol = AmirProtocolType.AMIR2_1
+                            if (nat64Prefix.isBlank() && initial == null) {
+                                nat64Prefix = VpnProfile.DEFAULT_NAT64_PREFIX
+                            }
+                        },
+                        label = { Text(strings.protocolAmir21Name, maxLines = 1) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("proto_amir21_chip")
                     )
                 }
 
@@ -1143,7 +1168,7 @@ private fun ProfileEditorDialog(
                     value = uuid,
                     onValueChange = { uuid = it },
                     label = {
-                        Text(if (protocol == AmirProtocolType.AMIR2) strings.secretHint else strings.uuidHint)
+                        Text(if (protocol.isV2Family) strings.secretHint else strings.uuidHint)
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1156,7 +1181,7 @@ private fun ProfileEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (protocol == AmirProtocolType.AMIR2) {
+                if (protocol.isV2Family) {
                     OutlinedTextField(
                         value = proxyDomain,
                         onValueChange = { proxyDomain = it },
@@ -1182,6 +1207,53 @@ private fun ProfileEditorDialog(
                         Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(strings.pickProxyIpAction)
+                    }
+                }
+
+                if (protocol == AmirProtocolType.AMIR2_1) {
+                    Text(
+                        text = strings.nat64SelectorTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = nat64Prefix.isBlank(),
+                            onClick = { nat64Prefix = "" },
+                            label = { Text(strings.nat64DisabledLabel, maxLines = 1) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("editor_nat64_disabled_chip")
+                        )
+                        VpnProfile.NAT64_PRESETS.forEachIndexed { idx, preset ->
+                            FilterChip(
+                                selected = nat64Prefix.trim().equals(preset.prefix, ignoreCase = true),
+                                onClick = { nat64Prefix = preset.prefix },
+                                label = {
+                                    Text("${preset.flagEmoji} ${preset.shortLabel(lang)}", maxLines = 1)
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("editor_nat64_preset_$idx")
+                            )
+                        }
+                    }
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = nat64Prefix,
+                            onValueChange = { nat64Prefix = it },
+                            label = { Text(strings.nat64CustomHint) },
+                            placeholder = { Text(VpnProfile.DEFAULT_NAT64_PREFIX) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("editor_nat64_input")
+                        )
                     }
                 }
 
@@ -1237,8 +1309,9 @@ private fun ProfileEditorDialog(
                             subprotocol = initial?.subprotocol ?: VpnProfile.DEFAULT_SUBPROTO,
                             dnsServer = initial?.dnsServer ?: VpnProfile.DEFAULT_DNS,
                             protocol = protocol,
-                            proxyIp = if (protocol == AmirProtocolType.AMIR2) proxyIp.trim() else "",
+                            proxyIp = if (protocol.isV2Family) proxyIp.trim() else "",
                             proxyDomain = proxyDomain.trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
+                            nat64Prefix = if (protocol == AmirProtocolType.AMIR2_1) nat64Prefix.trim() else "",
                             subscriptionId = selectedSubId
                         )
                     )

@@ -52,6 +52,7 @@ pub struct AmirConfig {
     pub subprotocol: String,
     pub is_amir2: bool,
     pub proxy_ip: String,
+    pub nat64_prefix: String,
     pub allow_lan: bool,
     pub upstream_enabled: bool,
     pub upstream_type: String,
@@ -348,7 +349,58 @@ pub fn build_init(uuid: &str, host: &str, port: u16) -> (Vec<u8>, [u8; 16]) {
     (out, key)
 }
 
-/// Exact AMIR2 init frame builder (from AMIR2 core):
+pub fn parse_nat64_prefix96(prefix: &str) -> Option<Ipv6Addr> {
+    let trimmed = prefix.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let clean = trimmed
+        .strip_suffix("/96")
+        .or_else(|| trimmed.strip_suffix("/96"))
+        .unwrap_or(trimmed)
+        .trim();
+    clean.parse::<Ipv6Addr>().ok()
+}
+
+pub fn ipv4_to_nat64(prefix: Ipv6Addr, v4: Ipv4Addr) -> Ipv6Addr {
+    let mut octets = prefix.octets();
+    octets[12..16].copy_from_slice(&v4.octets());
+    Ipv6Addr::from(octets)
+}
+
+pub async fn resolve_target_for_nat64(
+    host: &str,
+    port: u16,
+    nat64_prefix: Option<Ipv6Addr>,
+) -> Option<Ipv6Addr> {
+    let prefix = nat64_prefix?;
+    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+        return Some(ipv4_to_nat64(prefix, v4));
+    }
+    if host.parse::<Ipv6Addr>().is_ok() {
+        return None;
+    }
+    match tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::net::lookup_host((host, port)),
+    )
+    .await
+    {
+        Ok(Ok(addrs)) => {
+            for addr in addrs {
+                if let IpAddr::V4(v4) = addr.ip() {
+                    if !v4.is_private() && !v4.is_loopback() && !v4.is_link_local() && !v4.is_unspecified() {
+                        return Some(ipv4_to_nat64(prefix, v4));
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Exact AMIR2 / AMIR2.1 init frame builder (from AMIR2.1 core):
 /// body = [1u8 (TCP)] [port: u16 BE] [atyp + addr] [proxy_len: u16 BE] [proxy_ip] [payload]
 /// out  = [nonce: 16B] [XOR(body, key)] (no trailing 8-byte HMAC tag)
 pub fn build_init_v2(
@@ -357,6 +409,7 @@ pub fn build_init_v2(
     port: u16,
     proxy_ip: &str,
     payload: &[u8],
+    nat64_v6: Option<Ipv6Addr>,
 ) -> (Vec<u8>, [u8; 16]) {
     let mut nonce = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut nonce);
@@ -371,7 +424,10 @@ pub fn build_init_v2(
     body.push(1u8); // TCP
     body.extend_from_slice(&port.to_be_bytes());
 
-    if let Ok(v4) = host.parse::<Ipv4Addr>() {
+    if let Some(v6) = nat64_v6 {
+        body.push(3);
+        body.extend_from_slice(&v6.octets());
+    } else if let Ok(v4) = host.parse::<Ipv4Addr>() {
         body.push(1);
         body.extend_from_slice(&v4.octets());
     } else if let Ok(v6) = host.parse::<Ipv6Addr>() {
@@ -1132,9 +1188,11 @@ impl AmirDialer {
         let (reader_half, writer_arc) = raw_ws;
         let secret = cfg.uuid.trim();
         let (init, key) = if cfg.is_amir2 {
-            // Always send empty payload in AMIR2 init (exact main.rs wire behavior) so TLS ClientHello
+            // Always send empty payload in AMIR2/AMIR2.1 init (exact main.rs wire behavior) so TLS ClientHello
             // is never dropped/corrupted on Worker proxy-IP fallback (prevents ERR_SSL_PROTOCOL_ERROR).
-            build_init_v2(secret, target_host, target_port, &cfg.proxy_ip, &[])
+            let nat64_prefix = parse_nat64_prefix96(&cfg.nat64_prefix);
+            let nat64_v6 = resolve_target_for_nat64(target_host, target_port, nat64_prefix).await;
+            build_init_v2(secret, target_host, target_port, &cfg.proxy_ip, &[], nat64_v6)
         } else {
             build_init(secret, target_host, target_port)
         };

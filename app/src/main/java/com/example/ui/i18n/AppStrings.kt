@@ -51,11 +51,17 @@ interface AppStrings {
     val protocolLabel: String
     val protocolName: String
     val protocolAmir2Name: String
+    val protocolAmir21Name: String
     val protocolSelectorTitle: String
     val secretHint: String
     val proxyDomainHint: String
     val proxyIpHint: String
     val pickProxyIpAction: String
+    val nat64SelectorTitle: String
+    val nat64DisabledLabel: String
+    val nat64ActiveLabel: String
+    val nat64CustomHint: String
+    val nat64WorkerNote: String
     val amir2ProxyPickerTitle: String
     val amir2ScanDomainAction: String
     val amir2ScanningIps: String
@@ -157,6 +163,7 @@ interface AppStrings {
     val signupProtocolLabel: String
     val signupPresetAmir1: String
     val signupPresetAmir2: String
+    val signupPresetAmir21: String
     val signupPresetCustom: String
     val signupWorkerNameLabel: String
     val signupWorkerUrlLabel: String
@@ -311,7 +318,7 @@ private object FaStrings : AppStrings {
     override val connectAction = "اتصال"
     override val disconnectAction = "قطع"
     override val cancelConnectAction = "لغو"
-    override val tapToConnect = "آماده اتصال امن • پروتکل AMIR / AMIR2"
+    override val tapToConnect = "آماده اتصال امن • پروتکل AMIR / AMIR2 / AMIR2.1"
     override val tapToDisconnect = "تونل رمزنگاری‌شده فعال است"
     override val connectingHint = "بررسی Handshake پروتکل..."
     override val modeFullVpn = "VPN کامل + SOCKS5"
@@ -341,11 +348,17 @@ private object FaStrings : AppStrings {
     override val protocolLabel = "پروتکل"
     override val protocolName = "AMIR"
     override val protocolAmir2Name = "AMIR2"
+    override val protocolAmir21Name = "AMIR2.1"
     override val protocolSelectorTitle = "نوع پروتکل"
     override val secretHint = "کلید رمز (Secret)"
     override val proxyDomainHint = "دامنه دریافت Proxy IP (DoH)"
     override val proxyIpHint = "آی‌پی پروکسی خروجی (اختیاری)"
     override val pickProxyIpAction = "انتخاب کشور و Proxy IP"
+    override val nat64SelectorTitle = "مبدل NAT64 (/96)"
+    override val nat64DisabledLabel = "غیرفعال"
+    override val nat64ActiveLabel = "NAT64 فعال"
+    override val nat64CustomHint = "پیشوند NAT64 (/96) دلخواه (اختیاری)"
+    override val nat64WorkerNote = "از ورکر رسمی AMIR2 استفاده می‌کند و ترافیک IPv4 را با پیشوند NAT64 (/96) مسیریابی می‌کند."
     override val amir2ProxyPickerTitle = "انتخاب Proxy IP پروتکل AMIR2"
     override val amir2ScanDomainAction = "اسکن کشورها و آی‌پی‌ها"
     override val amir2ScanningIps = "در حال دریافت آی‌پی‌ها از DoH و تشخیص کشورها..."
@@ -382,12 +395,12 @@ private object FaStrings : AppStrings {
     override val batteryTitle = "معافیت بهینه‌سازی باتری"
     override val batteryBody = "برای جلوگیری از قطع شدن تونل در پس‌زمینه، اجازه فعالیت بدون محدودیت باتری را فعال کنید."
     override val batteryButton = "فعال‌سازی مجوز پس‌زمینه"
-    override val configsTitle = "کانفیگ‌های AMIR و AMIR2"
+    override val configsTitle = "کانفیگ‌های AMIR / AMIR2 / AMIR2.1"
     override val addManualAction = "افزودن دستی"
     override val importClipboardAction = "ایمپورت کلیپ‌بورد"
     override val scanQrAction = "اسکن کد QR"
     override val noConfigTitle = "کانفیگی ثبت نشده است"
-    override val noConfigBody = "یک کانفیگ پروتکل AMIR یا AMIR2 (لینک amir:// یا amir2://) اضافه، اسکن یا از کلیپ‌بورد ایمپورت کنید."
+    override val noConfigBody = "یک کانفیگ پروتکل AMIR، AMIR2 یا AMIR2.1 (لینک amir://، amir2:// یا amir2.1://) اضافه، اسکن یا از کلیپ‌بورد ایمپورت کنید."
     override val copyLinkAction = "کپی لینک"
     override val shareQrAction = "کد QR"
     override val editAction = "ویرایش"
@@ -419,7 +432,7 @@ private object FaStrings : AppStrings {
     override val noLogsYet = "هنوز گزارشی ثبت نشده است."
     override val copiedToast = "لینک کانفیگ کپی شد"
     override val importedToast = "کانفیگ با موفقیت اضافه شد"
-    override val invalidConfigToast = "کانفیگ معتبر amir:// یا amir2:// یافت نشد"
+    override val invalidConfigToast = "کانفیگ معتبر amir://، amir2:// یا amir2.1:// یافت نشد"
     override val telegramNotFoundToast = "تلگرام نصب نیست؛ آدرس پروکسی کپی شد"
     override val signupTitle = "ساخت و دیپلوی ورکر کلودفلر"
     override val signupBadge = "آماده دیپلوی • AZURE PLACEMENT"
@@ -447,15 +460,16 @@ private object FaStrings : AppStrings {
     override val signupProtocolLabel = "پروتکل / ورکر"
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (رمز)"
+    override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
     override val signupPresetCustom = "لینک دلخواه"
     override val signupWorkerNameLabel = "نام ورکر"
     override val signupWorkerUrlLabel = "لینک فایل ورکر در GitHub"
     override val signupUuidLabel = "UUID (برای AMIR1)"
     override val signupUuidHint = "برای AMIR1 یک UUID وارد کنید (خالی بماند خودکار ساخته می‌شود)."
     override val signupGenerateUuidDesc = "تولید خودکار UUID"
-    override val signupSecretLabel = "رمز یک تا چند رقمی (برای AMIR2)"
-    override val signupSecretHint = "برای AMIR2 رمز یک تا چند رقمی وارد کنید (فقط SECRET_DEFAULT تغییر می‌کند)."
-    override val signupProxyIpLabel = "Proxy IP (اختیاری برای AMIR2)"
+    override val signupSecretLabel = "رمز یک تا چند رقمی (AMIR2 / AMIR2.1)"
+    override val signupSecretHint = "برای AMIR2 و AMIR2.1 رمز وارد کنید (فقط SECRET_DEFAULT ورکر تغییر می‌کند)."
+    override val signupProxyIpLabel = "Proxy IP (اختیاری برای AMIR2 / AMIR2.1)"
     override val signupAzureLabel = "مکان Microsoft Azure"
     override val signupAzureSearchHint = "جستجوی کشور یا منطقه Azure..."
     override val signupCustomAzureLabel = "منطقه Azure دلخواه (اختیاری)"
@@ -588,7 +602,7 @@ private object EnStrings : AppStrings {
     override val connectAction = "Connect"
     override val disconnectAction = "Disconnect"
     override val cancelConnectAction = "Cancel"
-    override val tapToConnect = "Ready • AMIR / AMIR2 Protocol"
+    override val tapToConnect = "Ready • AMIR / AMIR2 / AMIR2.1"
     override val tapToDisconnect = "Encrypted tunnel is active"
     override val connectingHint = "Verifying protocol handshake..."
     override val modeFullVpn = "System VPN + SOCKS5"
@@ -618,11 +632,17 @@ private object EnStrings : AppStrings {
     override val protocolLabel = "Protocol"
     override val protocolName = "AMIR"
     override val protocolAmir2Name = "AMIR2"
+    override val protocolAmir21Name = "AMIR2.1"
     override val protocolSelectorTitle = "Protocol Version"
     override val secretHint = "Secret Key"
     override val proxyDomainHint = "Proxy IP Domain (DoH)"
     override val proxyIpHint = "Selected Proxy IP (Optional)"
     override val pickProxyIpAction = "Pick Country & Proxy IP"
+    override val nat64SelectorTitle = "NAT64 Prefix (/96)"
+    override val nat64DisabledLabel = "Disabled"
+    override val nat64ActiveLabel = "Active NAT64"
+    override val nat64CustomHint = "Custom NAT64 (/96) prefix (optional)"
+    override val nat64WorkerNote = "Uses the AMIR2 worker and synthesizes IPv4 destinations via the selected NAT64 (/96) prefix."
     override val amir2ProxyPickerTitle = "AMIR2 Proxy IP Selector"
     override val amir2ScanDomainAction = "Scan Countries & IPs"
     override val amir2ScanningIps = "Fetching IPs via DoH and detecting countries..."
@@ -659,12 +679,12 @@ private object EnStrings : AppStrings {
     override val batteryTitle = "Battery Optimization Exemption"
     override val batteryBody = "Disable battery optimization so Android does not kill the VPN core in the background."
     override val batteryButton = "Allow Unrestricted Background"
-    override val configsTitle = "AMIR & AMIR2 Configs"
+    override val configsTitle = "AMIR / AMIR2 / AMIR2.1 Configs"
     override val addManualAction = "Add Manual"
     override val importClipboardAction = "Paste Clipboard"
     override val scanQrAction = "Scan QR Code"
     override val noConfigTitle = "No Config Found"
-    override val noConfigBody = "Add an AMIR or AMIR2 config manually, scan a QR code, or paste an amir:// or amir2:// link."
+    override val noConfigBody = "Add an AMIR, AMIR2, or AMIR2.1 config manually, scan a QR code, or paste an amir://, amir2://, or amir2.1:// link."
     override val copyLinkAction = "Copy Link"
     override val shareQrAction = "QR Code"
     override val editAction = "Edit"
@@ -696,7 +716,7 @@ private object EnStrings : AppStrings {
     override val noLogsYet = "No logs recorded yet."
     override val copiedToast = "Config link copied"
     override val importedToast = "Config imported"
-    override val invalidConfigToast = "No valid amir:// or amir2:// config found"
+    override val invalidConfigToast = "No valid amir://, amir2://, or amir2.1:// config found"
     override val telegramNotFoundToast = "Telegram not found; proxy copied"
     override val signupTitle = "Cloudflare Worker Deployer"
     override val signupBadge = "READY • AZURE PLACEMENT"
@@ -724,15 +744,16 @@ private object EnStrings : AppStrings {
     override val signupProtocolLabel = "Protocol / Worker"
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (Secret)"
+    override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
     override val signupPresetCustom = "Custom URL"
     override val signupWorkerNameLabel = "Worker Name"
     override val signupWorkerUrlLabel = "GitHub Worker URL"
     override val signupUuidLabel = "UUID (for AMIR1)"
     override val signupUuidHint = "Enter a valid UUID for AMIR1 (blank generates one automatically)."
     override val signupGenerateUuidDesc = "Generate random UUID"
-    override val signupSecretLabel = "1+ digit Secret (for AMIR2)"
-    override val signupSecretHint = "Enter a secret for AMIR2 (only SECRET_DEFAULT is updated)."
-    override val signupProxyIpLabel = "Proxy IP (optional for AMIR2)"
+    override val signupSecretLabel = "1+ digit Secret (AMIR2 / AMIR2.1)"
+    override val signupSecretHint = "Enter a secret for AMIR2 / AMIR2.1 (only SECRET_DEFAULT is updated)."
+    override val signupProxyIpLabel = "Proxy IP (optional for AMIR2 / AMIR2.1)"
     override val signupAzureLabel = "Microsoft Azure Location"
     override val signupAzureSearchHint = "Search Azure country or region..."
     override val signupCustomAzureLabel = "Custom Azure Region (optional)"

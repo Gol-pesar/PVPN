@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -20,7 +21,9 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -307,9 +310,19 @@ class DirectAmirDialer(
             }.socketFactory
         }
 
+        private const val NAT64_DNS_TIMEOUT_MS = 3_000L
+        private const val NAT64_DNS_TTL_MS = 60_000L
+
         private data class CachedDns(val addr: InetAddress, val expiresAtMs: Long)
+        private data class CachedNat64V4(val ipv4: ByteArray?, val expiresAtMs: Long)
         private val workerDnsCache = ConcurrentHashMap<String, CachedDns>()
+        private val nat64V4Cache = ConcurrentHashMap<String, CachedNat64V4>()
         private val cleanIpRttMs = ConcurrentHashMap<String, Long>()
+        private val nat64DnsExecutor = Executors.newCachedThreadPool(
+            ThreadFactory { r ->
+                Thread(r, "palang-nat64-dns").apply { isDaemon = true }
+            }
+        )
 
         private fun orderCleanIps(cleanIps: List<String>): List<String> {
             if (cleanIps.size <= 1) return cleanIps
@@ -353,6 +366,69 @@ class DirectAmirDialer(
             workerDnsCache[host] = CachedDns(resolved, now + WORKER_DNS_TTL_MS)
             return resolved
         }
+
+        internal fun isPublicIpv4(bytes: ByteArray): Boolean {
+            if (bytes.size != 4) return false
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            return when {
+                b0 == 0 -> false                                    // 0.0.0.0/8
+                b0 == 10 -> false                                   // 10.0.0.0/8 (RFC1918 + Iran DNS poison 10.10.34.x)
+                b0 == 127 -> false                                  // 127.0.0.0/8 loopback
+                b0 == 100 && b1 in 64..127 -> false                 // 100.64.0.0/10 CGNAT
+                b0 == 169 && b1 == 254 -> false                     // 169.254.0.0/16 link-local
+                b0 == 172 && b1 in 16..31 -> false                  // 172.16.0.0/12 RFC1918
+                b0 == 192 && b1 == 168 -> false                     // 192.168.0.0/16 RFC1918
+                b0 == 198 && (b1 == 18 || b1 == 19) -> false        // 198.18.0.0/15 benchmark / fake-IP
+                b0 >= 224 -> false                                  // multicast / reserved
+                else -> true
+            }
+        }
+
+        internal fun resolveTargetForNat64(host: String, nat64Prefix: String): ByteArray? {
+            val prefix96 = AmirProtocol.parseNat64Prefix96(nat64Prefix) ?: return null
+            val trimmed = host.trim()
+            if (trimmed.isEmpty()) return null
+
+            val literalV4 = AmirProtocol.parseIpv4Literal(trimmed)
+            if (literalV4 != null) {
+                return AmirProtocol.ipv4ToNat64(prefix96, literalV4)
+            }
+            if (AmirProtocol.parseIpv6Literal(trimmed) != null) {
+                return null
+            }
+
+            val cacheKey = trimmed.lowercase()
+            val now = System.currentTimeMillis()
+            val cached = nat64V4Cache[cacheKey]
+            if (cached != null && now < cached.expiresAtMs) {
+                return cached.ipv4?.let { AmirProtocol.ipv4ToNat64(prefix96, it) }
+            }
+
+            val resolvedV4: ByteArray? = try {
+                val future = nat64DnsExecutor.submit<ByteArray?> {
+                    runCatching {
+                        InetAddress.getAllByName(trimmed)
+                            .asSequence()
+                            .filterIsInstance<Inet4Address>()
+                            .map { it.address }
+                            .firstOrNull { isPublicIpv4(it) }
+                    }.getOrNull()
+                }
+                future.get(NAT64_DNS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: Exception) {
+                null
+            }
+
+            if (nat64V4Cache.size > 256) {
+                nat64V4Cache.clear()
+            }
+            nat64V4Cache[cacheKey] = CachedNat64V4(
+                ipv4 = resolvedV4,
+                expiresAtMs = now + if (resolvedV4 != null) NAT64_DNS_TTL_MS else 10_000L
+            )
+            return resolvedV4?.let { AmirProtocol.ipv4ToNat64(prefix96, it) }
+        }
     }
 
     private val sslSocketFactory: SSLSocketFactory
@@ -368,7 +444,7 @@ class DirectAmirDialer(
 
     fun startPool(
         profile: VpnProfile,
-        poolSize: Int = if (profile.protocol == AmirProtocolType.AMIR2) {
+        poolSize: Int = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_WS_POOL_SIZE
         } else {
             AmirProtocol.WS_POOL_SIZE
@@ -379,7 +455,7 @@ class DirectAmirDialer(
         poolProfileKey = key
         poolRunning.set(true)
         val count = poolSize.coerceAtLeast(1)
-        val retryBackoffMs = if (profile.protocol == AmirProtocolType.AMIR2) {
+        val retryBackoffMs = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_POOL_RETRY_MS
         } else {
             POOL_RETRY_MS
@@ -433,10 +509,10 @@ class DirectAmirDialer(
     }
 
     private fun profilePoolKey(profile: VpnProfile): String =
-        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}"
+        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.nat64Prefix}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}"
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
-        val waitMs = if (profile.protocol == AmirProtocolType.AMIR2) {
+        val waitMs = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_POOL_WAIT_MS
         } else {
             POOL_WAIT_MS
@@ -539,7 +615,7 @@ class DirectAmirDialer(
             }
         }
         val rng = ThreadLocalRandom.current()
-        val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
+        val isAmir2 = profile.protocol.isV2Family
         val subprotos = profile.subprotocolList
         val subproto = if (isAmir2) {
             if (subprotos.size == 1) subprotos.first() else AmirProtocol.AMIR2_SUBPROTOCOL
@@ -724,22 +800,34 @@ class DirectAmirDialer(
         initialPayload: ByteArray = ByteArray(0)
     ): DirectAmirSession {
         val secret = profile.uuid.trim()
-        val isAmir2 = profile.protocol == AmirProtocolType.AMIR2
+        val isAmir2 = profile.protocol.isV2Family
+        val isAmir21 = profile.protocol == AmirProtocolType.AMIR2_1
+        val nat64V6 = if (isAmir21 && profile.nat64Prefix.isNotBlank()) {
+            resolveTargetForNat64(targetHost, profile.nat64Prefix)
+        } else {
+            null
+        }
         val initFrame = if (isAmir2) {
             AmirProtocol.buildInitV2Frame(
                 secret = secret,
                 host = targetHost,
                 port = targetPort,
                 proxyIp = profile.proxyIp.trim(),
-                initialPayload = initialPayload
+                initialPayload = initialPayload,
+                nat64V6 = nat64V6
             )
         } else {
             AmirProtocol.buildInitFrame(secret, targetHost, targetPort)
         }
-        val effectiveRoute = if (isAmir2 && profile.proxyIp.isNotBlank()) {
-            "${rawWs.routeLabel} • Proxy ${profile.proxyIp.trim()}"
-        } else {
-            rawWs.routeLabel
+        val effectiveRoute = buildString {
+            append(rawWs.routeLabel)
+            if (isAmir2 && profile.proxyIp.isNotBlank()) {
+                append(" • Proxy ").append(profile.proxyIp.trim())
+            }
+            if (isAmir21 && profile.nat64Prefix.isNotBlank()) {
+                val preset = VpnProfile.findNat64Preset(profile.nat64Prefix)
+                append(" • NAT64 ").append(preset?.shortLabelEn ?: profile.nat64Prefix.trim())
+            }
         }
         val session = DirectAmirSession(
             socket = rawWs.socket,
