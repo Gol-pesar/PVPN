@@ -1424,6 +1424,70 @@ class AmirEngineTest {
         }
     }
 
+    @Test
+    fun `httpProxyServer stop force closes active clients and releases local port immediately without false port conflict`() {
+        val port = com.example.vpn.LocalPortChecker.findAvailablePort(
+            preferredStart = 43100,
+            allowLan = false
+        )
+        assertTrue(com.example.vpn.LocalPortChecker.isPortAvailable(port, allowLan = false))
+
+        val channelClosed = java.util.concurrent.atomic.AtomicBoolean(false)
+        val channelLatch = java.util.concurrent.CountDownLatch(1)
+        val dummyChannel = object : com.example.vpn.ProxyTunnelChannel {
+            override val isOpen: Boolean get() = !channelClosed.get()
+            override fun write(data: ByteArray, offset: Int, length: Int): Boolean = !channelClosed.get()
+            override fun read(): ByteArray? {
+                channelLatch.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                return null
+            }
+            override fun close() {
+                channelClosed.set(true)
+                channelLatch.countDown()
+            }
+        }
+
+        val server = com.example.vpn.HttpProxyServer(
+            listenPort = port,
+            allowLan = false,
+            openChannel = { _, _ -> dummyChannel }
+        )
+        server.start()
+        try {
+            assertFalse(
+                "Port should be occupied while HttpProxyServer is running",
+                com.example.vpn.LocalPortChecker.isPortAvailable(port, allowLan = false)
+            )
+
+            java.net.Socket("127.0.0.1", port).use { client ->
+                client.soTimeout = 2_000
+                val out = client.getOutputStream()
+                out.write("CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                out.flush()
+
+                val respBuf = ByteArray(128)
+                val n = client.getInputStream().read(respBuf)
+                assertTrue(n > 0)
+                assertTrue(String(respBuf, 0, n, Charsets.US_ASCII).startsWith("HTTP/1.1 200"))
+
+                server.stop()
+
+                assertTrue("Active tunnel channel must be closed on stop()", channelClosed.get())
+
+                val afterStopResult = runCatching { client.getInputStream().read() }
+                val terminated = afterStopResult.isFailure || afterStopResult.getOrNull() == -1
+                assertTrue("Client socket should be terminated immediately on stop()", terminated)
+            }
+        } finally {
+            server.stop()
+        }
+
+        assertTrue(
+            "Local port must be immediately available after HttpProxyServer.stop()",
+            com.example.vpn.LocalPortChecker.isPortAvailable(port, allowLan = false)
+        )
+    }
+
 }
 
 

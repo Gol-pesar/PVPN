@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -107,9 +108,9 @@ fun PalangTheme(
 }
 
 /**
- * Signature Obsidian Stealth / Architectural Titanium atmospheric backdrop:
- * precision dot-matrix instrument grid + dynamic status-reactive radial halo +
- * whisper-subtle brand texture + top/bottom depth vignette.
+ * Signature Architectural Carbon & Orbital Signal atmospheric backdrop:
+ * subtle concentric telemetry rings + micro dot-matrix coordinates + status-reactive upper aurora +
+ * heritage leopard texture watermark + anchored bottom vignette.
  */
 @Composable
 fun LeopardBackdrop(
@@ -120,16 +121,16 @@ fun LeopardBackdrop(
 ) {
     val bg = MaterialTheme.colorScheme.background
     val glowColor = ambientAccent ?: MaterialTheme.colorScheme.secondary
-    val dotColor = if (isDark) LeopardSpotDark.copy(alpha = 0.22f) else LeopardSpotLight.copy(alpha = 0.26f)
+    val dotColor = if (isDark) LeopardSpotDark.copy(alpha = 0.20f) else LeopardSpotLight.copy(alpha = 0.22f)
+    val ringColor = if (isDark) glowColor.copy(alpha = 0.08f) else glowColor.copy(alpha = 0.09f)
     val spotTint = if (isDark) LeopardSpotDark else LeopardSpotLight
-    val spotAlpha = if (isDark) 0.024f else 0.045f
+    val spotAlpha = if (isDark) 0.02f else 0.036f
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(bg)
     ) {
-        // Ultra-subtle heritage leopard texture watermark
         Image(
             painter = painterResource(id = R.drawable.img_leopard_pattern_mask),
             contentDescription = null,
@@ -139,19 +140,17 @@ fun LeopardBackdrop(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Architectural dot-matrix grid + soft radial aura behind upper cockpit
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
 
-            // Status-reactive radial aurora focused behind top-center dial zone
-            val auraCenter = Offset(w * 0.5f, h * 0.24f)
-            val auraRadius = maxOf(w, h) * 0.62f
+            val auraCenter = Offset(w * 0.5f, h * 0.22f)
+            val auraRadius = maxOf(w, h) * 0.65f
             drawCircle(
                 brush = Brush.radialGradient(
-                    0.0f to glowColor.copy(alpha = if (isDark) 0.16f else 0.10f),
-                    0.42f to glowColor.copy(alpha = if (isDark) 0.055f else 0.03f),
+                    0.0f to glowColor.copy(alpha = if (isDark) 0.18f else 0.12f),
+                    0.38f to glowColor.copy(alpha = if (isDark) 0.06f else 0.035f),
                     1.0f to Color.Transparent,
                     center = auraCenter,
                     radius = auraRadius
@@ -160,13 +159,24 @@ fun LeopardBackdrop(
                 center = auraCenter
             )
 
-            // Precision micro dot-matrix grid
-            val stepPx = 28.dp.toPx()
-            val dotRadius = 0.85.dp.toPx()
+            // Architectural orbital contour rings centered near upper cockpit
+            val strokePx = 0.9.dp.toPx()
+            val ringRadii = listOf(w * 0.34f, w * 0.54f, w * 0.78f)
+            ringRadii.forEachIndexed { idx, r ->
+                drawCircle(
+                    color = ringColor.copy(alpha = ringColor.alpha * (1f - idx * 0.24f)),
+                    radius = r,
+                    center = auraCenter,
+                    style = Stroke(width = strokePx)
+                )
+            }
+
+            // Fine coordinate micro-dots
+            val stepPx = 30.dp.toPx()
+            val dotRadius = 0.8.dp.toPx()
             var y = stepPx * 0.5f
             while (y < h) {
-                // Fade grid gently toward bottom for calm depth
-                val yFactor = (1f - (y / h) * 0.55f).coerceIn(0.25f, 1f)
+                val yFactor = (1f - (y / h) * 0.6f).coerceIn(0.2f, 1f)
                 val rowColor = dotColor.copy(alpha = dotColor.alpha * yFactor)
                 var x = stepPx * 0.5f
                 while (x < w) {
@@ -181,15 +191,14 @@ fun LeopardBackdrop(
             }
         }
 
-        // Restrained bottom vignette to anchor floating dock
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.68f to Color.Transparent,
-                        1.0f to bg.copy(alpha = if (isDark) 0.92f else 0.72f)
+                        0.72f to Color.Transparent,
+                        1.0f to bg.copy(alpha = if (isDark) 0.94f else 0.78f)
                     )
                 )
         )
@@ -206,8 +215,8 @@ fun specularBorderBrush(
     outline: Color,
     accent: Color? = null
 ): Brush {
-    val top = accent?.copy(alpha = if (isDark) 0.50f else 0.42f)
-        ?: if (isDark) Color.White.copy(alpha = 0.13f) else outline.copy(alpha = 0.75f)
+    val top = accent?.copy(alpha = if (isDark) 0.55f else 0.45f)
+        ?: if (isDark) Color.White.copy(alpha = 0.14f) else outline.copy(alpha = 0.78f)
     val mid = outline.copy(alpha = if (isDark) 0.36f else 0.42f)
     val bottom = outline.copy(alpha = if (isDark) 0.16f else 0.24f)
     return Brush.verticalGradient(listOf(top, mid, bottom))

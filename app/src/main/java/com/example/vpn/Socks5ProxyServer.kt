@@ -13,10 +13,12 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -43,6 +45,8 @@ class Socks5ProxyServer(
     private var executor: ExecutorService? = null
     private val running = AtomicBoolean(false)
     private val threadCounter = AtomicInteger(1)
+    private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
+    private val activeChannels = ConcurrentHashMap.newKeySet<ProxyTunnelChannel>()
 
     val bindHost: String
         get() = if (allowLan) "0.0.0.0" else "127.0.0.1"
@@ -100,13 +104,13 @@ class Socks5ProxyServer(
                     continue
                 }
                 if (!running.get()) {
-                    runCatching { client.close() }
+                    abortSocket(client)
                     break
                 }
                 runCatching {
                     pool.execute { handleClient(client, pool) }
                 }.onFailure {
-                    runCatching { client.close() }
+                    abortSocket(client)
                 }
             }
         }, "palang-socks-accept").apply {
@@ -116,16 +120,47 @@ class Socks5ProxyServer(
     }
 
     fun stop() {
-        if (!running.compareAndSet(true, false)) return
-        runCatching { serverSocket?.close() }
+        running.set(false)
+        val ss = serverSocket
         serverSocket = null
-        acceptThread?.interrupt()
+        runCatching { ss?.close() }
+
+        // Force-close every active upstream/downstream tunnel channel immediately
+        val channelsSnapshot = activeChannels.toList()
+        activeChannels.clear()
+        channelsSnapshot.forEach { ch -> runCatching { ch.close() } }
+
+        // Abort every live local client socket with RST (SO_LINGER=0) so blocking reads
+        // unblock instantly and no TIME_WAIT sockets hold the local port after disconnect.
+        val clientsSnapshot = activeClients.toList()
+        activeClients.clear()
+        clientsSnapshot.forEach { sock -> abortSocket(sock) }
+
+        val t = acceptThread
         acceptThread = null
-        executor?.shutdownNow()
+        t?.interrupt()
+        if (t != null && t !== Thread.currentThread()) {
+            runCatching { t.join(250L) }
+        }
+
+        val pool = executor
         executor = null
+        pool?.shutdownNow()
+        runCatching { pool?.awaitTermination(200L, TimeUnit.MILLISECONDS) }
+    }
+
+    private fun abortSocket(socket: Socket) {
+        runCatching { socket.setSoLinger(true, 0) }
+        runCatching { socket.close() }
     }
 
     private fun handleClient(socket: Socket, pool: ExecutorService) {
+        activeClients.add(socket)
+        if (!running.get()) {
+            activeClients.remove(socket)
+            abortSocket(socket)
+            return
+        }
         var channel: ProxyTunnelChannel? = null
         try {
             socket.tcpNoDelay = true
@@ -136,6 +171,7 @@ class Socks5ProxyServer(
             val rawOut = BufferedOutputStream(socket.getOutputStream(), LOCAL_BUF_BYTES)
 
             val target = socks5Handshake(dataIn, rawOut) ?: return
+            if (!running.get()) return
             socket.soTimeout = 0
 
             val (host, port) = target
@@ -145,6 +181,11 @@ class Socks5ProxyServer(
                 DirectAmirTunnelChannel(dialer.openTunnel(profile, host, port))
             }
             channel = activeChannel
+            activeChannels.add(activeChannel)
+            if (!running.get()) {
+                activeChannel.close()
+                return
+            }
 
             rawOut.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
             rawOut.flush()
@@ -198,8 +239,16 @@ class Socks5ProxyServer(
             upFuture.cancel(true)
         } catch (_: Exception) {
         } finally {
-            channel?.close()
-            runCatching { socket.close() }
+            channel?.let {
+                activeChannels.remove(it)
+                runCatching { it.close() }
+            }
+            activeClients.remove(socket)
+            if (!running.get()) {
+                abortSocket(socket)
+            } else {
+                runCatching { socket.close() }
+            }
         }
     }
 

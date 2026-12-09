@@ -26,15 +26,14 @@ import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -44,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -52,12 +50,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.UpstreamProxyConfig
 import com.example.model.UpstreamProxyType
+import com.example.ui.components.PalangHairlineDivider
+import com.example.ui.components.PalangIconBadge
+import com.example.ui.components.PalangPanel
+import com.example.ui.components.PalangSegmentItem
+import com.example.ui.components.PalangSegmentedBar
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
 
@@ -71,7 +73,7 @@ internal fun ProxyEndpointRow(
     onCopy: () -> Unit
 ) {
     val textColor = if (highlight) {
-        MaterialTheme.colorScheme.onSecondaryContainer
+        MaterialTheme.colorScheme.secondary
     } else {
         MaterialTheme.colorScheme.onSurface
     }
@@ -83,7 +85,7 @@ internal fun ProxyEndpointRow(
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Text(
                 text = "$prefix$endpoint",
-                style = MaterialTheme.typography.bodyMedium.copy(
+                style = MaterialTheme.typography.bodySmall.copy(
                     fontFamily = MonoFont,
                     fontWeight = FontWeight.Bold
                 ),
@@ -101,7 +103,7 @@ internal fun ProxyEndpointRow(
                 imageVector = Icons.Filled.ContentCopy,
                 contentDescription = copyDesc,
                 tint = textColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
@@ -109,10 +111,9 @@ internal fun ProxyEndpointRow(
 
 @Composable
 internal fun UpstreamProxySettingsCard(
+    isDark: Boolean,
     strings: AppStrings,
     upstreamProxy: UpstreamProxyConfig,
-    cardBg: Color,
-    cardBorder: Color,
     onToggleEnabled: (Boolean) -> Unit,
     onSave: (UpstreamProxyConfig) -> Unit,
     onInvalid: () -> Unit
@@ -124,17 +125,13 @@ internal fun UpstreamProxySettingsCard(
     var draftPass by remember(upstreamProxy.password) { mutableStateOf(upstreamProxy.password) }
     var showPassword by remember { mutableStateOf(false) }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBg),
-        border = BorderStroke(1.dp, cardBorder)
+    PalangPanel(
+        isDark = isDark,
+        accentBorder = if (upstreamProxy.enabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f) else null
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -143,41 +140,46 @@ internal fun UpstreamProxySettingsCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AltRoute,
-                        contentDescription = strings.settingsUpstreamTitle,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(22.dp)
+                    PalangIconBadge(
+                        icon = Icons.Filled.AltRoute,
+                        tint = if (upstreamProxy.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        isDark = isDark,
+                        contentDescription = strings.settingsUpstreamTitle
                     )
-                    Text(
-                        text = strings.settingsUpstreamTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = strings.settingsUpstreamTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = strings.settingsUpstreamSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Switch(
                     checked = upstreamProxy.enabled,
                     onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                        checkedTrackColor = MaterialTheme.colorScheme.secondary
+                    ),
                     modifier = Modifier.testTag("settings_upstream_switch")
                 )
             }
 
-            Text(
-                text = strings.settingsUpstreamSubtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Show saved endpoint summary badge when toggled OFF so user sees it's ready
             if (!upstreamProxy.enabled && upstreamProxy.host.isNotBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -202,6 +204,8 @@ internal fun UpstreamProxySettingsCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    PalangHairlineDivider(isDark = isDark)
+
                     Text(
                         text = strings.settingsUpstreamTypeLabel,
                         style = MaterialTheme.typography.labelMedium,
@@ -209,67 +213,34 @@ internal fun UpstreamProxySettingsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = draftType == UpstreamProxyType.HTTP,
-                            onClick = {
-                                draftType = UpstreamProxyType.HTTP
-                                val p = draftPort.trim().toIntOrNull()
-                                if (p == null || p == UpstreamProxyConfig.DEFAULT_SOCKS_UPSTREAM_PORT) {
-                                    draftPort = UpstreamProxyConfig.DEFAULT_HTTP_UPSTREAM_PORT.toString()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Http,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "HTTP / HTTPS",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    textAlign = TextAlign.Center
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("upstream_type_http")
-                        )
-                        FilterChip(
-                            selected = draftType == UpstreamProxyType.SOCKS5,
-                            onClick = {
-                                draftType = UpstreamProxyType.SOCKS5
-                                val p = draftPort.trim().toIntOrNull()
-                                if (p == null || p == UpstreamProxyConfig.DEFAULT_HTTP_UPSTREAM_PORT) {
-                                    draftPort = UpstreamProxyConfig.DEFAULT_SOCKS_UPSTREAM_PORT.toString()
-                                }
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Router,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "SOCKS5",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    textAlign = TextAlign.Center
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("upstream_type_socks5")
-                        )
-                    }
+                    PalangSegmentedBar(
+                        items = listOf(
+                            PalangSegmentItem(
+                                id = UpstreamProxyType.HTTP.name,
+                                label = "HTTP / HTTPS",
+                                icon = Icons.Filled.Http,
+                                testTag = "upstream_type_http"
+                            ),
+                            PalangSegmentItem(
+                                id = UpstreamProxyType.SOCKS5.name,
+                                label = "SOCKS5",
+                                icon = Icons.Filled.Router,
+                                testTag = "upstream_type_socks5"
+                            )
+                        ),
+                        selectedId = draftType.name,
+                        isDark = isDark,
+                        onSelect = { id ->
+                            val picked = if (id == UpstreamProxyType.HTTP.name) UpstreamProxyType.HTTP else UpstreamProxyType.SOCKS5
+                            draftType = picked
+                            val p = draftPort.trim().toIntOrNull()
+                            if (picked == UpstreamProxyType.HTTP && (p == null || p == UpstreamProxyConfig.DEFAULT_SOCKS_UPSTREAM_PORT)) {
+                                draftPort = UpstreamProxyConfig.DEFAULT_HTTP_UPSTREAM_PORT.toString()
+                            } else if (picked == UpstreamProxyType.SOCKS5 && (p == null || p == UpstreamProxyConfig.DEFAULT_HTTP_UPSTREAM_PORT)) {
+                                draftPort = UpstreamProxyConfig.DEFAULT_SOCKS_UPSTREAM_PORT.toString()
+                            }
+                        }
+                    )
 
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Row(
@@ -282,6 +253,7 @@ internal fun UpstreamProxySettingsCard(
                                 label = { Text(strings.settingsUpstreamHostHint) },
                                 placeholder = { Text("127.0.0.1") },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Uri,
                                     imeAction = ImeAction.Next
@@ -298,6 +270,7 @@ internal fun UpstreamProxySettingsCard(
                                 },
                                 label = { Text(strings.settingsUpstreamPortHint) },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Number,
                                     imeAction = ImeAction.Next
@@ -326,6 +299,7 @@ internal fun UpstreamProxySettingsCard(
                                 onValueChange = { draftUser = it },
                                 label = { Text(strings.settingsUpstreamUserHint) },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 modifier = Modifier
                                     .weight(1f)
@@ -336,6 +310,7 @@ internal fun UpstreamProxySettingsCard(
                                 onValueChange = { draftPass = it },
                                 label = { Text(strings.settingsUpstreamPassHint) },
                                 singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
                                 visualTransformation = if (showPassword) {
                                     VisualTransformation.None
                                 } else {
@@ -387,6 +362,10 @@ internal fun UpstreamProxySettingsCard(
                                 )
                             }
                         },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -42,7 +43,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -72,6 +74,10 @@ import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.ui.components.BatteryGateCard
 import com.example.ui.components.ChronometerPowerDial
+import com.example.ui.components.PalangHairlineDivider
+import com.example.ui.components.PalangIconBadge
+import com.example.ui.components.PalangPanel
+import com.example.ui.components.PalangStatusPill
 import com.example.ui.components.UpdateBannerCard
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
@@ -81,9 +87,9 @@ import com.example.ui.theme.StatusConnectingDark
 import com.example.ui.theme.StatusConnectingLight
 import com.example.ui.theme.StatusErrorDark
 import com.example.ui.theme.StatusErrorLight
-import com.example.ui.theme.specularBorderBrush
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.ln
 
 @Composable
 fun HomeScreen(
@@ -145,16 +151,6 @@ fun HomeScreen(
         0L
     }
 
-    val panelBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-    }
-    val panelBorder = specularBorderBrush(
-        isDark = isDark,
-        outline = MaterialTheme.colorScheme.outline
-    )
-
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -164,7 +160,7 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -184,11 +180,11 @@ fun HomeScreen(
                 )
             }
 
-            // 1. Centerpiece Hero: Obsidian Chronometer Dial + Status Readout
+            // 1. Centerpiece Hero: Orbital Chronometer Dial + Status Readout
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 2.dp),
+                    .padding(top = 2.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -200,48 +196,33 @@ fun HomeScreen(
                     onClick = onToggleConnect
                 )
 
-                // Status Capsule + Live Session Clock
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = accentColor.copy(alpha = if (isDark) 0.14f else 0.11f),
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.34f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(accentColor)
+                        PalangStatusPill(
+                            text = when (vpnState) {
+                                is VpnState.Connected -> strings.statusConnected
+                                is VpnState.Connecting -> strings.statusConnecting
+                                is VpnState.Error -> strings.statusError
+                                is VpnState.Disconnected -> strings.statusDisconnected
+                            },
+                            accent = accentColor,
+                            isDark = isDark,
+                            showDot = true,
+                            mono = false
+                        )
+                        if (activeProfile != null) {
+                            PalangStatusPill(
+                                text = activeProfile.protocol.displayName,
+                                accent = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                mono = true
                             )
-                            Text(
-                                text = when (vpnState) {
-                                    is VpnState.Connected -> strings.statusConnected
-                                    is VpnState.Connecting -> strings.statusConnecting
-                                    is VpnState.Error -> strings.statusError
-                                    is VpnState.Disconnected -> strings.statusDisconnected
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor
-                            )
-                            if (isConnected && activeProfile != null) {
-                                Text(
-                                    text = "• ${activeProfile.protocol.displayName}",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = MonoFont,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                     }
 
@@ -252,8 +233,8 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontFamily = MonoFont,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.6.sp,
-                                    fontSize = 26.sp
+                                    letterSpacing = 1.8.sp,
+                                    fontSize = 27.sp
                                 ),
                                 color = MaterialTheme.colorScheme.onBackground
                             )
@@ -277,54 +258,55 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Dual Quick-Diagnostics Ribbon (Real Delay & Exit Geo-Location)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // 2. Unified 2x2 Precision Telemetry Instrument Cluster
+            PalangPanel(
+                isDark = isDark,
+                accentBorder = if (isConnected) connectedAccent.copy(alpha = 0.65f) else null,
+                contentPadding = PaddingValues(0.dp)
             ) {
-                // Real Delay Interactive Capsule
-                Surface(
-                    onClick = onTestPing,
-                    enabled = !isPinging && activeProfile != null,
-                    shape = RoundedCornerShape(18.dp),
-                    color = panelBg,
-                    border = BorderStroke(1.dp, panelBorder),
+                val dividerColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.30f else 0.42f)
+
+                // Top Half: Real Delay & Exit Geo-Location
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .heightIn(min = 66.dp)
-                        .testTag("ping_test_button")
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
                 ) {
+                    // Real Delay Action Cell
+                    val pingEnabled = !isPinging && activeProfile != null
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .weight(1f)
+                            .heightIn(min = 68.dp)
+                            .clickable(enabled = pingEnabled, onClick = onTestPing)
+                            .padding(horizontal = 13.dp, vertical = 12.dp)
+                            .testTag("ping_test_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f))
-                        ) {
-                            if (isPinging) {
+                        if (isPinging) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
+                            ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Speed,
-                                    contentDescription = strings.realDelayLabel,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
+                        } else {
+                            PalangIconBadge(
+                                icon = Icons.Filled.Speed,
+                                tint = if (realDelayError != null) errorAccent else MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                contentDescription = strings.realDelayLabel
+                            )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
@@ -363,53 +345,48 @@ fun HomeScreen(
                             }
                         }
                     }
-                }
 
-                // Exit Geo-Location Interactive Capsule
-                val canTestGeo = isConnected || activeProfile != null
-                Surface(
-                    onClick = onTestGeoLocation,
-                    enabled = canTestGeo && !isTestingGeo,
-                    shape = RoundedCornerShape(18.dp),
-                    color = panelBg,
-                    border = BorderStroke(1.dp, panelBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .heightIn(min = 66.dp)
-                        .testTag("geo_location_test_button")
-                ) {
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        thickness = 0.7.dp,
+                        color = dividerColor
+                    )
+
+                    // Exit Geo-Location Action Cell
+                    val canTestGeo = isConnected || activeProfile != null
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .weight(1f)
+                            .heightIn(min = 68.dp)
+                            .clickable(enabled = canTestGeo && !isTestingGeo, onClick = onTestGeoLocation)
+                            .padding(horizontal = 13.dp, vertical = 12.dp)
+                            .testTag("geo_location_test_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(
-                                    if (geoError != null) errorAccent.copy(alpha = 0.14f)
-                                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
-                                )
-                        ) {
-                            if (isTestingGeo) {
+                        if (isTestingGeo) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
+                            ) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Public,
-                                    contentDescription = strings.geoTestButtonDesc,
-                                    tint = if (geoError != null) errorAccent else MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
+                        } else {
+                            PalangIconBadge(
+                                icon = Icons.Filled.Public,
+                                tint = if (geoError != null) errorAccent else MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                size = 36.dp,
+                                iconSize = 18.dp,
+                                contentDescription = strings.geoTestButtonDesc
+                            )
                         }
                         Column(
                             modifier = Modifier.weight(1f),
@@ -439,51 +416,54 @@ fun HomeScreen(
                         }
                     }
                 }
+
+                PalangHairlineDivider(isDark = isDark)
+
+                // Bottom Half: Dual-Channel Live Speed Meters with Activity Gauges
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                ) {
+                    SpeedMeterCell(
+                        label = strings.downloadLabel,
+                        bps = stats.rxBps,
+                        totalBytes = stats.rxBytes,
+                        icon = Icons.Filled.ArrowDownward,
+                        tint = connectedAccent,
+                        isDark = isDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        thickness = 0.7.dp,
+                        color = dividerColor
+                    )
+                    SpeedMeterCell(
+                        label = strings.uploadLabel,
+                        bps = stats.txBps,
+                        totalBytes = stats.txBytes,
+                        icon = Icons.Filled.ArrowUpward,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        isDark = isDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Integrated Dual-Hop Geo Strip if available
+                if (geoLocation != null) {
+                    PalangHairlineDivider(isDark = isDark)
+                    GeoHopInlineSection(
+                        lang = lang,
+                        strings = strings,
+                        geoLocation = geoLocation,
+                        isTestingGeo = isTestingGeo
+                    )
+                }
             }
 
-            // Dual-Hop Geo Route Strip (shown smoothly whenever geo info has been fetched)
-            if (geoLocation != null) {
-                GeoHopBanner(
-                    lang = lang,
-                    strings = strings,
-                    geoLocation = geoLocation,
-                    isTestingGeo = isTestingGeo,
-                    panelBg = panelBg,
-                    panelBorder = panelBorder
-                )
-            }
-
-            // 3. 2-Column Live Bandwidth Telemetry Bento Tiles
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                TelemetryBentoTile(
-                    label = strings.downloadLabel,
-                    speedText = "${formatBytes(stats.rxBps)}/s",
-                    totalText = formatBytes(stats.rxBytes),
-                    icon = Icons.Filled.ArrowDownward,
-                    tint = connectedAccent,
-                    isDark = isDark,
-                    panelBg = panelBg,
-                    panelBorder = panelBorder,
-                    modifier = Modifier.weight(1f)
-                )
-                TelemetryBentoTile(
-                    label = strings.uploadLabel,
-                    speedText = "${formatBytes(stats.txBps)}/s",
-                    totalText = formatBytes(stats.txBytes),
-                    icon = Icons.Filled.ArrowUpward,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    isDark = isDark,
-                    panelBg = panelBg,
-                    panelBorder = panelBorder,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // 4. Active Server Spotlight Card (Sculpted with vertical start accent ribbon)
-            ActiveProfileSpotlightCard(
+            // 3. Boarding-Pass Active Server Card
+            ActiveProfileBoardingCard(
                 isDark = isDark,
                 strings = strings,
                 vpnState = vpnState,
@@ -491,32 +471,27 @@ fun HomeScreen(
                 activeProfile = activeProfile,
                 localSocksPort = localSocksPort,
                 accentColor = accentColor,
-                panelBg = panelBg,
-                panelBorder = panelBorder,
                 onOpenConfigs = onOpenConfigs,
                 onPickAmir2Proxy = onPickAmir2Proxy
             )
 
-            // 5. Dual Utility Bento Row (Clean IP Shield + Telegram Direct Proxy)
+            // 4. Dual Utility Bento Row (Clean IP Shield + 1-Tap Telegram SOCKS5)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Clean IP Bento Tile
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = panelBg,
-                    border = BorderStroke(1.dp, panelBorder),
+                // Clean IP Control Panel
+                PalangPanel(
+                    isDark = isDark,
+                    contentPadding = PaddingValues(13.dp),
                     modifier = Modifier
-                        .weight(1.15f)
+                        .weight(1.18f)
                         .fillMaxHeight()
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(13.dp),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
@@ -526,14 +501,16 @@ fun HomeScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Dns,
-                                    contentDescription = strings.cleanIpToggleTitle,
+                                PalangIconBadge(
+                                    icon = Icons.Filled.Dns,
                                     tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(17.dp)
+                                    isDark = isDark,
+                                    size = 32.dp,
+                                    iconSize = 16.dp,
+                                    contentDescription = strings.cleanIpToggleTitle
                                 )
                                 Text(
                                     text = strings.cleanIpToggleTitle,
@@ -548,31 +525,35 @@ fun HomeScreen(
                                 checked = activeProfile?.useCleanIp == true,
                                 enabled = activeProfile != null,
                                 onCheckedChange = onToggleUseCleanIp,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.secondary
+                                ),
                                 modifier = Modifier.testTag("home_clean_ip_switch")
                             )
                         }
 
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(8.dp))
 
                         FilledTonalButton(
                             onClick = onOpenCleanIpScanner,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(11.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 40.dp)
                                 .testTag("home_clean_ip_scanner_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Radar,
                                 contentDescription = strings.cleanIpScannerAction,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = strings.cleanIpScannerAction,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -580,39 +561,30 @@ fun HomeScreen(
                     }
                 }
 
-                // Telegram 1-Tap SOCKS5 Bento Tile
-                Surface(
+                // Telegram 1-Tap SOCKS5 Panel
+                PalangPanel(
+                    isDark = isDark,
+                    contentPadding = PaddingValues(13.dp),
                     onClick = { onOpenTelegramSocks(localSocksPort) },
-                    shape = RoundedCornerShape(20.dp),
-                    color = panelBg,
-                    border = BorderStroke(1.dp, panelBorder),
                     modifier = Modifier
-                        .weight(0.85f)
+                        .weight(0.82f)
                         .fillMaxHeight()
                         .testTag("telegram_socks_button")
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(13.dp),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = strings.telegramProxyAction,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
+                        PalangIconBadge(
+                            icon = Icons.AutoMirrored.Filled.Send,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            isDark = isDark,
+                            size = 36.dp,
+                            iconSize = 18.dp,
+                            contentDescription = strings.telegramProxyAction
+                        )
 
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
@@ -630,7 +602,7 @@ fun HomeScreen(
                                         fontFamily = MonoFont,
                                         fontSize = 10.5.sp
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = MaterialTheme.colorScheme.secondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -646,100 +618,100 @@ fun HomeScreen(
 }
 
 @Composable
-private fun TelemetryBentoTile(
+private fun SpeedMeterCell(
     label: String,
-    speedText: String,
-    totalText: String,
+    bps: Long,
+    totalBytes: Long,
     icon: ImageVector,
     tint: Color,
     isDark: Boolean,
-    panelBg: Color,
-    panelBorder: Brush,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = panelBg,
-        border = BorderStroke(1.dp, panelBorder),
-        modifier = modifier
+    // Logarithmic gauge fraction (0.08..1.0) so even low traffic animates cleanly
+    val targetFraction = remember(bps) {
+        if (bps <= 0L) 0.12f
+        else (ln(bps.toDouble() + 1.0) / ln(20_000_000.0)).toFloat().coerceIn(0.18f, 1.0f)
+    }
+    val barFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(420),
+        label = "speed_bar_$label"
+    )
+
+    Column(
+        modifier = modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Column(
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Medium
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = if (isDark) 0.18f else 0.12f))
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = tint,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = "${formatBytes(bps)}/s",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = MonoFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.5.sp
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = formatBytes(totalBytes),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Dynamic micro signal gauge bar
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            tint.copy(alpha = if (isDark) 0.08f else 0.05f),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium
-                )
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(tint.copy(alpha = if (isDark) 0.16f else 0.12f))
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = tint,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = speedText,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = MonoFont,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = totalText,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            // Minimal instrument hairline accent bar
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.45f)
-                    .height(2.5.dp)
+                    .fillMaxWidth(barFraction)
+                    .fillMaxHeight()
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.65f))
+                    .background(tint.copy(alpha = 0.85f))
             )
         }
     }
 }
 
 @Composable
-private fun ActiveProfileSpotlightCard(
+private fun ActiveProfileBoardingCard(
     isDark: Boolean,
     strings: AppStrings,
     vpnState: VpnState,
@@ -747,45 +719,26 @@ private fun ActiveProfileSpotlightCard(
     activeProfile: VpnProfile?,
     localSocksPort: Int,
     accentColor: Color,
-    panelBg: Color,
-    panelBorder: Brush,
     onOpenConfigs: () -> Unit,
     onPickAmir2Proxy: () -> Unit
 ) {
-    Surface(
+    PalangPanel(
+        isDark = isDark,
+        accentRailColor = accentColor,
+        accentBorder = if (vpnState is VpnState.Connected) accentColor.copy(alpha = 0.65f) else null,
+        contentPadding = PaddingValues(14.dp),
         onClick = onOpenConfigs,
-        shape = RoundedCornerShape(20.dp),
-        color = panelBg,
-        border = BorderStroke(1.dp, panelBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("active_config_card")
+        modifier = Modifier.testTag("active_config_card")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(11.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Signature Vertical Accent Ribbon
-                Box(
-                    modifier = Modifier
-                        .width(3.5.dp)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(accentColor)
-                )
-
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -800,25 +753,12 @@ private fun ActiveProfileSpotlightCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            border = BorderStroke(
-                                0.8.dp,
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                            )
-                        ) {
-                            Text(
-                                text = activeProfile?.protocol?.displayName ?: strings.protocolName,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = MonoFont,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.5.sp
-                                ),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                        PalangStatusPill(
+                            text = activeProfile?.protocol?.displayName ?: strings.protocolName,
+                            accent = MaterialTheme.colorScheme.secondary,
+                            isDark = isDark,
+                            mono = true
+                        )
                     }
 
                     if (activeProfile != null) {
@@ -852,15 +792,15 @@ private fun ActiveProfileSpotlightCard(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = strings.openConfigsAction,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
 
-            // V2-family Proxy IP integrated bar
             if (activeProfile != null && activeProfile.protocol.isV2Family) {
                 Surface(
                     shape = RoundedCornerShape(13.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.78f else 0.9f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -915,116 +855,107 @@ private fun ActiveProfileSpotlightCard(
 }
 
 @Composable
-private fun GeoHopBanner(
+private fun GeoHopInlineSection(
     lang: AppLang,
     strings: AppStrings,
     geoLocation: GeoLocationInfo,
-    isTestingGeo: Boolean,
-    panelBg: Color,
-    panelBorder: Brush
+    isTestingGeo: Boolean
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = panelBg,
-        border = BorderStroke(1.dp, panelBorder),
-        modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("geo_primary_node")
             ) {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("geo_primary_node")
-                ) {
-                    Text(
-                        text = "${geoLocation.flagEmoji} ${geoLocation.displayCountry(lang)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                    )
-                }
-
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = strings.geoArrowDesc,
-                    tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier
-                        .size(16.dp)
-                        .testTag("geo_hop_arrow")
+                Text(
+                    text = "${geoLocation.flagEmoji} ${geoLocation.displayCountry(lang)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                 )
-
-                val sec = geoLocation.secondary
-                val secText = if (sec != null) {
-                    val coloTag = if (sec.colo.isNotBlank()) " • ${sec.colo}" else ""
-                    "${sec.flagEmoji} ${sec.displayCountry(lang)}$coloTag"
-                } else {
-                    if (isTestingGeo) strings.geoTesting else strings.geoUnavailable
-                }
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("geo_secondary_node")
-                ) {
-                    Text(
-                        text = secText,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (sec != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                    )
-                }
             }
 
-            val metaLine = buildString {
-                if (geoLocation.ip.isNotBlank()) append(geoLocation.ip)
-                if (geoLocation.city.isNotBlank()) {
-                    if (isNotEmpty()) append(" • ")
-                    append(geoLocation.city)
-                }
-                val secIp = geoLocation.secondary?.ip.orEmpty()
-                if (secIp.isNotBlank() && secIp != geoLocation.ip) {
-                    if (isNotEmpty()) append("  →  ")
-                    append(secIp)
-                }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = strings.geoArrowDesc,
+                tint = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier
+                    .size(16.dp)
+                    .testTag("geo_hop_arrow")
+            )
+
+            val sec = geoLocation.secondary
+            val secText = if (sec != null) {
+                val coloTag = if (sec.colo.isNotBlank()) " • ${sec.colo}" else ""
+                "${sec.flagEmoji} ${sec.displayCountry(lang)}$coloTag"
+            } else {
+                if (isTestingGeo) strings.geoTesting else strings.geoUnavailable
             }
-            if (metaLine.isNotEmpty()) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text(
-                        text = metaLine,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("geo_secondary_node")
+            ) {
+                Text(
+                    text = secText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (sec != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        val metaLine = buildString {
+            if (geoLocation.ip.isNotBlank()) append(geoLocation.ip)
+            if (geoLocation.city.isNotBlank()) {
+                if (isNotEmpty()) append(" • ")
+                append(geoLocation.city)
+            }
+            val secIp = geoLocation.secondary?.ip.orEmpty()
+            if (secIp.isNotBlank() && secIp != geoLocation.ip) {
+                if (isNotEmpty()) append("  →  ")
+                append(secIp)
+            }
+        }
+        if (metaLine.isNotEmpty()) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = metaLine,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
 private fun formatDuration(totalSeconds: Long): String {
-    val h = totalSeconds / 3600
-    val m = (totalSeconds % 3600) / 60
-    val s = totalSeconds % 60
-    return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
 }
 
 private fun formatBytes(bytes: Long): String {

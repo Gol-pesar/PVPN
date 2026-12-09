@@ -55,9 +55,32 @@ class WorkerVpnService : VpnService() {
 
         private val activeInstance = AtomicReference<WeakReference<WorkerVpnService>?>(null)
         private val boundPortsRef = AtomicReference<Set<Int>>(emptySet())
+        private val teardownInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
 
         val activeBoundPorts: Set<Int>
             get() = boundPortsRef.get()
+
+        /**
+         * Immediately kills any active sockets/tunnels on the running VPN service instance
+         * (even before Android delivers the async disconnect Intent) so local ports are freed right away.
+         */
+        fun forceStopActiveInstance() {
+            val svc = activeInstance.get()?.get() ?: return
+            svc.userRequestedDisconnect = true
+            svc.startJob?.cancel()
+            svc.teardown()
+        }
+
+        /**
+         * Waits briefly if a teardown is currently closing sockets so a rapid Off -> On tap
+         * never trips a false port-in-use conflict.
+         */
+        fun awaitTeardownIfBusy(maxWaitMs: Long = 500L) {
+            val deadline = System.currentTimeMillis() + maxWaitMs
+            while (teardownInProgress.get() && System.currentTimeMillis() < deadline) {
+                runCatching { Thread.sleep(20L) }
+            }
+        }
 
         /**
          * Protects an outbound socket when the VPN service is active so diagnostics
@@ -165,6 +188,15 @@ class WorkerVpnService : VpnService() {
         userRequestedDisconnect = true
         stopVpn("VPN permission revoked")
         super.onRevoke()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (VpnStateStore.state.value is VpnState.Disconnected) {
+            teardown()
+            stopForegroundCompat()
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -281,6 +313,11 @@ class WorkerVpnService : VpnService() {
                 return Result.failure(IllegalStateException(reason))
             }
         )
+
+        if (userRequestedDisconnect) {
+            teardown()
+            return Result.failure(IllegalStateException("Disconnected by user"))
+        }
 
         return try {
             val socksPort = settings.localSocksPort
@@ -419,6 +456,11 @@ class WorkerVpnService : VpnService() {
 
         VpnStateStore.updatePing(pingMs, routeLabel)
         VpnStateStore.log(LogLevel.SUCCESS, "RUST", "$protoTag ACK OK in ${pingMs}ms via $routeLabel")
+
+        if (userRequestedDisconnect) {
+            teardown()
+            return Result.failure(IllegalStateException("Disconnected by user"))
+        }
 
         return try {
             val tunFdForRust = if (mode == TunnelMode.VPN_AND_SOCKS5) {
@@ -629,7 +671,9 @@ class WorkerVpnService : VpnService() {
     }
 
     private fun stopVpn(reason: String) {
+        userRequestedDisconnect = true
         startJob?.cancel()
+        startJob = null
         unregisterNetworkMonitor()
         teardown()
         publishState(VpnState.Disconnected)
@@ -640,23 +684,28 @@ class WorkerVpnService : VpnService() {
 
     @Synchronized
     private fun teardown() {
-        telemetryJob?.cancel()
-        telemetryJob = null
-        if (rustEngineActive) {
-            runCatching { RustCoreBridge.nativeStop() }
-            rustEngineActive = false
+        teardownInProgress.set(true)
+        try {
+            telemetryJob?.cancel()
+            telemetryJob = null
+            if (rustEngineActive) {
+                runCatching { RustCoreBridge.nativeStop() }
+                rustEngineActive = false
+            }
+            tunBridge?.stop()
+            tunBridge = null
+            httpServer?.stop()
+            httpServer = null
+            socksServer?.stop()
+            socksServer = null
+            activeDialer?.stopPool()
+            activeDialer = null
+            runCatching { tunPfd?.close() }
+            tunPfd = null
+            boundPortsRef.set(emptySet())
+        } finally {
+            teardownInProgress.set(false)
         }
-        tunBridge?.stop()
-        tunBridge = null
-        httpServer?.stop()
-        httpServer = null
-        socksServer?.stop()
-        socksServer = null
-        activeDialer?.stopPool()
-        activeDialer = null
-        runCatching { tunPfd?.close() }
-        tunPfd = null
-        boundPortsRef.set(emptySet())
     }
 
     private fun createNotificationChannel() {

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -28,12 +27,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AddTask
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.CloudUpload
@@ -50,10 +51,10 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -81,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.AppLang
@@ -88,8 +90,12 @@ import com.example.model.VpnProfile
 import com.example.ui.SignupUiState
 import com.example.ui.components.AzureRegionPickerDialog
 import com.example.ui.components.CloudflareWebViewDialog
+import com.example.ui.components.PalangHairlineDivider
+import com.example.ui.components.PalangIconBadge
+import com.example.ui.components.PalangPanel
+import com.example.ui.components.PalangSectionHeader
+import com.example.ui.components.PalangStatusPill
 import com.example.ui.i18n.AppStrings
-import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.StatusConnectedDark
 import com.example.ui.theme.StatusConnectedLight
@@ -133,12 +139,6 @@ fun SignupScreen(
     var showRegionPicker by remember { mutableStateOf(false) }
     var tokenVisible by remember { mutableStateOf(false) }
 
-    val cardBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-    }
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.40f else 0.48f)
     val okColor = if (isDark) StatusConnectedDark else StatusConnectedLight
     val errColor = if (isDark) StatusErrorDark else StatusErrorLight
 
@@ -167,6 +167,10 @@ fun SignupScreen(
             ?: CloudflareDeployer.AZURE_REGIONS.first { it.code == CloudflareDeployer.DEFAULT_AZURE_REGION }
     }
 
+    val isStep1Done = state.token.isNotBlank() || state.verifiedAccount != null
+    val isStep2Done = state.verifiedAccount != null
+    val isStep3Done = state.deployResult != null
+
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -176,30 +180,35 @@ fun SignupScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            contentPadding = PaddingValues(bottom = 26.dp)
         ) {
-            // Header + Status Hero
+            // Header + Live Azure Placement Hero
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = strings.signupTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PalangSectionHeader(
+                        index = "CF",
+                        title = strings.signupTitle,
+                        isDark = isDark,
+                        trailing = {
+                            PalangStatusPill(
+                                text = "AZURE",
+                                accent = okColor,
+                                isDark = isDark,
+                                showDot = true
+                            )
+                        }
                     )
 
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = cardBg,
-                        border = BorderStroke(1.2.dp, okColor.copy(alpha = 0.55f)),
-                        modifier = Modifier.fillMaxWidth()
+                    PalangPanel(
+                        isDark = isDark,
+                        accentRailColor = okColor,
+                        accentBorder = okColor.copy(alpha = 0.50f),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -207,96 +216,85 @@ fun SignupScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(okColor)
-                                    )
+                                Text(
+                                    text = strings.signupBadge,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = okColor
+                                )
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
-                                        text = strings.signupBadge,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = okColor
+                                        text = "${state.preset.id}  •  azure:${state.effectiveAzureRegion}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = "${state.preset.id} • azure:${state.effectiveAzureRegion}",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = okColor.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, okColor.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = "AZURE",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = DisplayFont),
-                                    fontWeight = FontWeight.Bold,
-                                    color = okColor,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
+                            PalangStatusPill(
+                                text = state.preset.id,
+                                accent = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark
+                            )
                         }
                     }
                 }
             }
 
-            // Persistent new Cloudflare account recommendation banner
+            // New Cloudflare account advisory strip
             item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.55f else 0.78f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("signup_new_account_banner")
+                PalangPanel(
+                    isDark = isDark,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.36f else 0.65f),
+                    accentBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
+                    contentPadding = PaddingValues(13.dp),
+                    modifier = Modifier.testTag("signup_new_account_banner")
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(11.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Info,
-                            contentDescription = null,
+                        PalangIconBadge(
+                            icon = Icons.Filled.Info,
                             tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(22.dp)
+                            isDark = isDark,
+                            size = 36.dp,
+                            iconSize = 18.dp
                         )
                         Text(
                             text = strings.signupNewAccountNotice,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
 
-            // Step 1: In-App Cloudflare Login & Token Creation
+            // Step 01: Cloudflare Login & Token Creation
             item {
                 DeployStepCard(
+                    stepNumber = "01",
                     title = strings.signupStep1Title,
                     icon = Icons.Filled.Cloud,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder
+                    isCompleted = isStep1Done,
+                    okColor = okColor,
+                    isDark = isDark
                 ) {
                     Text(
                         text = strings.signupStep1Hint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Button(
                         onClick = { showWebView = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
@@ -330,13 +328,15 @@ fun SignupScreen(
                 }
             }
 
-            // Step 2: Token Entry & Verification
+            // Step 02: Token Verification
             item {
                 DeployStepCard(
+                    stepNumber = "02",
                     title = strings.signupStep2Title,
                     icon = Icons.Filled.Key,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder
+                    isCompleted = isStep2Done,
+                    okColor = okColor,
+                    isDark = isDark
                 ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(
@@ -345,6 +345,7 @@ fun SignupScreen(
                             label = { Text(strings.signupTokenLabel) },
                             placeholder = { Text(strings.signupTokenPlaceholder) },
                             singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
                             visualTransformation = if (tokenVisible) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 Row {
@@ -404,7 +405,7 @@ fun SignupScreen(
                         } else {
                             Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(strings.signupVerifyAction, fontWeight = FontWeight.SemiBold)
+                            Text(strings.signupVerifyAction, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -415,7 +416,7 @@ fun SignupScreen(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = okColor.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, okColor.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.dp, okColor.copy(alpha = 0.48f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -444,11 +445,13 @@ fun SignupScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
-                                        Text(
-                                            text = "${strings.signupAccountId}: ${state.selectedAccountId.ifBlank { acc.accountId }}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            Text(
+                                                text = "${strings.signupAccountId}: ${state.selectedAccountId.ifBlank { acc.accountId }}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
 
@@ -472,20 +475,24 @@ fun SignupScreen(
                 }
             }
 
-            // Step 3: Worker Setup & Microsoft Azure Region
+            // Step 03: Worker Setup & Microsoft Azure Placement
             item {
                 DeployStepCard(
+                    stepNumber = "03",
                     title = strings.signupStep3Title,
                     icon = Icons.Filled.CloudUpload,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder
+                    isCompleted = isStep3Done,
+                    okColor = okColor,
+                    isDark = isDark
                 ) {
                     Text(
                         text = strings.signupProtocolLabel,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
+
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -497,6 +504,7 @@ fun SignupScreen(
                             PresetChip(
                                 label = strings.signupPresetAmir1,
                                 selected = state.preset == DeployPreset.AMIR1,
+                                isDark = isDark,
                                 onClick = { onSelectPreset(DeployPreset.AMIR1) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -505,6 +513,7 @@ fun SignupScreen(
                             PresetChip(
                                 label = strings.signupPresetAmir2,
                                 selected = state.preset == DeployPreset.AMIR2,
+                                isDark = isDark,
                                 onClick = { onSelectPreset(DeployPreset.AMIR2) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -518,6 +527,7 @@ fun SignupScreen(
                             PresetChip(
                                 label = strings.signupPresetAmir21,
                                 selected = state.preset == DeployPreset.AMIR2_1,
+                                isDark = isDark,
                                 onClick = { onSelectPreset(DeployPreset.AMIR2_1) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -526,6 +536,7 @@ fun SignupScreen(
                             PresetChip(
                                 label = strings.signupPresetAmir4,
                                 selected = state.preset == DeployPreset.AMIR4,
+                                isDark = isDark,
                                 onClick = { onSelectPreset(DeployPreset.AMIR4) },
                                 modifier = Modifier
                                     .weight(1f)
@@ -535,6 +546,7 @@ fun SignupScreen(
                         PresetChip(
                             label = strings.signupPresetCustom,
                             selected = state.preset == DeployPreset.CUSTOM,
+                            isDark = isDark,
                             onClick = { onSelectPreset(DeployPreset.CUSTOM) },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -560,6 +572,7 @@ fun SignupScreen(
                             label = { Text(strings.signupWorkerNameLabel) },
                             placeholder = { Text(CloudflareDeployer.DEFAULT_WORKER_NAME) },
                             singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -575,6 +588,7 @@ fun SignupScreen(
                             onValueChange = onUpdateWorkerUrl,
                             label = { Text(strings.signupWorkerUrlLabel) },
                             singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -595,6 +609,7 @@ fun SignupScreen(
                                 Text(if (isAmir2) CloudflareDeployer.DEFAULT_AMIR2_SECRET else "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd")
                             },
                             singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
                             trailingIcon = if (!isAmir2) {
                                 {
                                     IconButton(
@@ -631,6 +646,7 @@ fun SignupScreen(
                                     label = { Text(strings.signupProxyIpLabel) },
                                     placeholder = { Text(CloudflareDeployer.DEFAULT_PROXY_IP) },
                                     singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -646,32 +662,29 @@ fun SignupScreen(
                             Text(
                                 text = strings.nat64SelectorTitle,
                                 style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
-                                FilterChip(
+                                Nat64PillButton(
+                                    label = strings.nat64DisabledLabel,
                                     selected = state.nat64Prefix.isBlank(),
+                                    isDark = isDark,
                                     onClick = { onUpdateNat64Prefix("") },
-                                    label = { Text(strings.nat64DisabledLabel, maxLines = 1) },
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("signup_nat64_disabled_chip")
+                                    modifier = Modifier.testTag("signup_nat64_disabled_chip")
                                 )
                                 VpnProfile.NAT64_PRESETS.forEachIndexed { idx, preset ->
-                                    FilterChip(
+                                    Nat64PillButton(
+                                        label = "${preset.flagEmoji} ${preset.shortLabel(lang)}",
                                         selected = state.nat64Prefix.trim().equals(preset.prefix, ignoreCase = true),
+                                        isDark = isDark,
                                         onClick = { onUpdateNat64Prefix(preset.prefix) },
-                                        label = {
-                                            Text("${preset.flagEmoji} ${preset.shortLabel(lang)}", maxLines = 1)
-                                        },
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("signup_nat64_preset_$idx")
+                                        modifier = Modifier.testTag("signup_nat64_preset_$idx")
                                     )
                                 }
                             }
@@ -682,6 +695,7 @@ fun SignupScreen(
                                     label = { Text(strings.nat64CustomHint) },
                                     placeholder = { Text(VpnProfile.DEFAULT_NAT64_PREFIX) },
                                     singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -693,20 +707,21 @@ fun SignupScreen(
 
                     Spacer(Modifier.height(12.dp))
 
-                    // Azure Region Selector Button (opens searchable 55-region picker)
+                    // Azure Region Selector Button
                     Text(
                         text = strings.signupAzureLabel,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(6.dp))
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 54.dp)
                             .clickable { showRegionPicker = true }
                             .testTag("signup_azure_region_selector")
                     ) {
@@ -721,14 +736,16 @@ fun SignupScreen(
                                 Text(
                                     text = if (lang == AppLang.FA) selectedRegionObj.nameFa else selectedRegionObj.nameEn,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Text(
-                                    text = "azure:${selectedRegionObj.code}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = "azure:${selectedRegionObj.code}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                             }
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
@@ -747,6 +764,7 @@ fun SignupScreen(
                             label = { Text(strings.signupCustomAzureLabel) },
                             placeholder = { Text(CloudflareDeployer.DEFAULT_AZURE_REGION) },
                             singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -759,6 +777,10 @@ fun SignupScreen(
                     Button(
                         onClick = onDeployWorker,
                         enabled = !state.isDeploying && !state.isVerifying,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 54.dp)
@@ -769,7 +791,7 @@ fun SignupScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                color = MaterialTheme.colorScheme.onSecondary
                             )
                             Spacer(Modifier.width(10.dp))
                             Text(
@@ -791,18 +813,16 @@ fun SignupScreen(
             // Error banner
             if (!state.errorMessage.isNullOrBlank()) {
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = errColor.copy(alpha = 0.14f),
-                        border = BorderStroke(1.2.dp, errColor.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("signup_error_box")
+                    PalangPanel(
+                        isDark = isDark,
+                        containerColor = errColor.copy(alpha = 0.14f),
+                        accentBorder = errColor.copy(alpha = 0.65f),
+                        accentRailColor = errColor,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.testTag("signup_error_box")
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -815,21 +835,22 @@ fun SignupScreen(
                             Text(
                                 text = state.errorMessage,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = errColor
+                                color = errColor,
+                                fontWeight = FontWeight.Medium
                             )
                         }
                     }
                 }
             }
 
-            // Result Card (Key + Auto-Saved Subscription + QR Code)
+            // Sculpted Result Boarding Pass
             state.deployResult?.let { result ->
                 item {
                     DeployResultCard(
+                        isDark = isDark,
                         result = result,
                         savedSubscriptionName = state.savedSubscriptionName,
                         strings = strings,
-                        cardBg = cardBg,
                         okColor = okColor,
                         onGoConnect = onGoConnect,
                         onViewConfigs = { onViewConfigs(state.savedSubscriptionId) },
@@ -840,7 +861,6 @@ fun SignupScreen(
         }
     }
 
-    // Immediate notice dialog on first visit to Signup tab
     if (!state.noticeAcknowledged) {
         AlertDialog(
             onDismissRequest = onAcknowledgeNotice,
@@ -848,7 +868,7 @@ fun SignupScreen(
                 Icon(
                     imageVector = Icons.Filled.Info,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = MaterialTheme.colorScheme.secondary
                 )
             },
             title = {
@@ -875,7 +895,6 @@ fun SignupScreen(
         )
     }
 
-    // In-app Cloudflare WebView dialog
     if (showWebView) {
         CloudflareWebViewDialog(
             initialUrl = CloudflareDeployer.CF_TOKEN_URL,
@@ -901,7 +920,6 @@ fun SignupScreen(
         )
     }
 
-    // Searchable Microsoft Azure region picker
     if (showRegionPicker) {
         AzureRegionPickerDialog(
             lang = lang,
@@ -918,37 +936,69 @@ fun SignupScreen(
 
 @Composable
 private fun DeployStepCard(
+    stepNumber: String,
     title: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    cardBg: Color,
-    cardBorder: Color,
+    isCompleted: Boolean,
+    okColor: Color,
+    isDark: Boolean,
     content: @Composable () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = cardBg,
-        border = BorderStroke(1.dp, cardBorder),
-        modifier = Modifier.fillMaxWidth()
+    val stepAccent = if (isCompleted) okColor else MaterialTheme.colorScheme.secondary
+
+    PalangPanel(
+        isDark = isDark,
+        accentRailColor = stepAccent,
+        accentBorder = if (isCompleted) okColor.copy(alpha = 0.48f) else null
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(stepAccent.copy(alpha = if (isDark) 0.22f else 0.14f))
+                ) {
+                    if (isCompleted) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = stepAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else {
+                        Text(
+                            text = stepNumber,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = stepAccent
+                        )
+                    }
+                }
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = stepAccent.copy(alpha = 0.85f),
+                    modifier = Modifier.size(19.dp)
                 )
             }
             Spacer(Modifier.height(10.dp))
+            PalangHairlineDivider(isDark = isDark)
+            Spacer(Modifier.height(12.dp))
             content()
         }
     }
@@ -958,6 +1008,49 @@ private fun DeployStepCard(
 private fun PresetChip(
     label: String,
     selected: Boolean,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = when {
+        selected -> MaterialTheme.colorScheme.secondary
+        isDark -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+    }
+    val fg = if (selected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(13.dp),
+        color = bg,
+        border = BorderStroke(
+            width = if (selected) 1.4.dp else 0.9.dp,
+            color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
+        ),
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun Nat64PillButton(
+    label: String,
+    selected: Boolean,
+    isDark: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -965,34 +1058,26 @@ private fun PresetChip(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.secondary
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.75f else 0.7f)
         },
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-            }
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
         ),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier.heightIn(min = 44.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                textAlign = TextAlign.Center
+                color = if (selected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
             )
         }
     }
@@ -1000,10 +1085,10 @@ private fun PresetChip(
 
 @Composable
 private fun DeployResultCard(
+    isDark: Boolean,
     result: DeployResult,
     savedSubscriptionName: String?,
     strings: AppStrings,
-    cardBg: Color,
     okColor: Color,
     onGoConnect: () -> Unit,
     onViewConfigs: () -> Unit,
@@ -1013,27 +1098,23 @@ private fun DeployResultCard(
         QrCodeUtils.generateQrBitmap(result.configKey, 720)
     }
 
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = cardBg,
-        border = BorderStroke(1.5.dp, okColor.copy(alpha = 0.65f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("signup_result_card")
+    PalangPanel(
+        isDark = isDark,
+        accentRailColor = okColor,
+        accentBorder = okColor.copy(alpha = 0.70f),
+        modifier = Modifier.testTag("signup_result_card")
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
+                PalangIconBadge(
+                    icon = Icons.Filled.CheckCircle,
                     tint = okColor,
-                    modifier = Modifier.size(22.dp)
+                    isDark = isDark,
+                    size = 36.dp,
+                    iconSize = 20.dp
                 )
                 Text(
                     text = strings.signupSuccessTitle,
@@ -1073,20 +1154,32 @@ private fun DeployResultCard(
                 }
             }
 
-            ResultMetaRow(strings.protocolLabel, result.preset.id)
-            ResultMetaRow(strings.signupWorkerNameLabel, result.workerName)
-            ResultMetaRow(strings.signupWorkerLinkLabel, result.workerUrl)
-            ResultMetaRow(strings.signupAccountId, result.accountId)
-            ResultMetaRow(strings.signupPlacementLabel, result.placement)
-            ResultMetaRow(
-                if (result.preset.usesAmir2Worker) strings.secretHint else strings.uuidHint,
-                result.authValue
-            )
-            if (result.nat64Prefix.isNotBlank()) {
-                ResultMetaRow(strings.nat64ActiveLabel, result.nat64Prefix)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ResultMetaRow(strings.protocolLabel, result.preset.id)
+                    ResultMetaRow(strings.signupWorkerNameLabel, result.workerName)
+                    ResultMetaRow(strings.signupWorkerLinkLabel, result.workerUrl)
+                    ResultMetaRow(strings.signupAccountId, result.accountId)
+                    ResultMetaRow(strings.signupPlacementLabel, result.placement)
+                    ResultMetaRow(
+                        if (result.preset.usesAmir2Worker) strings.secretHint else strings.uuidHint,
+                        result.authValue
+                    )
+                    if (result.nat64Prefix.isNotBlank()) {
+                        ResultMetaRow(strings.nat64ActiveLabel, result.nat64Prefix)
+                    }
+                }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            PalangHairlineDivider(isDark = isDark)
 
             Text(
                 text = strings.signupConfigKeyLabel,
@@ -1097,7 +1190,7 @@ private fun DeployResultCard(
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.9f else 0.96f),
                     border = BorderStroke(1.dp, okColor.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1116,6 +1209,10 @@ private fun DeployResultCard(
             ) {
                 Button(
                     onClick = onGoConnect,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
                     modifier = Modifier
                         .weight(1.2f)
                         .heightIn(min = 48.dp)
@@ -1174,9 +1271,9 @@ private fun DeployResultCard(
                         modifier = Modifier
                             .fillMaxWidth(0.68f)
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(Color.White)
-                            .padding(12.dp)
+                            .padding(14.dp)
                     ) {
                         Image(
                             bitmap = qrBitmap.asImageBitmap(),

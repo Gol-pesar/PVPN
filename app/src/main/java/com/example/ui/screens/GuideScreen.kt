@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,14 +23,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CloudUpload
@@ -41,15 +40,10 @@ import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shop
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,13 +52,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppLang
+import com.example.ui.components.PalangHairlineDivider
+import com.example.ui.components.PalangIconBadge
+import com.example.ui.components.PalangPanel
+import com.example.ui.components.PalangSectionHeader
 import com.example.ui.i18n.AppStrings
+import com.example.ui.theme.DisplayFont
+import com.example.ui.theme.MonoFont
 
 private data class GuideItem(
     val title: String,
@@ -96,8 +98,6 @@ fun GuideScreen(
     onOpenLogsInSettings: () -> Unit,
     onOpenPlayStore: () -> Unit
 ) {
-    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
     val sections = remember(lang) { buildGuideSections(lang) }
     val quickSteps = remember(lang) { buildQuickSteps(lang) }
 
@@ -112,225 +112,199 @@ fun GuideScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp)
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .widthIn(max = 620.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
                 .testTag("guide_screen_list"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
-            // Header with title, friendly subtitle, and expand/collapse all toggle
+            // Editorial Chapter Header with Expand/Collapse pill
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                contentDescription = strings.guideTitle,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Text(
-                                text = strings.guideTitle,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PalangSectionHeader(
+                        index = "05",
+                        title = strings.guideTitle,
+                        isDark = isDark,
+                        trailing = {
+                            Surface(
+                                onClick = {
+                                    expandedIds = if (allExpanded) {
+                                        emptySet()
+                                    } else {
+                                        sections.map { it.id }.toSet()
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.9f),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .testTag("guide_toggle_all_button")
+                            ) {
+                                Text(
+                                    text = if (allExpanded) strings.guideCollapseAll else strings.guideExpandAll,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
                         }
-                        TextButton(
-                            onClick = {
-                                expandedIds = if (allExpanded) {
-                                    emptySet()
-                                } else {
-                                    sections.map { it.id }.toSet()
-                                }
-                            },
-                            modifier = Modifier.testTag("guide_toggle_all_button")
-                        ) {
-                            Text(
-                                text = if (allExpanded) strings.guideCollapseAll else strings.guideExpandAll,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
+                    )
                     Text(
                         text = strings.guideSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        lineHeight = 20.sp
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
             }
 
-            // Quick-Start 3-Step Hero Card
+            // Quick-Start 3-Step Hero Panel with start accent rail
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(
-                            alpha = if (isDark) 0.42f else 0.55f
-                        )
-                    ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                PalangPanel(
+                    isDark = isDark,
+                    accentBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
+                    accentRailColor = MaterialTheme.colorScheme.secondary,
+                    containerColor = if (isDark) {
+                        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)
+                    } else {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
+                    },
+                    contentPadding = PaddingValues(16.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.RocketLaunch,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
+                            PalangIconBadge(
+                                icon = Icons.Filled.RocketLaunch,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                size = 38.dp,
+                                iconSize = 19.dp
                             )
-                            Text(
-                                text = if (lang == AppLang.FA) "شروع سریع در ۳ قدم ساده" else "Quick Start in 3 Easy Steps",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (lang == AppLang.FA) "شروع سریع در ۳ قدم ساده" else "Quick Start in 3 Easy Steps",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontFamily = DisplayFont,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (lang == AppLang.FA) "مسیر استاندارد راه‌اندازی تا اتصال پایدار" else "Standard setup path to a stable tunnel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
-                        quickSteps.forEach { step ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(26.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary),
-                                    contentAlignment = Alignment.Center
+                        PalangHairlineDivider(isDark = isDark)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                            quickSteps.forEachIndexed { idx, step ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
                                 ) {
-                                    Text(
-                                        text = step.badge,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = step.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = step.body,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        lineHeight = 19.sp
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.18f else 0.12f))
+                                            .border(
+                                                width = 1.dp,
+                                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
+                                                shape = RoundedCornerShape(9.dp)
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "0${idx + 1}",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = MonoFont,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = step.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = step.body,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            lineHeight = 19.sp
+                                        )
+                                    }
                                 }
                             }
                         }
 
+                        PalangHairlineDivider(isDark = isDark)
+
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            AssistChip(
-                                onClick = onOpenSignup,
-                                label = {
-                                    Text(
-                                        text = if (lang == AppLang.FA) "ساخت سرور رایگان" else "Create Free Server",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.CloudUpload,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier.testTag("guide_jump_signup")
+                            GuideQuickJumpPill(
+                                icon = Icons.Filled.CloudUpload,
+                                label = if (lang == AppLang.FA) "ساخت سرور رایگان" else "Create Free Server",
+                                accent = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                testTag = "guide_jump_signup",
+                                onClick = onOpenSignup
                             )
-                            AssistChip(
-                                onClick = onOpenConfigs,
-                                label = {
-                                    Text(
-                                        text = if (lang == AppLang.FA) "افزودن کانفیگ" else "Add Config",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Tune,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier.testTag("guide_jump_configs")
+                            GuideQuickJumpPill(
+                                icon = Icons.Filled.Tune,
+                                label = if (lang == AppLang.FA) "افزودن کانفیگ" else "Add Config",
+                                accent = MaterialTheme.colorScheme.primary,
+                                isDark = isDark,
+                                testTag = "guide_jump_configs",
+                                onClick = onOpenConfigs
                             )
-                            AssistChip(
-                                onClick = onOpenLogsInSettings,
-                                label = {
-                                    Text(
-                                        text = if (lang == AppLang.FA) "مشاهده گزارش‌ها" else "Open Logs",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier.testTag("guide_jump_logs")
+                            GuideQuickJumpPill(
+                                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                                label = if (lang == AppLang.FA) "مشاهده گزارش‌ها" else "Open Logs",
+                                accent = MaterialTheme.colorScheme.tertiary,
+                                isDark = isDark,
+                                testTag = "guide_jump_logs",
+                                onClick = onOpenLogsInSettings
                             )
-                            AssistChip(
-                                onClick = onOpenPlayStore,
-                                label = {
-                                    Text(
-                                        text = strings.guideOpenPlayStoreChip,
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.Shop,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier.testTag("guide_open_play_store")
+                            GuideQuickJumpPill(
+                                icon = Icons.Filled.Shop,
+                                label = strings.guideOpenPlayStoreChip,
+                                accent = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                testTag = "guide_open_play_store",
+                                onClick = onOpenPlayStore
                             )
                         }
                     }
                 }
             }
 
-            // Expandable Topic Cards
-            itemsIndexed(sections, key = { _, section -> section.id }) { _, section ->
+            // Expandable Numbered Topic Cards
+            itemsIndexed(sections, key = { _, section -> section.id }) { index, section ->
                 val isExpanded = section.id in expandedIds
                 GuideSectionCard(
+                    index = index + 1,
                     section = section,
                     expanded = isExpanded,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
+                    isDark = isDark,
                     onToggle = {
                         expandedIds = if (isExpanded) {
                             expandedIds - section.id
@@ -345,68 +319,134 @@ fun GuideScreen(
 }
 
 @Composable
+private fun GuideQuickJumpPill(
+    icon: ImageVector,
+    label: String,
+    accent: Color,
+    isDark: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (isDark) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(0.9.dp, accent.copy(alpha = if (isDark) 0.36f else 0.28f)),
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun GuideSectionCard(
+    index: Int,
     section: GuideSection,
     expanded: Boolean,
-    cardBg: androidx.compose.ui.graphics.Color,
-    cardBorder: androidx.compose.ui.graphics.Color,
+    isDark: Boolean,
     onToggle: () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = cardBg),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (expanded) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f) else cardBorder
-        )
+    val accent = MaterialTheme.colorScheme.secondary
+    PalangPanel(
+        isDark = isDark,
+        accentBorder = if (expanded) accent.copy(alpha = 0.50f) else null,
+        accentRailColor = if (expanded) accent else null,
+        contentPadding = PaddingValues(0.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 60.dp)
+                    .heightIn(min = 64.dp)
                     .clickable(onClick = onToggle)
                     .padding(horizontal = 16.dp, vertical = 14.dp)
                     .testTag("guide_section_${section.id}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = section.icon,
-                            contentDescription = section.title,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                PalangIconBadge(
+                    icon = section.icon,
+                    tint = if (expanded) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    isDark = isDark,
+                    size = 40.dp,
+                    iconSize = 19.dp,
+                    contentDescription = section.title
+                )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = section.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "0$index",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = MonoFont,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = if (expanded) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = section.title,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = DisplayFont,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
                         text = section.summary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Icon(
-                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (expanded) accent.copy(alpha = if (isDark) 0.18f else 0.12f)
+                            else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = if (expanded) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
 
             AnimatedVisibility(
@@ -418,10 +458,9 @@ private fun GuideSectionCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                    Spacer(Modifier.height(2.dp))
+                    PalangHairlineDivider(isDark = isDark)
                     section.items.forEachIndexed { idx, item ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -433,7 +472,7 @@ private fun GuideSectionCard(
                                     .padding(top = 7.dp)
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondary)
+                                    .background(accent)
                             )
                             Column(
                                 modifier = Modifier.weight(1f),

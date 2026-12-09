@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,17 +37,14 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -56,7 +54,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -66,6 +63,14 @@ import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
+import com.example.ui.components.PalangHairlineDivider
+import com.example.ui.components.PalangIconBadge
+import com.example.ui.components.PalangPanel
+import com.example.ui.components.PalangSectionHeader
+import com.example.ui.components.PalangSegmentItem
+import com.example.ui.components.PalangSegmentedBar
+import com.example.ui.components.PalangStatusPill
+import com.example.ui.components.PalangToggleRow
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
 import java.net.Inet4Address
@@ -110,12 +115,6 @@ fun SettingsScreen(
     onCopyPlayStoreLink: () -> Unit,
     onCopyText: (String) -> Unit
 ) {
-    val cardBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-    }
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.40f else 0.48f)
     val socksPort = localSocksPort
     val httpPort = localHttpPort
     val lanIp = remember(allowLan, vpnState) { detectDeviceLanIpv4() }
@@ -129,244 +128,131 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            contentPadding = PaddingValues(bottom = 26.dp)
         ) {
+            // Chapter 01: Network & Routing
             item {
-                Text(
-                    text = strings.settingsTitle,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
+                PalangSectionHeader(
+                    index = "01",
+                    title = strings.settingsRoutingSection,
+                    isDark = isDark,
+                    trailing = {
+                        PalangStatusPill(
+                            text = if (tunnelMode == TunnelMode.VPN_AND_SOCKS5) "VPN" else "SOCKS",
+                            accent = MaterialTheme.colorScheme.secondary,
+                            isDark = isDark
+                        )
+                    }
                 )
             }
 
-            // Section label: Network & Routing
+            // Tunnel Mode Segmented Panel
             item {
-                Text(
-                    text = strings.settingsRoutingSection,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-
-            // Tunnel Mode Selector Card (always interactive — changing auto-restarts active VPN)
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                PalangPanel(isDark = isDark) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = strings.settingsTunnelModeTitle,
+                            PalangIconBadge(
+                                icon = Icons.Filled.Tune,
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
+                                isDark = isDark,
+                                contentDescription = strings.settingsTunnelModeTitle
                             )
-                            Text(
-                                text = strings.settingsTunnelModeTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = strings.settingsTunnelModeHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = tunnelMode == TunnelMode.VPN_AND_SOCKS5,
-                                onClick = {
-                                    if (tunnelMode != TunnelMode.VPN_AND_SOCKS5) {
-                                        onSelectMode(TunnelMode.VPN_AND_SOCKS5)
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.Shield,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = strings.modeFullVpn,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        textAlign = TextAlign.Center
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 50.dp)
-                                    .testTag("mode_vpn_button")
-                            )
-                            FilterChip(
-                                selected = tunnelMode == TunnelMode.SOCKS5_ONLY,
-                                onClick = {
-                                    if (tunnelMode != TunnelMode.SOCKS5_ONLY) {
-                                        onSelectMode(TunnelMode.SOCKS5_ONLY)
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.Router,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = strings.modeSocksOnly,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        textAlign = TextAlign.Center
-                                    )
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 50.dp)
-                                    .testTag("mode_socks_button")
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Smart Bypass Iranian Domains (.ir) Card
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PublicOff,
-                                    contentDescription = strings.settingsBypassIranTitle,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(21.dp)
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = strings.settingsBypassIranTitle,
+                                    text = strings.settingsTunnelModeTitle,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                Text(
+                                    text = strings.settingsTunnelModeHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Switch(
-                                checked = bypassIran,
-                                onCheckedChange = onToggleBypassIran,
-                                modifier = Modifier.testTag("settings_bypass_iran_switch")
-                            )
                         }
-                        Text(
-                            text = strings.settingsBypassIranSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                        PalangSegmentedBar(
+                            items = listOf(
+                                PalangSegmentItem(
+                                    id = TunnelMode.VPN_AND_SOCKS5.name,
+                                    label = strings.modeFullVpn,
+                                    icon = Icons.Filled.Shield,
+                                    testTag = "mode_vpn_button"
+                                ),
+                                PalangSegmentItem(
+                                    id = TunnelMode.SOCKS5_ONLY.name,
+                                    label = strings.modeSocksOnly,
+                                    icon = Icons.Filled.Router,
+                                    testTag = "mode_socks_button"
+                                )
+                            ),
+                            selectedId = tunnelMode.name,
+                            isDark = isDark,
+                            onSelect = { id ->
+                                val picked = if (id == TunnelMode.VPN_AND_SOCKS5.name) {
+                                    TunnelMode.VPN_AND_SOCKS5
+                                } else {
+                                    TunnelMode.SOCKS5_ONLY
+                                }
+                                if (picked != tunnelMode) {
+                                    onSelectMode(picked)
+                                }
+                            }
                         )
                     }
                 }
             }
 
-            // Allow Connections from the LAN + Local SOCKS5 & HTTP Proxy Ports Card
+            // Grouped Routing Panel: Bypass Iran + Allow LAN & Local Endpoints + Per-App Proxy
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
+                PalangPanel(
+                    isDark = isDark,
+                    contentPadding = PaddingValues(horizontal = 15.dp, vertical = 10.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lan,
-                                    contentDescription = strings.settingsAllowLanTitle,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Text(
-                                    text = strings.settingsAllowLanTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Switch(
-                                checked = allowLan,
-                                onCheckedChange = onToggleAllowLan,
-                                modifier = Modifier.testTag("settings_allow_lan_switch")
-                            )
-                        }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PalangToggleRow(
+                            icon = Icons.Filled.PublicOff,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = strings.settingsBypassIranTitle,
+                            subtitle = strings.settingsBypassIranSubtitle,
+                            checked = bypassIran,
+                            isDark = isDark,
+                            onCheckedChange = onToggleBypassIran,
+                            switchTestTag = "settings_bypass_iran_switch"
+                        )
 
-                        Text(
-                            text = strings.settingsAllowLanSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        PalangHairlineDivider(isDark = isDark)
+
+                        PalangToggleRow(
+                            icon = Icons.Filled.Lan,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = strings.settingsAllowLanTitle,
+                            subtitle = strings.settingsAllowLanSubtitle,
+                            checked = allowLan,
+                            isDark = isDark,
+                            onCheckedChange = onToggleAllowLan,
+                            switchTestTag = "settings_allow_lan_switch"
                         )
 
                         val socksEndpoint = "$bindHostDisplay:$socksPort"
                         val httpEndpoint = "$bindHostDisplay:$httpPort"
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = if (allowLan) {
-                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.45f else 0.72f)
                             } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
                             },
                             border = BorderStroke(
-                                1.dp,
+                                0.9.dp,
                                 if (allowLan) {
-                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.48f)
                                 } else {
                                     MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                                 }
@@ -382,11 +268,7 @@ fun SettingsScreen(
                                 Text(
                                     text = if (allowLan) strings.settingsAllowLanAddressLabel else strings.settingsLocalProxiesLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (allowLan) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 ProxyEndpointRow(
                                     prefix = "socks5://",
@@ -396,9 +278,7 @@ fun SettingsScreen(
                                     testTag = "settings_copy_socks_endpoint",
                                     onCopy = { onCopyText(socksEndpoint) }
                                 )
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                                )
+                                PalangHairlineDivider(isDark = isDark)
                                 ProxyEndpointRow(
                                     prefix = "http://",
                                     endpoint = httpEndpoint,
@@ -409,367 +289,373 @@ fun SettingsScreen(
                                 )
                             }
                         }
+
+                        PalangHairlineDivider(isDark = isDark)
+
+                        // Per-App Proxy Row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .clickable(onClick = onOpenPerAppDialog)
+                                .padding(vertical = 6.dp)
+                                .testTag("per_app_proxy_card"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            PalangIconBadge(
+                                icon = Icons.Filled.Apps,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                contentDescription = strings.perAppTitle
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = strings.perAppTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val modeLabel = when (perAppMode) {
+                                    PerAppMode.ALL -> strings.perAppAll
+                                    PerAppMode.BYPASS_SELECTED -> "${strings.perAppBypass} ($perAppCount)"
+                                    PerAppMode.ONLY_SELECTED -> "${strings.perAppOnly} ($perAppCount)"
+                                }
+                                Text(
+                                    text = modeLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
 
-            // Local Proxy Ports Customization Card (SOCKS5 & HTTP)
+            // Chapter 02: Local Ports & Upstream Proxy
+            item {
+                Spacer(Modifier.height(2.dp))
+                PalangSectionHeader(
+                    index = "02",
+                    title = strings.settingsLocalPortsTitle,
+                    isDark = isDark,
+                    trailing = {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            PalangStatusPill(
+                                text = ":$socksPort / :$httpPort",
+                                accent = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark
+                            )
+                        }
+                    }
+                )
+            }
+
             item {
                 LocalPortsSettingsCard(
+                    isDark = isDark,
                     strings = strings,
                     localSocksPort = localSocksPort,
                     localHttpPort = localHttpPort,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
                     onSavePorts = onSaveLocalPorts,
                     onInvalidPorts = onInvalidLocalPorts
                 )
             }
 
-            // Psiphon-style Upstream Proxy Card (HTTP / SOCKS5)
             item {
                 UpstreamProxySettingsCard(
+                    isDark = isDark,
                     strings = strings,
                     upstreamProxy = upstreamProxy,
-                    cardBg = cardBg,
-                    cardBorder = cardBorder,
                     onToggleEnabled = onToggleUpstreamProxy,
                     onSave = onSaveUpstreamProxy,
                     onInvalid = onInvalidUpstreamInput
                 )
             }
 
-            // Per-App Proxy Card (Connected to Settings tab)
+            // Chapter 03: Reliability & Smart Connect
             item {
-                Card(
-                    onClick = onOpenPerAppDialog,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("per_app_proxy_card"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
+                Spacer(Modifier.height(2.dp))
+                PalangSectionHeader(
+                    index = "03",
+                    title = strings.settingsReliabilitySection,
+                    isDark = isDark
+                )
+            }
+
+            item {
+                PalangPanel(
+                    isDark = isDark,
+                    contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Apps,
-                            contentDescription = strings.perAppTitle,
-                            tint = MaterialTheme.colorScheme.secondary
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PalangToggleRow(
+                            icon = Icons.Filled.Autorenew,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = strings.settingsAutoReconnectTitle,
+                            subtitle = strings.settingsAutoReconnectSubtitle,
+                            checked = autoReconnect,
+                            isDark = isDark,
+                            onCheckedChange = onToggleAutoReconnect,
+                            switchTestTag = "settings_auto_reconnect_switch"
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.perAppTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            val modeLabel = when (perAppMode) {
-                                PerAppMode.ALL -> strings.perAppAll
-                                PerAppMode.BYPASS_SELECTED -> "${strings.perAppBypass} ($perAppCount)"
-                                PerAppMode.ONLY_SELECTED -> "${strings.perAppOnly} ($perAppCount)"
-                            }
-                            Text(
-                                text = modeLabel,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        PalangHairlineDivider(isDark = isDark)
+                        PalangToggleRow(
+                            icon = Icons.Filled.SwapHoriz,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = strings.settingsAutoFailoverTitle,
+                            subtitle = strings.settingsAutoFailoverSubtitle,
+                            checked = autoFailover,
+                            isDark = isDark,
+                            onCheckedChange = onToggleAutoFailover,
+                            switchTestTag = "settings_auto_failover_switch"
+                        )
                     }
                 }
             }
 
-            // Section label: Reliability & Smart Connect
+            // Chapter 04: App, Backup, Logs & Distribution
             item {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = strings.settingsReliabilitySection,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-
-            // Reliability Card: Auto-Reconnect + Auto-Failover
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Auto-Reconnect
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Autorenew,
-                                        contentDescription = strings.settingsAutoReconnectTitle,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                    Text(
-                                        text = strings.settingsAutoReconnectTitle,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Switch(
-                                    checked = autoReconnect,
-                                    onCheckedChange = onToggleAutoReconnect,
-                                    modifier = Modifier.testTag("settings_auto_reconnect_switch")
-                                )
-                            }
-                            Text(
-                                text = strings.settingsAutoReconnectSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-
-                        // Auto-Failover
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.SwapHoriz,
-                                        contentDescription = strings.settingsAutoFailoverTitle,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                    Text(
-                                        text = strings.settingsAutoFailoverTitle,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Spacer(Modifier.width(8.dp))
-                                Switch(
-                                    checked = autoFailover,
-                                    onCheckedChange = onToggleAutoFailover,
-                                    modifier = Modifier.testTag("settings_auto_failover_switch")
-                                )
-                            }
-                            Text(
-                                text = strings.settingsAutoFailoverSubtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                Spacer(Modifier.height(2.dp))
+                PalangSectionHeader(
+                    index = "04",
+                    title = strings.settingsAppSection,
+                    isDark = isDark,
+                    trailing = {
+                        PalangStatusPill(
+                            text = "v${BuildConfig.VERSION_NAME}",
+                            accent = MaterialTheme.colorScheme.secondary,
+                            isDark = isDark
+                        )
                     }
-                }
-            }
-
-            // Section label: App, Backup & Updates
-            item {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = strings.settingsAppSection,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.secondary
                 )
             }
 
-            // Backup & Restore JSON Card
+            // Backup & Restore Panel
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                PalangPanel(isDark = isDark) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Backup,
-                                contentDescription = strings.settingsBackupTitle,
+                            PalangIconBadge(
+                                icon = Icons.Filled.Backup,
                                 tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(21.dp)
+                                isDark = isDark,
+                                contentDescription = strings.settingsBackupTitle
                             )
-                            Text(
-                                text = strings.settingsBackupTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = strings.settingsBackupTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = strings.settingsBackupSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        Text(
-                            text = strings.settingsBackupSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilledTonalButton(
                                 onClick = onExportBackup,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 46.dp)
                                     .testTag("settings_export_backup_button"),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(13.dp)
                             ) {
                                 Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(strings.settingsBackupExport, style = MaterialTheme.typography.labelMedium)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = strings.settingsBackupExport,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = onImportBackup,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 46.dp)
                                     .testTag("settings_import_backup_button"),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(13.dp)
                             ) {
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(strings.settingsBackupImport, style = MaterialTheme.typography.labelMedium)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = strings.settingsBackupImport,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Live Engine Logs Card (moved from bottom nav into Settings)
+            // Grouped System Utility Panel: Live Engine Logs + GitHub Releases Check
             item {
-                Card(
-                    onClick = onOpenLogs,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_open_logs_card"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
+                PalangPanel(
+                    isDark = isDark,
+                    contentPadding = PaddingValues(horizontal = 15.dp, vertical = 8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
-                            contentDescription = strings.settingsLogsTitle,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.settingsLogsTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickable(onClick = onOpenLogs)
+                                .padding(vertical = 6.dp)
+                                .testTag("settings_open_logs_card"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            PalangIconBadge(
+                                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                contentDescription = strings.settingsLogsTitle
                             )
-                            Text(
-                                text = "${strings.settingsLogsSubtitle} • $logsCount ${strings.settingsLogsCountSuffix}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = strings.settingsLogsTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = strings.settingsLogsSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            PalangStatusPill(
+                                text = "$logsCount",
+                                accent = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
+                        PalangHairlineDivider(isDark = isDark)
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 58.dp)
+                                .clickable(onClick = onCheckUpdates)
+                                .padding(vertical = 6.dp)
+                                .testTag("check_updates_card"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            PalangIconBadge(
+                                icon = Icons.Filled.SystemUpdate,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                contentDescription = strings.updateCheckAction
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = strings.updateCheckAction,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                val detail = when {
+                                    isCheckingUpdate -> strings.updateChecking
+                                    updateStatusMsg == "up_to_date" -> "${strings.updateUpToDate} (v${BuildConfig.VERSION_NAME})"
+                                    !updateStatusMsg.isNullOrBlank() -> updateStatusMsg
+                                    else -> "v${BuildConfig.VERSION_NAME} • Gol-pesar/PVPN"
+                                }
+                                Text(
+                                    text = detail,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
 
-            // Google Play Official Install & Share Card
+            // Google Play Official Distribution Card
             item {
                 val playStoreDisplayUrl = "play.google.com/store/apps/details?id=${BuildConfig.APPLICATION_ID}"
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_play_store_card"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                PalangPanel(
+                    isDark = isDark,
+                    accentRailColor = MaterialTheme.colorScheme.secondary,
+                    accentBorder = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
+                    modifier = Modifier.testTag("settings_play_store_card")
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Shop,
-                                        contentDescription = strings.settingsPlayStoreTitle,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = strings.settingsPlayStoreTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                            PalangIconBadge(
+                                icon = Icons.Filled.Shop,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                contentDescription = strings.settingsPlayStoreTitle
                             )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = strings.settingsPlayStoreTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = strings.settingsPlayStoreSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                        Text(
-                            text = strings.settingsPlayStoreSubtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -799,24 +685,29 @@ fun SettingsScreen(
                                     Icon(
                                         imageVector = Icons.Filled.ContentCopy,
                                         contentDescription = strings.copyLinkAction,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
                         }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            FilledTonalButton(
+                            Button(
                                 onClick = onOpenPlayStore,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                ),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1.2f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_open_play_store_button"),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(13.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -827,6 +718,7 @@ fun SettingsScreen(
                                 Text(
                                     text = strings.settingsPlayStoreOpenAction,
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -838,7 +730,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_share_play_store_button"),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(13.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Share,
@@ -853,52 +745,6 @@ fun SettingsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            // GitHub Releases Update Card
-            item {
-                Card(
-                    onClick = onCheckUpdates,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("check_updates_card"),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = cardBg),
-                    border = BorderStroke(1.dp, cardBorder)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SystemUpdate,
-                            contentDescription = strings.updateCheckAction,
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.updateCheckAction,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            val detail = when {
-                                isCheckingUpdate -> strings.updateChecking
-                                updateStatusMsg == "up_to_date" -> "${strings.updateUpToDate} (v${BuildConfig.VERSION_NAME})"
-                                !updateStatusMsg.isNullOrBlank() -> updateStatusMsg
-                                else -> "v${BuildConfig.VERSION_NAME} • Gol-pesar/PVPN"
-                            }
-                            Text(
-                                text = detail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -918,12 +764,12 @@ internal fun detectDeviceLanIpv4(): String? = runCatching {
         val addrs = iface.inetAddresses
         while (addrs.hasMoreElements()) {
             val addr = addrs.nextElement()
-            if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                val ip = addr.hostAddress ?: continue
-                if (name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("eth")) {
-                    return ip
+            if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                val host = addr.hostAddress ?: continue
+                if (name.startsWith("wlan") || name.startsWith("ap") || name.startsWith("swlan")) {
+                    return host
                 }
-                candidates.add(ip)
+                candidates += host
             }
         }
     }

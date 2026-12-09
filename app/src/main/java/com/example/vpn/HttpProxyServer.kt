@@ -14,10 +14,12 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -306,6 +308,8 @@ class HttpProxyServer(
     private var executor: ExecutorService? = null
     private val running = AtomicBoolean(false)
     private val threadCounter = AtomicInteger(1)
+    private val activeClients = ConcurrentHashMap.newKeySet<Socket>()
+    private val activeChannels = ConcurrentHashMap.newKeySet<ProxyTunnelChannel>()
 
     val bindHost: String
         get() = if (allowLan) "0.0.0.0" else "127.0.0.1"
@@ -363,13 +367,13 @@ class HttpProxyServer(
                     continue
                 }
                 if (!running.get()) {
-                    runCatching { client.close() }
+                    abortSocket(client)
                     break
                 }
                 runCatching {
                     pool.execute { handleClient(client, pool) }
                 }.onFailure {
-                    runCatching { client.close() }
+                    abortSocket(client)
                 }
             }
         }, "palang-http-accept").apply {
@@ -379,16 +383,44 @@ class HttpProxyServer(
     }
 
     fun stop() {
-        if (!running.compareAndSet(true, false)) return
-        runCatching { serverSocket?.close() }
+        running.set(false)
+        val ss = serverSocket
         serverSocket = null
-        acceptThread?.interrupt()
+        runCatching { ss?.close() }
+
+        val channelsSnapshot = activeChannels.toList()
+        activeChannels.clear()
+        channelsSnapshot.forEach { ch -> runCatching { ch.close() } }
+
+        val clientsSnapshot = activeClients.toList()
+        activeClients.clear()
+        clientsSnapshot.forEach { sock -> abortSocket(sock) }
+
+        val t = acceptThread
         acceptThread = null
-        executor?.shutdownNow()
+        t?.interrupt()
+        if (t != null && t !== Thread.currentThread()) {
+            runCatching { t.join(250L) }
+        }
+
+        val pool = executor
         executor = null
+        pool?.shutdownNow()
+        runCatching { pool?.awaitTermination(200L, TimeUnit.MILLISECONDS) }
+    }
+
+    private fun abortSocket(socket: Socket) {
+        runCatching { socket.setSoLinger(true, 0) }
+        runCatching { socket.close() }
     }
 
     private fun handleClient(socket: Socket, pool: ExecutorService) {
+        activeClients.add(socket)
+        if (!running.get()) {
+            activeClients.remove(socket)
+            abortSocket(socket)
+            return
+        }
         var channel: ProxyTunnelChannel? = null
         try {
             socket.tcpNoDelay = true
@@ -398,6 +430,7 @@ class HttpProxyServer(
             val rawOut = BufferedOutputStream(socket.getOutputStream(), LOCAL_BUF_BYTES)
 
             val requestLine = readHttpLine(rawIn, MAX_HEADER_BYTES) ?: return
+            if (!running.get()) return
             var totalRead = requestLine.length
             val headerLines = ArrayList<String>(16)
             while (headerLines.size < MAX_HEADER_LINES && totalRead < MAX_HEADER_BYTES) {
@@ -421,6 +454,11 @@ class HttpProxyServer(
                 return
             }
             channel = activeChannel
+            activeChannels.add(activeChannel)
+            if (!running.get()) {
+                activeChannel.close()
+                return
+            }
 
             if (parsed.isConnect) {
                 rawOut.write("HTTP/1.1 200 Connection Established\r\nProxy-Agent: PalaNG\r\n\r\n".toByteArray(Charsets.US_ASCII))
@@ -478,8 +516,16 @@ class HttpProxyServer(
             upFuture.cancel(true)
         } catch (_: Exception) {
         } finally {
-            channel?.close()
-            runCatching { socket.close() }
+            channel?.let {
+                activeChannels.remove(it)
+                runCatching { it.close() }
+            }
+            activeClients.remove(socket)
+            if (!running.get()) {
+                abortSocket(socket)
+            } else {
+                runCatching { socket.close() }
+            }
         }
     }
 

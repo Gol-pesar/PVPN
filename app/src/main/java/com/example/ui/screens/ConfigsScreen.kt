@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,8 +44,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -67,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +80,12 @@ import com.example.model.ConfigLatencyState
 import com.example.model.SubscriptionGroup
 import com.example.model.VpnProfile
 import com.example.ui.components.Amir2ProxyPickerDialog
+import com.example.ui.components.PalangActionTile
+import com.example.ui.components.PalangHairlineDivider
+import com.example.ui.components.PalangIconBadge
+import com.example.ui.components.PalangPanel
+import com.example.ui.components.PalangSectionHeader
+import com.example.ui.components.PalangStatusPill
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.StatusConnectedDark
@@ -129,14 +135,6 @@ fun ConfigsScreen(
     var editingSub by remember { mutableStateOf<SubscriptionGroup?>(null) }
     var deletingSub by remember { mutableStateOf<SubscriptionGroup?>(null) }
 
-    val cardBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-    }
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.40f else 0.48f)
-
-    // Ensure selected filter still exists
     LaunchedEffect(subscriptions, selectedSubscriptionFilter) {
         if (selectedSubscriptionFilter != SUB_FILTER_ALL &&
             selectedSubscriptionFilter != SUB_FILTER_MANUAL &&
@@ -173,230 +171,268 @@ fun ConfigsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 600.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 20.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 24.dp)
         ) {
-            // Header + Compact Action Row
+            // 1. Editorial Command Header + Test All Action
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = strings.configsTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (filteredProfiles.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = { onTestAllLatencies(filteredProfiles) },
-                            enabled = !isTestingAllLatencies && !isFindingFastest,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .testTag("test_all_real_delay_button"),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            if (isTestingAllLatencies) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(5.dp))
-                                Text(strings.testingDelay, style = MaterialTheme.typography.labelSmall)
-                            } else {
-                                Icon(Icons.Filled.Speed, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(strings.testRealDelayAction, style = MaterialTheme.typography.labelSmall)
+                PalangSectionHeader(
+                    index = "${profiles.size}".padStart(2, '0'),
+                    title = strings.configsTitle,
+                    isDark = isDark,
+                    trailing = if (filteredProfiles.isNotEmpty()) {
+                        {
+                            Surface(
+                                onClick = { onTestAllLatencies(filteredProfiles) },
+                                enabled = !isTestingAllLatencies && !isFindingFastest,
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .heightIn(min = 38.dp)
+                                    .testTag("test_all_real_delay_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (isTestingAllLatencies) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                        Text(
+                                            text = strings.testingDelay,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Filled.Speed,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = strings.testRealDelayAction,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-                }
+                    } else null
+                )
             }
 
-            // Compact 3-button import/add strip
+            // 2. Architectural 3-Tile Quick-Import Bar
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
+                    PalangActionTile(
+                        icon = Icons.Filled.Add,
+                        label = strings.addManualAction,
+                        accent = MaterialTheme.colorScheme.secondary,
+                        isDark = isDark,
+                        highlighted = true,
                         onClick = { showCreateDialog = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .testTag("add_manual_config_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = strings.addManualAction,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    FilledTonalButton(
+                            .testTag("add_manual_config_button")
+                    )
+                    PalangActionTile(
+                        icon = Icons.Filled.ContentPaste,
+                        label = strings.importClipboardAction,
+                        accent = MaterialTheme.colorScheme.onSurface,
+                        isDark = isDark,
                         onClick = { onImportClipboard(targetSubIdForNewConfig) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp)
-                            .testTag("import_clipboard_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = strings.importClipboardAction,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    OutlinedButton(
+                            .testTag("import_clipboard_button")
+                    )
+                    PalangActionTile(
+                        icon = Icons.Filled.QrCodeScanner,
+                        label = strings.shareQrAction,
+                        accent = MaterialTheme.colorScheme.onSurface,
+                        isDark = isDark,
                         onClick = { onOpenQrScanner(targetSubIdForNewConfig) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .weight(0.85f)
-                            .heightIn(min = 44.dp)
-                            .testTag("scan_qr_button"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Filled.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = strings.shareQrAction,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1
-                        )
-                    }
+                            .weight(0.92f)
+                            .testTag("scan_qr_button")
+                    )
                 }
             }
 
-            // Smart Tools Strip: Connect to Fastest + Clean IP Scanner + Remove Dead Configs
+            // 3. Smart Speed & Clean IP Strip
             if (filteredProfiles.isNotEmpty()) {
                 val failedCount = filteredProfiles.count { configLatencies[it.id] is ConfigLatencyState.Failed }
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    PalangPanel(
+                        isDark = isDark,
+                        contentPadding = PaddingValues(8.dp),
+                        shape = RoundedCornerShape(18.dp)
                     ) {
-                        FilledTonalButton(
-                            onClick = { onConnectFastest(filteredProfiles) },
-                            enabled = !isFindingFastest && !isTestingAllLatencies,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .testTag("connect_fastest_button"),
-                            shape = RoundedCornerShape(11.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (isFindingFastest) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = strings.findingFastestLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            } else {
-                                Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = strings.connectFastestAction,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = onOpenCleanIpScanner,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 40.dp)
-                                .testTag("configs_clean_ip_scanner_button"),
-                            shape = RoundedCornerShape(11.dp)
-                        ) {
-                            Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = strings.cleanIpScannerAction,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (failedCount > 0) {
-                            OutlinedButton(
-                                onClick = { onRemoveFailedConfigs(filteredProfiles.map { it.id }.toSet()) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
+                            Surface(
+                                onClick = { onConnectFastest(filteredProfiles) },
+                                enabled = !isFindingFastest && !isTestingAllLatencies,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .testTag("remove_failed_configs_button"),
-                                shape = RoundedCornerShape(11.dp)
+                                    .weight(1.05f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("connect_fastest_button")
                             ) {
-                                Icon(
-                                    Icons.Filled.DeleteSweep,
-                                    contentDescription = strings.removeDeadConfigsAction,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(3.dp))
-                                Text(
-                                    text = "$failedCount",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.error
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    if (isFindingFastest) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onSecondary
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.findingFastestLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    } else {
+                                        Icon(
+                                            Icons.Filled.Bolt,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = strings.connectFastestAction,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                onClick = onOpenCleanIpScanner,
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
+                                    .testTag("configs_clean_ip_scanner_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Radar,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = strings.cleanIpScannerAction,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            if (failedCount > 0) {
+                                Surface(
+                                    onClick = { onRemoveFailedConfigs(filteredProfiles.map { it.id }.toSet()) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .testTag("remove_failed_configs_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.DeleteSweep,
+                                            contentDescription = strings.removeDeadConfigsAction,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "$failedCount",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Subscription / Category Horizontal Bar
+            // 4. Sculpted Subscription / Folder Pill Strip
             item {
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("subscription_chip_bar"),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     item(key = SUB_FILTER_ALL) {
-                        FilterChip(
+                        FolderPillTab(
+                            label = strings.subAllLabel,
+                            count = profiles.size,
                             selected = selectedSubscriptionFilter == SUB_FILTER_ALL,
+                            isDark = isDark,
+                            showFolderIcon = false,
                             onClick = { onSelectSubscriptionFilter(SUB_FILTER_ALL) },
-                            label = {
-                                Text(
-                                    text = "${strings.subAllLabel} (${profiles.size})",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            },
                             modifier = Modifier.testTag("sub_chip_all")
                         )
                     }
 
                     if (uncategorizedCount > 0 || subscriptions.isNotEmpty()) {
                         item(key = SUB_FILTER_MANUAL) {
-                            FilterChip(
+                            FolderPillTab(
+                                label = strings.subUncategorizedLabel,
+                                count = uncategorizedCount,
                                 selected = selectedSubscriptionFilter == SUB_FILTER_MANUAL,
+                                isDark = isDark,
+                                showFolderIcon = false,
                                 onClick = { onSelectSubscriptionFilter(SUB_FILTER_MANUAL) },
-                                label = {
-                                    Text(
-                                        text = "${strings.subUncategorizedLabel} ($uncategorizedCount)",
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
                                 modifier = Modifier.testTag("sub_chip_manual")
                             )
                         }
@@ -404,71 +440,71 @@ fun ConfigsScreen(
 
                     items(subscriptions, key = { it.id }) { sub ->
                         val count = profiles.count { it.subscriptionId == sub.id }
-                        FilterChip(
+                        FolderPillTab(
+                            label = sub.name,
+                            count = count,
                             selected = selectedSubscriptionFilter == sub.id,
+                            isDark = isDark,
+                            showFolderIcon = true,
                             onClick = { onSelectSubscriptionFilter(sub.id) },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.Folder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = "${sub.name} ($count)",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
                             modifier = Modifier.testTag("sub_chip_${sub.id}")
                         )
                     }
 
                     item(key = "add_sub_chip") {
-                        FilledTonalButton(
+                        Surface(
                             onClick = { showCreateSubDialog = true },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                            border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
                             modifier = Modifier
-                                .heightIn(min = 34.dp)
-                                .testTag("add_subscription_button"),
-                            shape = RoundedCornerShape(10.dp)
+                                .heightIn(min = 38.dp)
+                                .testTag("add_subscription_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CreateNewFolder,
-                                contentDescription = strings.subNewAction,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.subNewAction, style = MaterialTheme.typography.labelSmall)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CreateNewFolder,
+                                    contentDescription = strings.subNewAction,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = strings.subNewAction,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Active Subscription Management Bar (only when a specific Subscription is selected)
+            // 5. Active Subscription Control Bar
             if (activeSub != null) {
                 item(key = "sub_manage_${activeSub.id}") {
                     val isUpdating = updatingSubscriptionId == activeSub.id
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth()
+                    PalangPanel(
+                        isDark = isDark,
+                        shape = RoundedCornerShape(16.dp),
+                        accentRailColor = MaterialTheme.colorScheme.secondary,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = activeSub.name,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -497,6 +533,7 @@ fun ConfigsScreen(
                                             Icon(
                                                 Icons.Filled.Refresh,
                                                 contentDescription = strings.subUpdateAction,
+                                                tint = MaterialTheme.colorScheme.secondary,
                                                 modifier = Modifier.size(19.dp)
                                             )
                                         }
@@ -529,19 +566,14 @@ fun ConfigsScreen(
                 }
             }
 
-            // Slim Config Items
+            // 6. Boarding-Pass / Blade Server List
             if (filteredProfiles.isEmpty()) {
                 item {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = cardBg),
-                        border = BorderStroke(1.dp, cardBorder)
+                    PalangPanel(
+                        isDark = isDark,
+                        contentPadding = PaddingValues(20.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(18.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(
                                 text = if (profiles.isEmpty()) strings.noConfigTitle else strings.subEmptyCategory,
                                 style = MaterialTheme.typography.titleSmall,
@@ -572,8 +604,6 @@ fun ConfigsScreen(
                         isSelected = isSelected,
                         latencyState = latencyState,
                         strings = strings,
-                        cardBg = cardBg,
-                        cardBorder = cardBorder,
                         onSelect = { onSelectProfile(profile.id) },
                         onTestLatency = { onTestConfigLatency(profile) },
                         onCopy = { onCopyProfileUri(profile) },
@@ -680,6 +710,76 @@ fun ConfigsScreen(
 }
 
 @Composable
+private fun FolderPillTab(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    isDark: Boolean,
+    showFolderIcon: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = when {
+        selected -> MaterialTheme.colorScheme.secondary
+        isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val fg = if (selected) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurface
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.secondary
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.45f else 0.55f)
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier.heightIn(min = 38.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (showFolderIcon) {
+                Icon(
+                    imageVector = Icons.Filled.Folder,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Surface(
+                shape = CircleShape,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.22f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
+            ) {
+                Text(
+                    text = "$count",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) fg else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SlimProfileCard(
     isDark: Boolean,
     profile: VpnProfile,
@@ -687,8 +787,6 @@ private fun SlimProfileCard(
     isSelected: Boolean,
     latencyState: ConfigLatencyState,
     strings: AppStrings,
-    cardBg: androidx.compose.ui.graphics.Color,
-    cardBorder: androidx.compose.ui.graphics.Color,
     onSelect: () -> Unit,
     onTestLatency: () -> Unit,
     onCopy: () -> Unit,
@@ -696,46 +794,24 @@ private fun SlimProfileCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val titleColor = if (isSelected) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val subColor = if (isSelected) {
-        MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.80f)
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val activeAccent = MaterialTheme.colorScheme.secondary
 
-    Card(
+    PalangPanel(
+        isDark = isDark,
+        shape = RoundedCornerShape(18.dp),
+        accentBorder = if (isSelected) activeAccent else null,
+        accentRailColor = if (isSelected) activeAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+        containerColor = if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.32f else 0.45f)
+        } else {
+            null
+        },
+        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 11.dp),
         onClick = onSelect,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("profile_card_${profile.id}"),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.96f)
-            } else {
-                cardBg
-            }
-        ),
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
-            } else {
-                cardBorder
-            }
-        )
+        modifier = Modifier.testTag("profile_card_${profile.id}")
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            // Row 1: Active mark + Name + Protocol tag + Delay pill
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Row 1: Active Badge + Name + Protocol Tag + Latency Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -743,40 +819,32 @@ private fun SlimProfileCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     if (isSelected) {
                         Icon(
                             Icons.Filled.CheckCircle,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
+                            tint = activeAccent,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Text(
                         text = profile.name,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = titleColor,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.24f else 0.16f)
-                    ) {
-                        Text(
-                            text = profile.protocol.displayName,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = MonoFont,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = if (isSelected) titleColor else MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                        )
-                    }
+                    PalangStatusPill(
+                        text = profile.protocol.displayName,
+                        accent = activeAccent,
+                        isDark = isDark,
+                        mono = true
+                    )
                 }
 
                 Spacer(Modifier.width(6.dp))
@@ -790,13 +858,13 @@ private fun SlimProfileCard(
                 )
             }
 
-            // Row 2: Compact host/category info + compact action icons
+            // Row 2: Monospace Endpoint Strip + Optional Folder Tag
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         val proxySuffix = if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
                             " • ${profile.proxyIp}"
@@ -806,7 +874,7 @@ private fun SlimProfileCard(
                         Text(
                             text = "${profile.workerHost}$proxySuffix",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                            color = subColor,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -815,61 +883,79 @@ private fun SlimProfileCard(
                         Text(
                             text = subscriptionName,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = activeAccent,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
+            }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onCopy,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.ContentCopy,
-                            contentDescription = strings.copyLinkAction,
-                            tint = titleColor,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onQr,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.QrCode2,
-                            contentDescription = strings.shareQrAction,
-                            tint = titleColor,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Edit,
-                            contentDescription = strings.editAction,
-                            tint = titleColor,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = strings.deleteAction,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
+            PalangHairlineDivider(isDark = isDark)
+
+            // Row 3: Recessed Action Bar (Copy / QR / Edit / Delete)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ProfileActionChip(
+                        icon = Icons.Filled.ContentCopy,
+                        contentDescription = strings.copyLinkAction,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = onCopy
+                    )
+                    ProfileActionChip(
+                        icon = Icons.Filled.QrCode2,
+                        contentDescription = strings.shareQrAction,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = onQr
+                    )
+                    ProfileActionChip(
+                        icon = Icons.Filled.Edit,
+                        contentDescription = strings.editAction,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        onClick = onEdit
+                    )
                 }
+
+                ProfileActionChip(
+                    icon = Icons.Filled.Delete,
+                    contentDescription = strings.deleteAction,
+                    tint = MaterialTheme.colorScheme.error,
+                    onClick = onDelete
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun ProfileActionChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f))
+            .clickable(onClick = onClick)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = Modifier.size(17.dp)
+        )
     }
 }
 

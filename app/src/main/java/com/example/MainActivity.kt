@@ -254,6 +254,7 @@ private fun PalangApp(
         val allowLan = settings.allowLan
         uiScope.launch {
             val check = withContext(Dispatchers.IO) {
+                WorkerVpnService.awaitTeardownIfBusy()
                 LocalPortChecker.checkPorts(
                     socksPort = socksPort,
                     httpPort = httpPort,
@@ -393,6 +394,10 @@ private fun PalangApp(
 
     val onToggleConnect: () -> Unit = {
         if (vpnState is VpnState.Connected || vpnState is VpnState.Connecting) {
+            // Immediately abort active proxy sockets & tunnels so ports are released without delay.
+            uiScope.launch(Dispatchers.IO) {
+                WorkerVpnService.forceStopActiveInstance()
+            }
             runCatching {
                 context.startService(WorkerVpnService.createDisconnectIntent(context))
             }
@@ -701,6 +706,7 @@ private fun PalangApp(
                                     onSaveLocalPorts = { newSocks, newHttp ->
                                         uiScope.launch {
                                             val check = withContext(Dispatchers.IO) {
+                                                WorkerVpnService.awaitTeardownIfBusy()
                                                 LocalPortChecker.checkPorts(
                                                     socksPort = newSocks,
                                                     httpPort = newHttp,

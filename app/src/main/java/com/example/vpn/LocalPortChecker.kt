@@ -58,8 +58,10 @@ object LocalPortChecker {
     private fun canBind(host: String, port: Int): Boolean {
         return try {
             ServerSocket().use { ss ->
-                // Explicitly disable SO_REUSEADDR so occupied ports on Linux/Android are detected reliably.
-                ss.reuseAddress = false
+                // Match Socks5ProxyServer/HttpProxyServer (SO_REUSEADDR=true) so closed TIME_WAIT
+                // sockets left after VPN disconnect do NOT falsely report the port as busy, while
+                // any actively LISTENING socket on Linux/Android still fails bind() reliably.
+                ss.reuseAddress = true
                 ss.bind(InetSocketAddress(InetAddress.getByName(host), port), 1)
             }
             true

@@ -3,38 +3,38 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 import com.example.model.AppColorTheme
 
-// Obsidian Stealth & Architectural Titanium neutral hierarchy
-val LightBg = Color(0xFFECEFF4)
-val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceCard = Color(0xFFF6F8FB)
-val LightSurfaceHigh = Color(0xFFE4E9F1)
-val LightPrimary = Color(0xFF10151F)
+// Architectural Carbon & Warm Alabaster Porcelain neutral hierarchy
+val LightBg = Color(0xFFF0F2F7)                 // Crisp architectural alabaster
+val LightSurface = Color(0xFFFFFFFF)            // Pure porcelain
+val LightSurfaceCard = Color(0xFFF7F9FC)        // Sculpted light card
+val LightSurfaceHigh = Color(0xFFE6ECF4)        // Recessed pill & segmented track
+val LightPrimary = Color(0xFF0E141E)
 val LightOnPrimary = Color(0xFFFFFFFF)
-val LightTextPrimary = Color(0xFF0C111B)      // Deep obsidian ink (>15:1 on white)
-val LightTextSecondary = Color(0xFF4C596E)    // Precision slate (>7:1 on white)
-val LightOutline = Color(0xFFCFD8E5)
+val LightTextPrimary = Color(0xFF0B101A)        // High-contrast ink (>15:1 on white)
+val LightTextSecondary = Color(0xFF4B596F)      // Precision slate (>7:1 on white)
+val LightOutline = Color(0xFFCDD7E5)
 
-val DarkBg = Color(0xFF07090E)                // True obsidian carbon
-val DarkSurface = Color(0xFF0F141D)           // Recessed console panel
-val DarkSurfaceCard = Color(0xFF141B27)       // Raised bento surface
-val DarkSurfaceHigh = Color(0xFF1C2535)       // Tactile pill & control surface
-val DarkPrimary = Color(0xFFF0F4FA)
-val DarkOnPrimary = Color(0xFF0A0E15)
-val DarkTextPrimary = Color(0xFFF3F6FB)       // Crisp luminous white (>15:1 on obsidian)
-val DarkTextSecondary = Color(0xFF98A8BE)     // Composed instrument silver (>7.8:1)
-val DarkOutline = Color(0xFF242F42)
+val DarkBg = Color(0xFF06080D)                  // Deep obsidian void
+val DarkSurface = Color(0xFF0D121B)             // Recessed instrument chassis
+val DarkSurfaceCard = Color(0xFF131A27)         // Raised carbon panel
+val DarkSurfaceHigh = Color(0xFF1B2435)         // Tactile alloy capsule
+val DarkPrimary = Color(0xFFF2F6FC)
+val DarkOnPrimary = Color(0xFF080C12)
+val DarkTextPrimary = Color(0xFFF4F7FC)         // Crisp luminous white (>15:1)
+val DarkTextSecondary = Color(0xFF94A5BC)       // Brushed titanium silver (>7.6:1)
+val DarkOutline = Color(0xFF232F44)
 
-// Subtle atmospheric dot-grid & watermark tints
-val LeopardSpotLight = Color(0xFF8C9BB0)
-val LeopardSpotDark = Color(0xFF5A6B82)
+// Subtle atmospheric backdrop accents
+val LeopardSpotLight = Color(0xFF8B9AB0)
+val LeopardSpotDark = Color(0xFF566882)
 
-// Semantic status accents (tuned for horology / instrument legibility)
-val StatusConnectedLight = Color(0xFF0E7C47)
-val StatusConnectedDark = Color(0xFF2ED092)
-val StatusConnectingLight = Color(0xFFB4690E)
-val StatusConnectingDark = Color(0xFFE9AF42)
-val StatusErrorLight = Color(0xFFBA2530)
-val StatusErrorDark = Color(0xFFEB6F78)
+// Semantic telemetry status accents
+val StatusConnectedLight = Color(0xFF0D7D47)
+val StatusConnectedDark = Color(0xFF2AD494)
+val StatusConnectingLight = Color(0xFFB56A0D)
+val StatusConnectingDark = Color(0xFFF0B446)
+val StatusErrorLight = Color(0xFFBC2430)
+val StatusErrorDark = Color(0xFFEF6C76)
 
 data class AccentPalette(
     val lightPrimary: Color,
@@ -56,91 +56,91 @@ data class AccentPalette(
 fun accentPaletteFor(theme: AppColorTheme): AccentPalette = when (theme) {
     // 1. Brushed Champagne Gold (signature dignified PalaNG metallic amber)
     AppColorTheme.PUMPKIN -> AccentPalette(
-        lightPrimary = Color(0xFF10151F),
+        lightPrimary = Color(0xFF0E141E),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFFA36110),
+        lightSecondary = Color(0xFFAA630E),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFFAF0DC),
-        lightOnSecondaryContainer = Color(0xFF3E2304),
-        darkPrimary = Color(0xFFF0F4FA),
-        darkOnPrimary = Color(0xFF0A0E15),
-        darkSecondary = Color(0xFFDDA348),
-        darkOnSecondary = Color(0xFF1B1204),
-        darkSecondaryContainer = Color(0xFF2A2012),
-        darkOnSecondaryContainer = Color(0xFFF3D9A8),
-        previewSwatchLight = Color(0xFFB56E18),
-        previewSwatchDark = Color(0xFFDDA348)
+        lightSecondaryContainer = Color(0xFFFBF0DA),
+        lightOnSecondaryContainer = Color(0xFF422403),
+        darkPrimary = Color(0xFFF2F6FC),
+        darkOnPrimary = Color(0xFF080C12),
+        darkSecondary = Color(0xFFE5AA4B),
+        darkOnSecondary = Color(0xFF1A1103),
+        darkSecondaryContainer = Color(0xFF2B2010),
+        darkOnSecondaryContainer = Color(0xFFF6DDB0),
+        previewSwatchLight = Color(0xFFB86E14),
+        previewSwatchDark = Color(0xFFE5AA4B)
     )
 
     // 2. Deep Forest Emerald (obsidian & tailored jade)
     AppColorTheme.EMERALD -> AccentPalette(
-        lightPrimary = Color(0xFF0D211A),
+        lightPrimary = Color(0xFF0B2119),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFF0D7557),
+        lightSecondary = Color(0xFF0B7858),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFDDF5EC),
-        lightOnSecondaryContainer = Color(0xFF083A2B),
-        darkPrimary = Color(0xFFEAF5F0),
-        darkOnPrimary = Color(0xFF071812),
-        darkSecondary = Color(0xFF36BE8E),
+        lightSecondaryContainer = Color(0xFFDDF6ED),
+        lightOnSecondaryContainer = Color(0xFF073B2B),
+        darkPrimary = Color(0xFFEAF6F1),
+        darkOnPrimary = Color(0xFF061812),
+        darkSecondary = Color(0xFF34C794),
         darkOnSecondary = Color(0xFF04261B),
-        darkSecondaryContainer = Color(0xFF0F2D23),
-        darkOnSecondaryContainer = Color(0xFFA9E6CF),
-        previewSwatchLight = Color(0xFF0D7557),
-        previewSwatchDark = Color(0xFF36BE8E)
+        darkSecondaryContainer = Color(0xFF0E2E23),
+        darkOnSecondaryContainer = Color(0xFFA9EAD2),
+        previewSwatchLight = Color(0xFF0B7858),
+        previewSwatchDark = Color(0xFF34C794)
     )
 
     // 3. Executive Slate Cobalt (midnight navy & brushed sapphire)
     AppColorTheme.COBALT -> AccentPalette(
-        lightPrimary = Color(0xFF0F1B33),
+        lightPrimary = Color(0xFF0E1B33),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFF2152B8),
+        lightSecondary = Color(0xFF1F53BD),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFE2EBFC),
-        lightOnSecondaryContainer = Color(0xFF132D66),
-        darkPrimary = Color(0xFFECF1FA),
-        darkOnPrimary = Color(0xFF0A1222),
-        darkSecondary = Color(0xFF6B9FF5),
-        darkOnSecondary = Color(0xFF0B1C38),
-        darkSecondaryContainer = Color(0xFF132647),
-        darkOnSecondaryContainer = Color(0xFFC4D8FB),
-        previewSwatchLight = Color(0xFF2152B8),
-        previewSwatchDark = Color(0xFF6B9FF5)
+        lightSecondaryContainer = Color(0xFFE1EBFE),
+        lightOnSecondaryContainer = Color(0xFF122D68),
+        darkPrimary = Color(0xFFEDF2FB),
+        darkOnPrimary = Color(0xFF091222),
+        darkSecondary = Color(0xFF6BA2FA),
+        darkOnSecondary = Color(0xFF0A1C3A),
+        darkSecondaryContainer = Color(0xFF12264A),
+        darkOnSecondaryContainer = Color(0xFFC5DAFD),
+        previewSwatchLight = Color(0xFF1F53BD),
+        previewSwatchDark = Color(0xFF6BA2FA)
     )
 
     // 4. Burgundy Crimson (tailored ruby & dark graphite)
     AppColorTheme.CRIMSON -> AccentPalette(
-        lightPrimary = Color(0xFF221217),
+        lightPrimary = Color(0xFF231117),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFFA81D3F),
+        lightSecondary = Color(0xFFAD1C40),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFFBE6EB),
-        lightOnSecondaryContainer = Color(0xFF4B0C1D),
+        lightSecondaryContainer = Color(0xFFFCE5EB),
+        lightOnSecondaryContainer = Color(0xFF4D0B1D),
         darkPrimary = Color(0xFFF8EDF0),
-        darkOnPrimary = Color(0xFF1E0B10),
-        darkSecondary = Color(0xFFE26E82),
-        darkOnSecondary = Color(0xFF330913),
-        darkSecondaryContainer = Color(0xFF36131E),
-        darkOnSecondaryContainer = Color(0xFFF6C8D1),
-        previewSwatchLight = Color(0xFFA81D3F),
-        previewSwatchDark = Color(0xFFE26E82)
+        darkOnPrimary = Color(0xFF1E0A10),
+        darkSecondary = Color(0xFFE86E84),
+        darkOnSecondary = Color(0xFF340813),
+        darkSecondaryContainer = Color(0xFF38121E),
+        darkOnSecondaryContainer = Color(0xFFF7CAD3),
+        previewSwatchLight = Color(0xFFAD1C40),
+        previewSwatchDark = Color(0xFFE86E84)
     )
 
     // 5. Royal Amethyst (muted plum-violet & carbon)
     AppColorTheme.AMETHYST -> AccentPalette(
-        lightPrimary = Color(0xFF191326),
+        lightPrimary = Color(0xFF191227),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFF6434B8),
+        lightSecondary = Color(0xFF6633BD),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFEEE8FB),
-        lightOnSecondaryContainer = Color(0xFF2B1359),
-        darkPrimary = Color(0xFFF1EDFA),
-        darkOnPrimary = Color(0xFF140C22),
-        darkSecondary = Color(0xFFA58AEB),
-        darkOnSecondary = Color(0xFF1D0E3D),
-        darkSecondaryContainer = Color(0xFF241744),
-        darkOnSecondaryContainer = Color(0xFFD9CDF8),
-        previewSwatchLight = Color(0xFF6434B8),
-        previewSwatchDark = Color(0xFFA58AEB)
+        lightSecondaryContainer = Color(0xFFEFE8FC),
+        lightOnSecondaryContainer = Color(0xFF2B125C),
+        darkPrimary = Color(0xFFF2EDFB),
+        darkOnPrimary = Color(0xFF140B23),
+        darkSecondary = Color(0xFFA98CF0),
+        darkOnSecondary = Color(0xFF1E0D40),
+        darkSecondaryContainer = Color(0xFF241647),
+        darkOnSecondaryContainer = Color(0xFFDBD0FA),
+        previewSwatchLight = Color(0xFF6633BD),
+        previewSwatchDark = Color(0xFFA98CF0)
     )
 }
