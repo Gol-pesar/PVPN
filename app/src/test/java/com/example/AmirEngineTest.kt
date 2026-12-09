@@ -1323,6 +1323,107 @@ class AmirEngineTest {
         assertEquals(mapOf("SECRET" to "8899"), patchedEnvOnly.envBindings)
     }
 
+    @Test
+    fun `amir4 protocol codec and cloudflareDeployer use dedicated worker and worker-only nat64`() {
+        assertEquals(com.example.model.AmirProtocolType.AMIR4, com.example.model.AmirProtocolType.fromId("amir4"))
+        assertEquals(com.example.model.AmirProtocolType.AMIR4, com.example.model.AmirProtocolType.fromId("amir-4"))
+        assertEquals(com.example.model.AmirProtocolType.AMIR4, com.example.model.AmirProtocolType.fromId("amir_4"))
+        assertTrue(com.example.model.AmirProtocolType.AMIR4.isV2Family)
+
+        val amir4Url = com.example.vpn.CloudflareDeployer.PRESET_URLS[com.example.vpn.DeployPreset.AMIR4]
+        assertEquals("https://github.com/Gol-pesar/AMIR4/blob/main/worker.js", amir4Url)
+        assertEquals(
+            "https://raw.githubusercontent.com/Gol-pesar/AMIR4/main/worker.js",
+            com.example.vpn.CloudflareDeployer.validateRemoteScriptUrl(amir4Url!!)
+        )
+        assertTrue(com.example.vpn.DeployPreset.AMIR4.usesAmir2Worker)
+        assertTrue(com.example.vpn.DeployPreset.AMIR4.supportsWorkerNat64)
+
+        val workerSrc = "const SECRET_DEFAULT = 'old';\nconst NAT64_PREFIX = '2a02:898:146:64::';\nexport default {};"
+        val authPatched = com.example.vpn.CloudflareDeployer.injectAuthWithBindings(
+            workerSrc,
+            com.example.vpn.DeployPreset.AMIR4,
+            "4444"
+        )
+        val natPatched = com.example.vpn.CloudflareDeployer.injectNat64Prefix(authPatched, "2602:fc59:b0:64::")
+        assertTrue(natPatched.code.contains("const SECRET_DEFAULT = '4444';"))
+        assertTrue(natPatched.code.contains("const NAT64_PREFIX = '2602:fc59:b0:64::';"))
+
+        val key = com.example.vpn.CloudflareDeployer.makeConfigKey(
+            preset = com.example.vpn.DeployPreset.AMIR4,
+            authValue = "4444",
+            host = "amir4-node.sub.workers.dev",
+            workerName = "amir4-node",
+            proxyIp = "140.82.34.205",
+            nat64Prefix = "2602:fc59:b0:64::"
+        )
+        assertEquals(
+            "amir4://4444?wss://amir4-node.sub.workers.dev/&&proxy=140.82.34.205#amir4-node%20Config",
+            key
+        )
+        assertFalse("NAT64 must remain worker-only in AMIR4 keys", key.contains("nat64="))
+
+        val decoded = AmirConfigCodec.decode(key).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR4, decoded.protocol)
+        assertEquals("4444", decoded.uuid)
+        assertEquals("amir4-node.sub.workers.dev", decoded.workerHost)
+        assertEquals("140.82.34.205", decoded.proxyIp)
+        assertEquals("", decoded.nat64Prefix)
+
+        val encoded = AmirConfigCodec.encode(decoded.copy(cleanIp = "172.67.70.244", useCleanIp = true))
+        assertTrue(encoded.startsWith("amir4://4444?"))
+        assertTrue(encoded.contains("172.67.70.244"))
+        assertTrue(encoded.contains("proxy=140.82.34.205"))
+
+        val batch = AmirConfigCodec.decodeMany("$key\n$encoded")
+        assertEquals(2, batch.size)
+        assertTrue(batch.all { it.protocol == com.example.model.AmirProtocolType.AMIR4 })
+    }
+
+    @Test
+    fun `localPortChecker detects occupied loopback ports suggests free replacements and skips ownBoundPorts`() {
+        assertFalse(com.example.vpn.LocalPortChecker.isValidPort(1023))
+        assertTrue(com.example.vpn.LocalPortChecker.isValidPort(1024))
+        assertTrue(com.example.vpn.LocalPortChecker.isValidPort(65535))
+        assertFalse(com.example.vpn.LocalPortChecker.isValidPort(65536))
+
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { occupied ->
+            val busyPort = occupied.localPort
+            assertFalse(com.example.vpn.LocalPortChecker.isPortAvailable(busyPort, allowLan = false))
+
+            val freeHttp = com.example.vpn.LocalPortChecker.findAvailablePort(
+                preferredStart = if (busyPort + 10 <= 65500) busyPort + 10 else 41000,
+                allowLan = false,
+                exclude = setOf(busyPort)
+            )
+            assertTrue(com.example.vpn.LocalPortChecker.isPortAvailable(freeHttp, allowLan = false))
+
+            val conflict = com.example.vpn.LocalPortChecker.checkPorts(
+                socksPort = busyPort,
+                httpPort = freeHttp,
+                allowLan = false,
+                ownBoundPorts = emptySet()
+            )
+            assertTrue("Expected PortCheckResult.Conflict", conflict is com.example.vpn.PortCheckResult.Conflict)
+            val c = conflict as com.example.vpn.PortCheckResult.Conflict
+            assertEquals(busyPort, c.busySocksPort)
+            assertEquals(null, c.busyHttpPort)
+            assertTrue(c.suggestedSocksPort != busyPort)
+            assertTrue(c.suggestedSocksPort != freeHttp)
+            assertTrue(com.example.vpn.LocalPortChecker.isPortAvailable(c.suggestedSocksPort, allowLan = false))
+            assertEquals(freeHttp, c.suggestedHttpPort)
+
+            // When busyPort belongs to our own active VPN service, checkPorts treats it as available.
+            val ownCheck = com.example.vpn.LocalPortChecker.checkPorts(
+                socksPort = busyPort,
+                httpPort = freeHttp,
+                allowLan = false,
+                ownBoundPorts = setOf(busyPort)
+            )
+            assertEquals(com.example.vpn.PortCheckResult.Available, ownCheck)
+        }
+    }
+
 }
 
 

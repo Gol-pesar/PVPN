@@ -124,4 +124,32 @@ class ExampleRobolectricTest {
     assertTrue(activity.window.decorView != null)
     controller.pause().stop().destroy()
   }
+
+  @Test
+  fun `backup encode and decode preserves custom local ports and AMIR4 protocol`() {
+    val amir4Profile = VpnProfile(
+      id = "p-amir4",
+      name = "AMIR4 Main",
+      uuid = "7890",
+      workerHost = "amir4.sub.workers.dev",
+      workerUrl = "wss://amir4.sub.workers.dev/",
+      cleanIp = "172.67.70.244",
+      useCleanIp = true,
+      protocol = AmirProtocolType.AMIR4,
+      proxyIp = "140.82.34.205"
+    )
+    val original = StoredSettings(
+      profiles = listOf(amir4Profile),
+      activeProfileId = amir4Profile.id,
+      localSocksPort = 41446,
+      localHttpPort = 41445
+    )
+    val json = VpnPrefsRepo.encodeBackup(original)
+    val restored = VpnPrefsRepo.decodeBackup(json).getOrThrow()
+    assertEquals(41446, restored.localSocksPort)
+    assertEquals(41445, restored.localHttpPort)
+    assertEquals(1, restored.profiles.size)
+    assertEquals(AmirProtocolType.AMIR4, restored.profiles[0].protocol)
+    assertEquals("7890", restored.profiles[0].uuid)
+  }
 }

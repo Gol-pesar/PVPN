@@ -77,6 +77,8 @@ fun SettingsScreen(
     strings: AppStrings,
     vpnState: VpnState,
     tunnelMode: TunnelMode,
+    localSocksPort: Int,
+    localHttpPort: Int,
     allowLan: Boolean,
     bypassIran: Boolean,
     autoReconnect: Boolean,
@@ -89,6 +91,8 @@ fun SettingsScreen(
     updateStatusMsg: String?,
     logsCount: Int,
     onSelectMode: (TunnelMode) -> Unit,
+    onSaveLocalPorts: (Int, Int) -> Unit,
+    onInvalidLocalPorts: () -> Unit,
     onToggleAllowLan: (Boolean) -> Unit,
     onToggleBypassIran: (Boolean) -> Unit,
     onToggleAutoReconnect: (Boolean) -> Unit,
@@ -106,10 +110,14 @@ fun SettingsScreen(
     onCopyPlayStoreLink: () -> Unit,
     onCopyText: (String) -> Unit
 ) {
-    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
-    val socksPort = activeProfile?.socksPort ?: VpnProfile.DEFAULT_SOCKS_PORT
-    val httpPort = VpnProfile.DEFAULT_HTTP_PORT
+    val cardBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+    } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    }
+    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.40f else 0.48f)
+    val socksPort = localSocksPort
+    val httpPort = localHttpPort
     val lanIp = remember(allowLan, vpnState) { detectDeviceLanIpv4() }
     val bindHostDisplay = if (allowLan) (lanIp ?: "0.0.0.0") else "127.0.0.1"
 
@@ -403,6 +411,19 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // Local Proxy Ports Customization Card (SOCKS5 & HTTP)
+            item {
+                LocalPortsSettingsCard(
+                    strings = strings,
+                    localSocksPort = localSocksPort,
+                    localHttpPort = localHttpPort,
+                    cardBg = cardBg,
+                    cardBorder = cardBorder,
+                    onSavePorts = onSaveLocalPorts,
+                    onInvalidPorts = onInvalidLocalPorts
+                )
             }
 
             // Psiphon-style Upstream Proxy Card (HTTP / SOCKS5)

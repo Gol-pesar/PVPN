@@ -15,10 +15,14 @@ enum class DeployPreset(val id: String) {
     AMIR1("AMIR1"),
     AMIR2("AMIR2"),
     AMIR2_1("AMIR2.1"),
+    AMIR4("AMIR4"),
     CUSTOM("CUSTOM");
 
     val usesAmir2Worker: Boolean
-        get() = this == AMIR2 || this == AMIR2_1
+        get() = this == AMIR2 || this == AMIR2_1 || this == AMIR4
+
+    val supportsWorkerNat64: Boolean
+        get() = this == AMIR2_1 || this == AMIR4
 }
 
 data class AzureRegion(
@@ -87,7 +91,8 @@ object CloudflareDeployer {
     val PRESET_URLS: Map<DeployPreset, String> = mapOf(
         DeployPreset.AMIR1 to "https://github.com/Gol-pesar/AmirProtocol/blob/main/worker.js",
         DeployPreset.AMIR2 to "https://github.com/Gol-pesar/AMIR2/blob/main/worker.js",
-        DeployPreset.AMIR2_1 to "https://github.com/Gol-pesar/AMIR2.1/blob/main/worker.js"
+        DeployPreset.AMIR2_1 to "https://github.com/Gol-pesar/AMIR2.1/blob/main/worker.js",
+        DeployPreset.AMIR4 to "https://github.com/Gol-pesar/AMIR4/blob/main/worker.js"
     )
 
     val AZURE_REGIONS: List<AzureRegion> = listOf(
@@ -473,7 +478,11 @@ object CloudflareDeployer {
         if (preset.usesAmir2Worker) {
             val ip = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
             val encodedTag = URLEncoder.encode("$workerName Config", "UTF-8").replace("+", "%20")
-            val scheme = if (preset == DeployPreset.AMIR2_1) "amir2.1://" else "amir2://"
+            val scheme = when (preset) {
+                DeployPreset.AMIR4 -> "amir4://"
+                DeployPreset.AMIR2_1 -> "amir2.1://"
+                else -> "amir2://"
+            }
             return "$scheme$authValue?wss://$host/&&proxy=$ip#$encodedTag"
         }
         return "amir://$authValue?wss://$host/&#$workerName"
@@ -578,7 +587,7 @@ object CloudflareDeployer {
             )
         }
 
-        val cleanNat64 = if (preset == DeployPreset.AMIR2_1) nat64Prefix.trim() else ""
+        val cleanNat64 = if (preset.supportsWorkerNat64) nat64Prefix.trim() else ""
         if (cleanNat64.isNotEmpty() && AmirProtocol.parseNat64Prefix96(cleanNat64) == null) {
             throw IllegalArgumentException(
                 if (isFa) "پیشوند NAT64 (/96) معتبر نیست." else "Invalid NAT64 (/96) prefix."
@@ -600,7 +609,7 @@ object CloudflareDeployer {
         onStage(DeployStage.FETCHING_SCRIPT)
         val rawScript = fetchTextScript(safeRawUrl, isFa)
         val authPatched = injectAuthWithBindings(rawScript, preset, resolvedAuth, isFa)
-        val patched = if (preset == DeployPreset.AMIR2_1 && cleanNat64.isNotEmpty()) {
+        val patched = if (preset.supportsWorkerNat64 && cleanNat64.isNotEmpty()) {
             injectNat64Prefix(authPatched, cleanNat64)
         } else {
             authPatched

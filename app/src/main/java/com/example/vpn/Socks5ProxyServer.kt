@@ -28,6 +28,7 @@ class Socks5ProxyServer(
     private val profile: VpnProfile,
     private val dialer: DirectAmirDialer,
     @Suppress("UNUSED_PARAMETER") private val scope: CoroutineScope,
+    val listenPort: Int = profile.socksPort,
     private val allowLan: Boolean = false,
     private val bypassIran: Boolean = false,
     private val socketProtector: (Socket) -> Boolean = { WorkerVpnService.protectSocket(it) }
@@ -47,7 +48,7 @@ class Socks5ProxyServer(
         get() = if (allowLan) "0.0.0.0" else "127.0.0.1"
 
     val listenEndpoint: String
-        get() = "$bindHost:${profile.socksPort}"
+        get() = "$bindHost:$listenPort"
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
@@ -56,7 +57,7 @@ class Socks5ProxyServer(
         })
         executor = pool
 
-        val bindAddr = InetSocketAddress(InetAddress.getByName(bindHost), profile.socksPort)
+        val bindAddr = InetSocketAddress(InetAddress.getByName(bindHost), listenPort)
         var boundSocket: ServerSocket? = null
         var lastBindErr: Exception? = null
         for (attempt in 0 until 10) {

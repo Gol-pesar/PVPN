@@ -32,6 +32,8 @@ data class StoredSettings(
     val subscriptions: List<SubscriptionGroup> = emptyList(),
     val activeProfileId: String = "",
     val tunnelMode: TunnelMode = TunnelMode.VPN_AND_SOCKS5,
+    val localSocksPort: Int = VpnProfile.DEFAULT_SOCKS_PORT,
+    val localHttpPort: Int = VpnProfile.DEFAULT_HTTP_PORT,
     val allowLan: Boolean = false,
     val bypassIran: Boolean = false,
     val autoReconnect: Boolean = true,
@@ -59,6 +61,8 @@ class VpnPrefsRepo(private val context: Context) {
         val SUBSCRIPTIONS_JSON = stringPreferencesKey("subscriptions_json")
         val ACTIVE_PROFILE_ID = stringPreferencesKey("active_profile_id")
         val TUNNEL_MODE = stringPreferencesKey("tunnel_mode")
+        val LOCAL_SOCKS_PORT = intPreferencesKey("local_socks_port")
+        val LOCAL_HTTP_PORT = intPreferencesKey("local_http_port")
         val ALLOW_LAN = booleanPreferencesKey("allow_lan")
         val BYPASS_IRAN = booleanPreferencesKey("bypass_iran")
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
@@ -309,6 +313,18 @@ class VpnPrefsRepo(private val context: Context) {
         }
     }
 
+    suspend fun setLocalPorts(socksPort: Int, httpPort: Int) {
+        val safeSocks = socksPort.coerceIn(1024, 65535)
+        var safeHttp = httpPort.coerceIn(1024, 65535)
+        if (safeHttp == safeSocks) {
+            safeHttp = if (safeSocks > 1024) safeSocks - 1 else safeSocks + 1
+        }
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.LOCAL_SOCKS_PORT] = safeSocks
+            prefs[Keys.LOCAL_HTTP_PORT] = safeHttp
+        }
+    }
+
     suspend fun setAllowLan(allowLan: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.ALLOW_LAN] = allowLan
@@ -345,6 +361,8 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.SUBSCRIPTIONS_JSON] = encodeSubscriptions(decoded.subscriptions)
             prefs[Keys.ACTIVE_PROFILE_ID] = decoded.activeProfileId
             prefs[Keys.TUNNEL_MODE] = decoded.tunnelMode.id
+            prefs[Keys.LOCAL_SOCKS_PORT] = decoded.localSocksPort.coerceIn(1024, 65535)
+            prefs[Keys.LOCAL_HTTP_PORT] = decoded.localHttpPort.coerceIn(1024, 65535)
             prefs[Keys.ALLOW_LAN] = decoded.allowLan
             prefs[Keys.BYPASS_IRAN] = decoded.bypassIran
             prefs[Keys.AUTO_RECONNECT] = decoded.autoReconnect
@@ -538,11 +556,20 @@ class VpnPrefsRepo(private val context: Context) {
             username = prefs[Keys.UPSTREAM_USERNAME].orEmpty(),
             password = prefs[Keys.UPSTREAM_PASSWORD].orEmpty()
         )
+        val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
+        val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
+        val safeHttp = if (rawHttp == rawSocks) {
+            if (rawSocks > 1024) rawSocks - 1 else rawSocks + 1
+        } else {
+            rawHttp
+        }
         return StoredSettings(
             profiles = profiles,
             subscriptions = subscriptions,
             activeProfileId = activeId,
             tunnelMode = TunnelMode.fromId(prefs[Keys.TUNNEL_MODE]),
+            localSocksPort = rawSocks,
+            localHttpPort = safeHttp,
             allowLan = prefs[Keys.ALLOW_LAN] ?: false,
             bypassIran = prefs[Keys.BYPASS_IRAN] ?: false,
             autoReconnect = prefs[Keys.AUTO_RECONNECT] ?: true,
@@ -566,6 +593,8 @@ class VpnPrefsRepo(private val context: Context) {
             root.put("exportedAtMs", System.currentTimeMillis())
             root.put("activeProfileId", settings.activeProfileId)
             root.put("tunnelMode", settings.tunnelMode.id)
+            root.put("localSocksPort", settings.localSocksPort)
+            root.put("localHttpPort", settings.localHttpPort)
             root.put("allowLan", settings.allowLan)
             root.put("bypassIran", settings.bypassIran)
             root.put("autoReconnect", settings.autoReconnect)
@@ -630,11 +659,20 @@ class VpnPrefsRepo(private val context: Context) {
                 username = upObj?.optString("username").orEmpty(),
                 password = upObj?.optString("password").orEmpty()
             )
+            val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
+            val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
+            val restoredHttp = if (rawRestoredHttp == restoredSocks) {
+                if (restoredSocks > 1024) restoredSocks - 1 else restoredSocks + 1
+            } else {
+                rawRestoredHttp
+            }
             StoredSettings(
                 profiles = profiles,
                 subscriptions = subscriptions,
                 activeProfileId = activeId,
                 tunnelMode = TunnelMode.fromId(root.optString("tunnelMode")),
+                localSocksPort = restoredSocks,
+                localHttpPort = restoredHttp,
                 allowLan = root.optBoolean("allowLan", false),
                 bypassIran = root.optBoolean("bypassIran", false),
                 autoReconnect = root.optBoolean("autoReconnect", true),

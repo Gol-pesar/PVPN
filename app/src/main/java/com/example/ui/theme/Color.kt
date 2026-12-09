@@ -3,38 +3,38 @@ package com.example.ui.theme
 import androidx.compose.ui.graphics.Color
 import com.example.model.AppColorTheme
 
-// High-contrast neutral bases tuned for ultra-crisp legibility in both Light and Dark modes
-val LightBg = Color(0xFFF2F4F7)
+// Obsidian Stealth & Architectural Titanium neutral hierarchy
+val LightBg = Color(0xFFECEFF4)
 val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceCard = Color(0xFFF7F9FC)
-val LightSurfaceHigh = Color(0xFFE9EDF4)
-val LightPrimary = Color(0xFF12161F)
+val LightSurfaceCard = Color(0xFFF6F8FB)
+val LightSurfaceHigh = Color(0xFFE4E9F1)
+val LightPrimary = Color(0xFF10151F)
 val LightOnPrimary = Color(0xFFFFFFFF)
-val LightTextPrimary = Color(0xFF0B0F17)      // Ultra-crisp ink (>16:1 on white)
-val LightTextSecondary = Color(0xFF3A4454)    // High-contrast slate (>9:1 on white)
-val LightOutline = Color(0xFFCBD4E1)
+val LightTextPrimary = Color(0xFF0C111B)      // Deep obsidian ink (>15:1 on white)
+val LightTextSecondary = Color(0xFF4C596E)    // Precision slate (>7:1 on white)
+val LightOutline = Color(0xFFCFD8E5)
 
-val DarkBg = Color(0xFF0A0D12)
-val DarkSurface = Color(0xFF131720)
-val DarkSurfaceCard = Color(0xFF191E29)
-val DarkSurfaceHigh = Color(0xFF232A38)
-val DarkPrimary = Color(0xFFEAF0F7)
-val DarkOnPrimary = Color(0xFF0C1017)
-val DarkTextPrimary = Color(0xFFF5F7FB)       // Luminous crisp text (>15:1 on dark surface)
-val DarkTextSecondary = Color(0xFFBAC7D9)     // High-clarity secondary text (>9.5:1 on dark surface)
-val DarkOutline = Color(0xFF313B4D)
+val DarkBg = Color(0xFF07090E)                // True obsidian carbon
+val DarkSurface = Color(0xFF0F141D)           // Recessed console panel
+val DarkSurfaceCard = Color(0xFF141B27)       // Raised bento surface
+val DarkSurfaceHigh = Color(0xFF1C2535)       // Tactile pill & control surface
+val DarkPrimary = Color(0xFFF0F4FA)
+val DarkOnPrimary = Color(0xFF0A0E15)
+val DarkTextPrimary = Color(0xFFF3F6FB)       // Crisp luminous white (>15:1 on obsidian)
+val DarkTextSecondary = Color(0xFF98A8BE)     // Composed instrument silver (>7.8:1)
+val DarkOutline = Color(0xFF242F42)
 
-// Subtle light-gray leopard spot tints (alpha-masked texture overlay)
-val LeopardSpotLight = Color(0xFF8C94A0)
-val LeopardSpotDark = Color(0xFF94A3B8)
+// Subtle atmospheric dot-grid & watermark tints
+val LeopardSpotLight = Color(0xFF8C9BB0)
+val LeopardSpotDark = Color(0xFF5A6B82)
 
-// Semantic status accents (high contrast on both light & dark)
-val StatusConnectedLight = Color(0xFF15803D)
-val StatusConnectedDark = Color(0xFF34D399)
-val StatusConnectingLight = Color(0xFFB45309)
-val StatusConnectingDark = Color(0xFFFBBF24)
-val StatusErrorLight = Color(0xFFB91C1C)
-val StatusErrorDark = Color(0xFFF87171)
+// Semantic status accents (tuned for horology / instrument legibility)
+val StatusConnectedLight = Color(0xFF0E7C47)
+val StatusConnectedDark = Color(0xFF2ED092)
+val StatusConnectingLight = Color(0xFFB4690E)
+val StatusConnectingDark = Color(0xFFE9AF42)
+val StatusErrorLight = Color(0xFFBA2530)
+val StatusErrorDark = Color(0xFFEB6F78)
 
 data class AccentPalette(
     val lightPrimary: Color,
@@ -54,93 +54,93 @@ data class AccentPalette(
 )
 
 fun accentPaletteFor(theme: AppColorTheme): AccentPalette = when (theme) {
-    // 1. Pumpkin Gold (signature PalaNG executive amber-pumpkin)
+    // 1. Brushed Champagne Gold (signature dignified PalaNG metallic amber)
     AppColorTheme.PUMPKIN -> AccentPalette(
-        lightPrimary = Color(0xFF141821),
+        lightPrimary = Color(0xFF10151F),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFFB86200),
+        lightSecondary = Color(0xFFA36110),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFFFEFC8),
-        lightOnSecondaryContainer = Color(0xFF3B1E00),
-        darkPrimary = Color(0xFFEAF0F7),
-        darkOnPrimary = Color(0xFF0D1117),
-        darkSecondary = Color(0xFFFFB300),
-        darkOnSecondary = Color(0xFF1F1200),
-        darkSecondaryContainer = Color(0xFF3D2900),
-        darkOnSecondaryContainer = Color(0xFFFFE599),
-        previewSwatchLight = Color(0xFFD98200),
-        previewSwatchDark = Color(0xFFFFB300)
+        lightSecondaryContainer = Color(0xFFFAF0DC),
+        lightOnSecondaryContainer = Color(0xFF3E2304),
+        darkPrimary = Color(0xFFF0F4FA),
+        darkOnPrimary = Color(0xFF0A0E15),
+        darkSecondary = Color(0xFFDDA348),
+        darkOnSecondary = Color(0xFF1B1204),
+        darkSecondaryContainer = Color(0xFF2A2012),
+        darkOnSecondaryContainer = Color(0xFFF3D9A8),
+        previewSwatchLight = Color(0xFFB56E18),
+        previewSwatchDark = Color(0xFFDDA348)
     )
 
-    // 2. Emerald Cyber (crisp deep emerald + obsidian)
+    // 2. Deep Forest Emerald (obsidian & tailored jade)
     AppColorTheme.EMERALD -> AccentPalette(
-        lightPrimary = Color(0xFF0F241D),
+        lightPrimary = Color(0xFF0D211A),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFF047857),
+        lightSecondary = Color(0xFF0D7557),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFD1FAE5),
-        lightOnSecondaryContainer = Color(0xFF043927),
-        darkPrimary = Color(0xFFE6F7F0),
-        darkOnPrimary = Color(0xFF061B14),
-        darkSecondary = Color(0xFF34D399),
-        darkOnSecondary = Color(0xFF022C22),
-        darkSecondaryContainer = Color(0xFF063829),
-        darkOnSecondaryContainer = Color(0xFFA7F3D0),
-        previewSwatchLight = Color(0xFF059669),
-        previewSwatchDark = Color(0xFF34D399)
+        lightSecondaryContainer = Color(0xFFDDF5EC),
+        lightOnSecondaryContainer = Color(0xFF083A2B),
+        darkPrimary = Color(0xFFEAF5F0),
+        darkOnPrimary = Color(0xFF071812),
+        darkSecondary = Color(0xFF36BE8E),
+        darkOnSecondary = Color(0xFF04261B),
+        darkSecondaryContainer = Color(0xFF0F2D23),
+        darkOnSecondaryContainer = Color(0xFFA9E6CF),
+        previewSwatchLight = Color(0xFF0D7557),
+        previewSwatchDark = Color(0xFF36BE8E)
     )
 
-    // 3. Royal Cobalt (executive navy + cobalt blue)
+    // 3. Executive Slate Cobalt (midnight navy & brushed sapphire)
     AppColorTheme.COBALT -> AccentPalette(
-        lightPrimary = Color(0xFF101D38),
+        lightPrimary = Color(0xFF0F1B33),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFF1D4ED8),
+        lightSecondary = Color(0xFF2152B8),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFDBEAFE),
-        lightOnSecondaryContainer = Color(0xFF102A63),
-        darkPrimary = Color(0xFFE8F0FE),
-        darkOnPrimary = Color(0xFF0A1429),
-        darkSecondary = Color(0xFF60A5FA),
-        darkOnSecondary = Color(0xFF0B1E3D),
-        darkSecondaryContainer = Color(0xFF122B52),
-        darkOnSecondaryContainer = Color(0xFFBFDBFE),
-        previewSwatchLight = Color(0xFF2563EB),
-        previewSwatchDark = Color(0xFF60A5FA)
+        lightSecondaryContainer = Color(0xFFE2EBFC),
+        lightOnSecondaryContainer = Color(0xFF132D66),
+        darkPrimary = Color(0xFFECF1FA),
+        darkOnPrimary = Color(0xFF0A1222),
+        darkSecondary = Color(0xFF6B9FF5),
+        darkOnSecondary = Color(0xFF0B1C38),
+        darkSecondaryContainer = Color(0xFF132647),
+        darkOnSecondaryContainer = Color(0xFFC4D8FB),
+        previewSwatchLight = Color(0xFF2152B8),
+        previewSwatchDark = Color(0xFF6B9FF5)
     )
 
-    // 4. Crimson Ruby (sharp executive ruby + charcoal)
+    // 4. Burgundy Crimson (tailored ruby & dark graphite)
     AppColorTheme.CRIMSON -> AccentPalette(
-        lightPrimary = Color(0xFF231117),
+        lightPrimary = Color(0xFF221217),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFFBE123C),
+        lightSecondary = Color(0xFFA81D3F),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFFFE4E6),
-        lightOnSecondaryContainer = Color(0xFF4C0519),
-        darkPrimary = Color(0xFFFCECEF),
-        darkOnPrimary = Color(0xFF210B10),
-        darkSecondary = Color(0xFFFB7185),
-        darkOnSecondary = Color(0xFF3B0514),
-        darkSecondaryContainer = Color(0xFF45101F),
-        darkOnSecondaryContainer = Color(0xFFFECDD3),
-        previewSwatchLight = Color(0xFFE11D48),
-        previewSwatchDark = Color(0xFFFB7185)
+        lightSecondaryContainer = Color(0xFFFBE6EB),
+        lightOnSecondaryContainer = Color(0xFF4B0C1D),
+        darkPrimary = Color(0xFFF8EDF0),
+        darkOnPrimary = Color(0xFF1E0B10),
+        darkSecondary = Color(0xFFE26E82),
+        darkOnSecondary = Color(0xFF330913),
+        darkSecondaryContainer = Color(0xFF36131E),
+        darkOnSecondaryContainer = Color(0xFFF6C8D1),
+        previewSwatchLight = Color(0xFFA81D3F),
+        previewSwatchDark = Color(0xFFE26E82)
     )
 
-    // 5. Amethyst Violet (refined deep violet + obsidian)
+    // 5. Royal Amethyst (muted plum-violet & carbon)
     AppColorTheme.AMETHYST -> AccentPalette(
-        lightPrimary = Color(0xFF1B1329),
+        lightPrimary = Color(0xFF191326),
         lightOnPrimary = Color(0xFFFFFFFF),
-        lightSecondary = Color(0xFF6D28D9),
+        lightSecondary = Color(0xFF6434B8),
         lightOnSecondary = Color(0xFFFFFFFF),
-        lightSecondaryContainer = Color(0xFFEDE9FE),
-        lightOnSecondaryContainer = Color(0xFF2E1065),
-        darkPrimary = Color(0xFFF2EEFD),
-        darkOnPrimary = Color(0xFF160B29),
-        darkSecondary = Color(0xFFA78BFA),
-        darkOnSecondary = Color(0xFF1E0B42),
-        darkSecondaryContainer = Color(0xFF2A1654),
-        darkOnSecondaryContainer = Color(0xFFDDD6FE),
-        previewSwatchLight = Color(0xFF7C3AED),
-        previewSwatchDark = Color(0xFFA78BFA)
+        lightSecondaryContainer = Color(0xFFEEE8FB),
+        lightOnSecondaryContainer = Color(0xFF2B1359),
+        darkPrimary = Color(0xFFF1EDFA),
+        darkOnPrimary = Color(0xFF140C22),
+        darkSecondary = Color(0xFFA58AEB),
+        darkOnSecondary = Color(0xFF1D0E3D),
+        darkSecondaryContainer = Color(0xFF241744),
+        darkOnSecondaryContainer = Color(0xFFD9CDF8),
+        previewSwatchLight = Color(0xFF6434B8),
+        previewSwatchDark = Color(0xFFA58AEB)
     )
 }

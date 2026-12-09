@@ -438,6 +438,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setLocalPorts(socksPort: Int, httpPort: Int, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setLocalPorts(socksPort, httpPort)
+            onSaved()
+        }
+    }
+
     fun setAllowLan(allowLan: Boolean, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             repo.setAllowLan(allowLan)
@@ -983,7 +990,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             val nextUrl = CloudflareDeployer.PRESET_URLS[preset] ?: current.workerUrl
             val curAuth = current.authValue.trim()
             val nextAuth = when (preset) {
-                DeployPreset.AMIR2, DeployPreset.AMIR2_1 -> {
+                DeployPreset.AMIR2, DeployPreset.AMIR2_1, DeployPreset.AMIR4 -> {
                     if (curAuth.isEmpty() || curAuth.contains('-')) CloudflareDeployer.DEFAULT_AMIR2_SECRET else curAuth
                 }
                 DeployPreset.AMIR1, DeployPreset.CUSTOM -> {
@@ -1094,7 +1101,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     proxyIp = snap.proxyIp,
                     azureRegion = snap.effectiveAzureRegion,
                     isFa = isFa,
-                    nat64Prefix = if (snap.preset == DeployPreset.AMIR2_1) snap.nat64Prefix else "",
+                    nat64Prefix = if (snap.preset.supportsWorkerNat64) snap.nat64Prefix else "",
                     onStage = { stage ->
                         _signupState.update { it.copy(deployStage = stage) }
                     }

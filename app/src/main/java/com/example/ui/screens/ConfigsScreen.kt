@@ -129,8 +129,12 @@ fun ConfigsScreen(
     var editingSub by remember { mutableStateOf<SubscriptionGroup?>(null) }
     var deletingSub by remember { mutableStateOf<SubscriptionGroup?>(null) }
 
-    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
+    val cardBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+    } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    }
+    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.40f else 0.48f)
 
     // Ensure selected filter still exists
     LaunchedEffect(subscriptions, selectedSubscriptionFilter) {
@@ -1081,37 +1085,56 @@ private fun ProfileEditorDialog(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    FilterChip(
-                        selected = protocol == AmirProtocolType.AMIR,
-                        onClick = { protocol = AmirProtocolType.AMIR },
-                        label = { Text(strings.protocolName, maxLines = 1) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("proto_amir_chip")
-                    )
-                    FilterChip(
-                        selected = protocol == AmirProtocolType.AMIR2,
-                        onClick = { protocol = AmirProtocolType.AMIR2 },
-                        label = { Text(strings.protocolAmir2Name, maxLines = 1) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("proto_amir2_chip")
-                    )
-                    FilterChip(
-                        selected = protocol == AmirProtocolType.AMIR2_1,
-                        onClick = { protocol = AmirProtocolType.AMIR2_1 },
-                        label = { Text(strings.protocolAmir21Name, maxLines = 1) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("proto_amir21_chip")
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = protocol == AmirProtocolType.AMIR,
+                            onClick = { protocol = AmirProtocolType.AMIR },
+                            label = { Text(strings.protocolName, maxLines = 1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("proto_amir_chip")
+                        )
+                        FilterChip(
+                            selected = protocol == AmirProtocolType.AMIR2,
+                            onClick = { protocol = AmirProtocolType.AMIR2 },
+                            label = { Text(strings.protocolAmir2Name, maxLines = 1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("proto_amir2_chip")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = protocol == AmirProtocolType.AMIR2_1,
+                            onClick = { protocol = AmirProtocolType.AMIR2_1 },
+                            label = { Text(strings.protocolAmir21Name, maxLines = 1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("proto_amir21_chip")
+                        )
+                        FilterChip(
+                            selected = protocol == AmirProtocolType.AMIR4,
+                            onClick = { protocol = AmirProtocolType.AMIR4 },
+                            label = { Text(strings.protocolAmir4Name, maxLines = 1) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("proto_amir4_chip")
+                        )
+                    }
                 }
 
                 if (subscriptions.isNotEmpty()) {

@@ -52,6 +52,7 @@ interface AppStrings {
     val protocolName: String
     val protocolAmir2Name: String
     val protocolAmir21Name: String
+    val protocolAmir4Name: String
     val protocolSelectorTitle: String
     val secretHint: String
     val proxyDomainHint: String
@@ -164,6 +165,7 @@ interface AppStrings {
     val signupPresetAmir1: String
     val signupPresetAmir2: String
     val signupPresetAmir21: String
+    val signupPresetAmir4: String
     val signupPresetCustom: String
     val signupWorkerNameLabel: String
     val signupWorkerUrlLabel: String
@@ -203,6 +205,21 @@ interface AppStrings {
     val settingsAllowLanSubtitle: String
     val settingsAllowLanAddressLabel: String
     val settingsLocalProxiesLabel: String
+    val settingsLocalPortsTitle: String
+    val settingsLocalPortsSubtitle: String
+    val settingsSocksPortLabel: String
+    val settingsHttpPortLabel: String
+    val settingsPortsResetAction: String
+    val settingsPortsSaveAction: String
+    val settingsPortsSavedToast: String
+    val settingsPortsInvalidToast: String
+    val portConflictTitle: String
+    val portConflictBodySocks: String
+    val portConflictBodyHttp: String
+    val portConflictBodyBoth: String
+    val portConflictSuggestedHint: String
+    val portConflictConfirmConnect: String
+    val portConflictConfirmSave: String
     val settingsUpstreamTitle: String
     val settingsUpstreamSubtitle: String
     val settingsUpstreamTypeLabel: String
@@ -318,7 +335,7 @@ private object FaStrings : AppStrings {
     override val connectAction = "اتصال"
     override val disconnectAction = "قطع"
     override val cancelConnectAction = "لغو"
-    override val tapToConnect = "آماده اتصال امن • پروتکل AMIR / AMIR2 / AMIR2.1"
+    override val tapToConnect = "آماده اتصال امن • پروتکل AMIR / AMIR2 / AMIR2.1 / AMIR4"
     override val tapToDisconnect = "تونل رمزنگاری‌شده فعال است"
     override val connectingHint = "بررسی Handshake پروتکل..."
     override val modeFullVpn = "VPN کامل + SOCKS5"
@@ -349,6 +366,7 @@ private object FaStrings : AppStrings {
     override val protocolName = "AMIR"
     override val protocolAmir2Name = "AMIR2"
     override val protocolAmir21Name = "AMIR2.1"
+    override val protocolAmir4Name = "AMIR4"
     override val protocolSelectorTitle = "نوع پروتکل"
     override val secretHint = "کلید رمز (Secret)"
     override val proxyDomainHint = "دامنه دریافت Proxy IP (DoH)"
@@ -358,7 +376,7 @@ private object FaStrings : AppStrings {
     override val nat64DisabledLabel = "پیش‌فرض ورکر"
     override val nat64ActiveLabel = "NAT64 ورکر"
     override val nat64CustomHint = "پیشوند NAT64 (/96) دلخواه ورکر (اختیاری)"
-    override val nat64WorkerNote = "پیشوند NAT64 (/96) فقط داخل خود ورکر AMIR2.1 در زمان ثبت‌نام تنظیم می‌شود و کلاینت بدون اختلال متصل می‌شود."
+    override val nat64WorkerNote = "پیشوند NAT64 (/96) فقط داخل خود ورکر در زمان ثبت‌نام تنظیم می‌شود و کلاینت بدون اختلال متصل می‌شود."
     override val amir2ProxyPickerTitle = "انتخاب Proxy IP پروتکل AMIR2"
     override val amir2ScanDomainAction = "اسکن کشورها و آی‌پی‌ها"
     override val amir2ScanningIps = "در حال دریافت آی‌پی‌ها از DoH و تشخیص کشورها..."
@@ -395,12 +413,12 @@ private object FaStrings : AppStrings {
     override val batteryTitle = "معافیت بهینه‌سازی باتری"
     override val batteryBody = "برای جلوگیری از قطع شدن تونل در پس‌زمینه، اجازه فعالیت بدون محدودیت باتری را فعال کنید."
     override val batteryButton = "فعال‌سازی مجوز پس‌زمینه"
-    override val configsTitle = "کانفیگ‌های AMIR / AMIR2 / AMIR2.1"
+    override val configsTitle = "کانفیگ‌های AMIR / AMIR2 / AMIR4"
     override val addManualAction = "افزودن دستی"
     override val importClipboardAction = "ایمپورت کلیپ‌بورد"
     override val scanQrAction = "اسکن کد QR"
     override val noConfigTitle = "کانفیگی ثبت نشده است"
-    override val noConfigBody = "یک کانفیگ پروتکل AMIR، AMIR2 یا AMIR2.1 (لینک amir://، amir2:// یا amir2.1://) اضافه، اسکن یا از کلیپ‌بورد ایمپورت کنید."
+    override val noConfigBody = "یک کانفیگ پروتکل AMIR، AMIR2، AMIR2.1 یا AMIR4 (لینک amir://، amir2://، amir2.1:// یا amir4://) اضافه، اسکن یا از کلیپ‌بورد ایمپورت کنید."
     override val copyLinkAction = "کپی لینک"
     override val shareQrAction = "کد QR"
     override val editAction = "ویرایش"
@@ -432,7 +450,7 @@ private object FaStrings : AppStrings {
     override val noLogsYet = "هنوز گزارشی ثبت نشده است."
     override val copiedToast = "لینک کانفیگ کپی شد"
     override val importedToast = "کانفیگ با موفقیت اضافه شد"
-    override val invalidConfigToast = "کانفیگ معتبر amir://، amir2:// یا amir2.1:// یافت نشد"
+    override val invalidConfigToast = "کانفیگ معتبر amir://، amir2://، amir2.1:// یا amir4:// یافت نشد"
     override val telegramNotFoundToast = "تلگرام نصب نیست؛ آدرس پروکسی کپی شد"
     override val signupTitle = "ساخت و دیپلوی ورکر کلودفلر"
     override val signupBadge = "آماده دیپلوی • AZURE PLACEMENT"
@@ -461,15 +479,16 @@ private object FaStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (رمز)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
+    override val signupPresetAmir4 = "AMIR4 (جدید)"
     override val signupPresetCustom = "لینک دلخواه"
     override val signupWorkerNameLabel = "نام ورکر"
     override val signupWorkerUrlLabel = "لینک فایل ورکر در GitHub"
     override val signupUuidLabel = "UUID (برای AMIR1)"
     override val signupUuidHint = "برای AMIR1 یک UUID وارد کنید (خالی بماند خودکار ساخته می‌شود)."
     override val signupGenerateUuidDesc = "تولید خودکار UUID"
-    override val signupSecretLabel = "رمز یک تا چند رقمی (AMIR2 / AMIR2.1)"
-    override val signupSecretHint = "برای AMIR2 و AMIR2.1 رمز وارد کنید (فقط SECRET_DEFAULT ورکر تغییر می‌کند)."
-    override val signupProxyIpLabel = "Proxy IP (اختیاری برای AMIR2 / AMIR2.1)"
+    override val signupSecretLabel = "رمز یک تا چند رقمی (AMIR2 / AMIR2.1 / AMIR4)"
+    override val signupSecretHint = "برای AMIR2، AMIR2.1 و AMIR4 رمز وارد کنید (فقط مقدار رمز ورکر تغییر می‌کند)."
+    override val signupProxyIpLabel = "Proxy IP (اختیاری برای AMIR2 / AMIR2.1 / AMIR4)"
     override val signupAzureLabel = "مکان Microsoft Azure"
     override val signupAzureSearchHint = "جستجوی کشور یا منطقه Azure..."
     override val signupCustomAzureLabel = "منطقه Azure دلخواه (اختیاری)"
@@ -500,6 +519,21 @@ private object FaStrings : AppStrings {
     override val settingsAllowLanSubtitle = "اجازه اتصال دستگاه‌های دیگر شبکه محلی (Wi-Fi / Hotspot) به پروکسی‌های SOCKS5 و HTTP گوشی (0.0.0.0)"
     override val settingsAllowLanAddressLabel = "آدرس اشتراک شبکه محلی"
     override val settingsLocalProxiesLabel = "پورت‌های پروکسی محلی فعال"
+    override val settingsLocalPortsTitle = "تنظیم پورت‌های پروکسی محلی"
+    override val settingsLocalPortsSubtitle = "تغییر پورت‌های SOCKS5 (پیش‌فرض ۴۰۴۴۶) و HTTP (پیش‌فرض ۴۰۴۴۵). اگر پورت اشغال باشد پیش از تغییر از شما اجازه گرفته می‌شود."
+    override val settingsSocksPortLabel = "پورت SOCKS5"
+    override val settingsHttpPortLabel = "پورت HTTP"
+    override val settingsPortsResetAction = "بازگردانی پیش‌فرض"
+    override val settingsPortsSaveAction = "ذخیره و اعمال پورت‌ها"
+    override val settingsPortsSavedToast = "پورت‌های محلی با موفقیت ذخیره شدند"
+    override val settingsPortsInvalidToast = "پورت‌ها باید بین ۱۰۲۴ تا ۶۵۵۳۵ و متفاوت از هم باشند"
+    override val portConflictTitle = "پورت در حال استفاده است"
+    override val portConflictBodySocks = "پورت SOCKS5 (%d) در حال حاضر توسط برنامه دیگری استفاده می‌شود. اجازه می‌دهید پورت به یک پورت آزاد تغییر کند؟"
+    override val portConflictBodyHttp = "پورت HTTP (%d) در حال حاضر توسط برنامه دیگری استفاده می‌شود. اجازه می‌دهید پورت به یک پورت آزاد تغییر کند؟"
+    override val portConflictBodyBoth = "پورت‌های SOCKS5 (%d) و HTTP (%d) در حال حاضر اشغال هستند. اجازه می‌دهید به پورت‌های آزاد تغییر کنند؟"
+    override val portConflictSuggestedHint = "پورت‌های آزاد پیشنهادی (در صورت تمایل می‌توانید ویرایش کنید):"
+    override val portConflictConfirmConnect = "تغییر پورت و اتصال"
+    override val portConflictConfirmSave = "تغییر و ذخیره پورت"
     override val settingsUpstreamTitle = "پروکسی بالادست (Upstream Proxy)"
     override val settingsUpstreamSubtitle = "مشابه سایفون: عبور اتصال تونل از یک پروکسی HTTP یا SOCKS5 بالادست"
     override val settingsUpstreamTypeLabel = "نوع پروکسی"
@@ -602,7 +636,7 @@ private object EnStrings : AppStrings {
     override val connectAction = "Connect"
     override val disconnectAction = "Disconnect"
     override val cancelConnectAction = "Cancel"
-    override val tapToConnect = "Ready • AMIR / AMIR2 / AMIR2.1"
+    override val tapToConnect = "Ready • AMIR / AMIR2 / AMIR2.1 / AMIR4"
     override val tapToDisconnect = "Encrypted tunnel is active"
     override val connectingHint = "Verifying protocol handshake..."
     override val modeFullVpn = "System VPN + SOCKS5"
@@ -633,6 +667,7 @@ private object EnStrings : AppStrings {
     override val protocolName = "AMIR"
     override val protocolAmir2Name = "AMIR2"
     override val protocolAmir21Name = "AMIR2.1"
+    override val protocolAmir4Name = "AMIR4"
     override val protocolSelectorTitle = "Protocol Version"
     override val secretHint = "Secret Key"
     override val proxyDomainHint = "Proxy IP Domain (DoH)"
@@ -642,7 +677,7 @@ private object EnStrings : AppStrings {
     override val nat64DisabledLabel = "Worker Default"
     override val nat64ActiveLabel = "Worker NAT64"
     override val nat64CustomHint = "Custom worker NAT64 (/96) prefix (optional)"
-    override val nat64WorkerNote = "NAT64 (/96) is configured only inside the AMIR2.1 worker during deploy so the client connects cleanly without interference."
+    override val nat64WorkerNote = "NAT64 (/96) is configured only inside the worker during deploy so the client connects cleanly without interference."
     override val amir2ProxyPickerTitle = "AMIR2 Proxy IP Selector"
     override val amir2ScanDomainAction = "Scan Countries & IPs"
     override val amir2ScanningIps = "Fetching IPs via DoH and detecting countries..."
@@ -679,12 +714,12 @@ private object EnStrings : AppStrings {
     override val batteryTitle = "Battery Optimization Exemption"
     override val batteryBody = "Disable battery optimization so Android does not kill the VPN core in the background."
     override val batteryButton = "Allow Unrestricted Background"
-    override val configsTitle = "AMIR / AMIR2 / AMIR2.1 Configs"
+    override val configsTitle = "AMIR / AMIR2 / AMIR4 Configs"
     override val addManualAction = "Add Manual"
     override val importClipboardAction = "Paste Clipboard"
     override val scanQrAction = "Scan QR Code"
     override val noConfigTitle = "No Config Found"
-    override val noConfigBody = "Add an AMIR, AMIR2, or AMIR2.1 config manually, scan a QR code, or paste an amir://, amir2://, or amir2.1:// link."
+    override val noConfigBody = "Add an AMIR, AMIR2, AMIR2.1, or AMIR4 config manually, scan a QR code, or paste an amir://, amir2://, amir2.1://, or amir4:// link."
     override val copyLinkAction = "Copy Link"
     override val shareQrAction = "QR Code"
     override val editAction = "Edit"
@@ -716,7 +751,7 @@ private object EnStrings : AppStrings {
     override val noLogsYet = "No logs recorded yet."
     override val copiedToast = "Config link copied"
     override val importedToast = "Config imported"
-    override val invalidConfigToast = "No valid amir://, amir2://, or amir2.1:// config found"
+    override val invalidConfigToast = "No valid amir://, amir2://, amir2.1://, or amir4:// config found"
     override val telegramNotFoundToast = "Telegram not found; proxy copied"
     override val signupTitle = "Cloudflare Worker Deployer"
     override val signupBadge = "READY • AZURE PLACEMENT"
@@ -745,15 +780,16 @@ private object EnStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (Secret)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
+    override val signupPresetAmir4 = "AMIR4 (New)"
     override val signupPresetCustom = "Custom URL"
     override val signupWorkerNameLabel = "Worker Name"
     override val signupWorkerUrlLabel = "GitHub Worker URL"
     override val signupUuidLabel = "UUID (for AMIR1)"
     override val signupUuidHint = "Enter a valid UUID for AMIR1 (blank generates one automatically)."
     override val signupGenerateUuidDesc = "Generate random UUID"
-    override val signupSecretLabel = "1+ digit Secret (AMIR2 / AMIR2.1)"
-    override val signupSecretHint = "Enter a secret for AMIR2 / AMIR2.1 (only SECRET_DEFAULT is updated)."
-    override val signupProxyIpLabel = "Proxy IP (optional for AMIR2 / AMIR2.1)"
+    override val signupSecretLabel = "1+ digit Secret (AMIR2 / AMIR2.1 / AMIR4)"
+    override val signupSecretHint = "Enter a secret for AMIR2 / AMIR2.1 / AMIR4 (only the worker secret is updated)."
+    override val signupProxyIpLabel = "Proxy IP (optional for AMIR2 / AMIR2.1 / AMIR4)"
     override val signupAzureLabel = "Microsoft Azure Location"
     override val signupAzureSearchHint = "Search Azure country or region..."
     override val signupCustomAzureLabel = "Custom Azure Region (optional)"
@@ -784,6 +820,21 @@ private object EnStrings : AppStrings {
     override val settingsAllowLanSubtitle = "Allow other devices on your local Wi-Fi / Hotspot network to connect via SOCKS5 & HTTP proxies (0.0.0.0)."
     override val settingsAllowLanAddressLabel = "LAN Proxy Addresses"
     override val settingsLocalProxiesLabel = "Local Proxy Endpoints"
+    override val settingsLocalPortsTitle = "Local Proxy Ports"
+    override val settingsLocalPortsSubtitle = "Customize SOCKS5 (default 40446) and HTTP (default 40445) ports. If a port is in use, PalaNG asks for your permission before switching."
+    override val settingsSocksPortLabel = "SOCKS5 Port"
+    override val settingsHttpPortLabel = "HTTP Port"
+    override val settingsPortsResetAction = "Reset Defaults"
+    override val settingsPortsSaveAction = "Save & Apply Ports"
+    override val settingsPortsSavedToast = "Local proxy ports updated"
+    override val settingsPortsInvalidToast = "Ports must be between 1024–65535 and distinct"
+    override val portConflictTitle = "Port Already in Use"
+    override val portConflictBodySocks = "SOCKS5 port %d is currently used by another app. Allow PalaNG to switch to an available port?"
+    override val portConflictBodyHttp = "HTTP port %d is currently used by another app. Allow PalaNG to switch to an available port?"
+    override val portConflictBodyBoth = "SOCKS5 port %d and HTTP port %d are currently in use. Allow PalaNG to switch to available ports?"
+    override val portConflictSuggestedHint = "Suggested free port(s) — you can customize before confirming:"
+    override val portConflictConfirmConnect = "Change Port & Connect"
+    override val portConflictConfirmSave = "Change & Save Port"
     override val settingsUpstreamTitle = "Upstream Proxy"
     override val settingsUpstreamSubtitle = "Psiphon-style: route PalaNG's tunnel connection through an upstream HTTP or SOCKS5 proxy."
     override val settingsUpstreamTypeLabel = "Proxy Type"

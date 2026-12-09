@@ -133,8 +133,12 @@ fun SignupScreen(
     var showRegionPicker by remember { mutableStateOf(false) }
     var tokenVisible by remember { mutableStateOf(false) }
 
-    val cardBg = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.95f else 0.97f)
-    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.65f)
+    val cardBg = if (isDark) {
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+    } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    }
+    val cardBorder = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.40f else 0.48f)
     val okColor = if (isDark) StatusConnectedDark else StatusConnectedLight
     val errColor = if (isDark) StatusErrorDark else StatusErrorLight
 
@@ -520,17 +524,25 @@ fun SignupScreen(
                                     .testTag("signup_preset_amir21")
                             )
                             PresetChip(
-                                label = strings.signupPresetCustom,
-                                selected = state.preset == DeployPreset.CUSTOM,
-                                onClick = { onSelectPreset(DeployPreset.CUSTOM) },
+                                label = strings.signupPresetAmir4,
+                                selected = state.preset == DeployPreset.AMIR4,
+                                onClick = { onSelectPreset(DeployPreset.AMIR4) },
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("signup_preset_custom")
+                                    .testTag("signup_preset_amir4")
                             )
                         }
+                        PresetChip(
+                            label = strings.signupPresetCustom,
+                            selected = state.preset == DeployPreset.CUSTOM,
+                            onClick = { onSelectPreset(DeployPreset.CUSTOM) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("signup_preset_custom")
+                        )
                     }
 
-                    AnimatedVisibility(visible = state.preset == DeployPreset.AMIR2_1) {
+                    AnimatedVisibility(visible = state.preset.supportsWorkerNat64) {
                         Text(
                             text = strings.nat64WorkerNote,
                             style = MaterialTheme.typography.bodySmall,
@@ -573,7 +585,7 @@ fun SignupScreen(
                     Spacer(Modifier.height(10.dp))
 
                     val isAmir2 = state.preset.usesAmir2Worker
-                    val isAmir21 = state.preset == DeployPreset.AMIR2_1
+                    val supportsNat64 = state.preset.supportsWorkerNat64
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(
                             value = state.authValue,
@@ -628,7 +640,7 @@ fun SignupScreen(
                         }
                     }
 
-                    AnimatedVisibility(visible = isAmir21) {
+                    AnimatedVisibility(visible = supportsNat64) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Spacer(Modifier.height(4.dp))
                             Text(

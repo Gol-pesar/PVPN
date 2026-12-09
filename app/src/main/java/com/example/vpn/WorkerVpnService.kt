@@ -54,6 +54,10 @@ class WorkerVpnService : VpnService() {
         private const val NOTIFICATION_ID = 40446
 
         private val activeInstance = AtomicReference<WeakReference<WorkerVpnService>?>(null)
+        private val boundPortsRef = AtomicReference<Set<Int>>(emptySet())
+
+        val activeBoundPorts: Set<Int>
+            get() = boundPortsRef.get()
 
         /**
          * Protects an outbound socket when the VPN service is active so diagnostics
@@ -279,20 +283,24 @@ class WorkerVpnService : VpnService() {
         )
 
         return try {
+            val socksPort = settings.localSocksPort
+            val httpPort = settings.localHttpPort
             dialer.startPool(profile)
             val socks = Socks5ProxyServer(
                 profile = profile,
                 dialer = dialer,
                 scope = serviceScope,
+                listenPort = socksPort,
                 allowLan = settings.allowLan,
                 bypassIran = settings.bypassIran,
                 socketProtector = { sock -> protect(sock) }
             )
             socks.start()
             socksServer = socks
+            boundPortsRef.set(setOf(socksPort))
 
             val http = HttpProxyServer(
-                listenPort = VpnProfile.DEFAULT_HTTP_PORT,
+                listenPort = httpPort,
                 allowLan = settings.allowLan,
                 openChannel = { host, port ->
                     if (settings.bypassIran && IranBypassRules.shouldBypassHost(host)) {
@@ -304,6 +312,7 @@ class WorkerVpnService : VpnService() {
             )
             http.start()
             httpServer = http
+            boundPortsRef.set(setOf(socksPort, httpPort))
 
             if (mode == TunnelMode.VPN_AND_SOCKS5) {
                 val pfd = establishTun(settings)
@@ -421,6 +430,8 @@ class WorkerVpnService : VpnService() {
                 -1
             }
 
+            val socksPort = settings.localSocksPort
+            val httpPort = settings.localHttpPort
             val startResult = RustCoreBridge.nativeStart(
                 vpnService = this,
                 tunFd = tunFdForRust,
@@ -429,7 +440,7 @@ class WorkerVpnService : VpnService() {
                 workerUrl = profile.workerUrl,
                 cleanIp = profile.cleanIp,
                 useCleanIp = profile.useCleanIp,
-                socksPort = profile.socksPort,
+                socksPort = socksPort,
                 subprotocol = profile.subprotocol,
                 isAmir2 = isAmir2,
                 proxyIp = profile.proxyIp.trim(),
@@ -445,29 +456,31 @@ class WorkerVpnService : VpnService() {
             if (startResult != "OK") {
                 throw IllegalStateException("Rust core start failed: $startResult")
             }
+            rustEngineActive = true
+            boundPortsRef.set(setOf(socksPort))
 
             val http = HttpProxyServer(
-                listenPort = VpnProfile.DEFAULT_HTTP_PORT,
+                listenPort = httpPort,
                 allowLan = settings.allowLan,
                 openChannel = { host, port ->
                     if (settings.bypassIran && IranBypassRules.shouldBypassHost(host)) {
                         DirectSocketTunnelChannel.open(host, port, socketProtector = { s -> protect(s) })
                     } else {
-                        LocalSocks5TunnelChannel.open(profile.socksPort, host, port)
+                        LocalSocks5TunnelChannel.open(socksPort, host, port)
                     }
                 }
             )
             http.start()
             httpServer = http
+            boundPortsRef.set(setOf(socksPort, httpPort))
 
             val bindHost = if (settings.allowLan) "0.0.0.0" else "127.0.0.1"
-            rustEngineActive = true
             VpnStateStore.resetSessionCounters()
             publishState(
                 VpnState.Connected(
                     profileName = profile.name,
                     mode = mode,
-                    socksEndpoint = "$bindHost:${profile.socksPort}",
+                    socksEndpoint = "$bindHost:$socksPort",
                     routeLabel = routeLabel
                 )
             )
@@ -478,7 +491,7 @@ class WorkerVpnService : VpnService() {
             VpnStateStore.log(
                 LogLevel.SUCCESS,
                 "RUST",
-                "Rust SOCKS5 $bindHost:${profile.socksPort} + HTTP ${http.listenEndpoint}" +
+                "Rust SOCKS5 $bindHost:$socksPort + HTTP ${http.listenEndpoint}" +
                     if (mode == TunnelMode.VPN_AND_SOCKS5) " + Encrypted DNS TUN active" else " active"
             )
             startTelemetry()
@@ -643,6 +656,7 @@ class WorkerVpnService : VpnService() {
         activeDialer = null
         runCatching { tunPfd?.close() }
         tunPfd = null
+        boundPortsRef.set(emptySet())
     }
 
     private fun createNotificationChannel() {

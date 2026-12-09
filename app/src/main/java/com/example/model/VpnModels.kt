@@ -5,14 +5,16 @@ import java.util.UUID
 enum class AmirProtocolType(val id: String, val displayName: String) {
     AMIR("amir", "AMIR"),
     AMIR2("amir2", "AMIR2"),
-    AMIR2_1("amir2.1", "AMIR2.1");
+    AMIR2_1("amir2.1", "AMIR2.1"),
+    AMIR4("amir4", "AMIR4");
 
     val isV2Family: Boolean
-        get() = this == AMIR2 || this == AMIR2_1
+        get() = this == AMIR2 || this == AMIR2_1 || this == AMIR4
 
     companion object {
         fun fromId(id: String?): AmirProtocolType {
             return when (id?.trim()?.lowercase().orEmpty()) {
+                "amir4", "amir-4", "amir_4" -> AMIR4
                 "amir2.1", "amir21", "amir2_1", "amir2-1" -> AMIR2_1
                 "amir2" -> AMIR2
                 else -> AMIR

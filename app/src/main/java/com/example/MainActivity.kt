@@ -17,40 +17,17 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.BrightnessAuto
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -63,20 +40,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -92,9 +61,12 @@ import com.example.model.VpnState
 import com.example.ui.VpnViewModel
 import com.example.ui.components.Amir2ProxyPickerDialog
 import com.example.ui.components.CleanIpScannerDialog
+import com.example.ui.components.FloatingCapsuleDock
 import com.example.ui.components.PerAppProxyDialog
+import com.example.ui.components.PortConflictDialog
 import com.example.ui.components.QrExportDialog
 import com.example.ui.components.QrScannerDialog
+import com.example.ui.components.StealthTopHeader
 import com.example.ui.components.ThemePickerDialog
 import com.example.ui.components.UpdateDialog
 import com.example.ui.components.buildBatteryExemptionIntent
@@ -107,10 +79,18 @@ import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.SUB_FILTER_ALL
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SignupScreen
-import com.example.ui.theme.DisplayFont
 import com.example.ui.theme.LeopardBackdrop
 import com.example.ui.theme.PalangTheme
+import com.example.ui.theme.StatusConnectedDark
+import com.example.ui.theme.StatusConnectedLight
+import com.example.ui.theme.StatusConnectingDark
+import com.example.ui.theme.StatusConnectingLight
+import com.example.ui.theme.StatusErrorDark
+import com.example.ui.theme.StatusErrorLight
+import com.example.vpn.LocalPortChecker
 import com.example.vpn.PalangTileService
+import com.example.vpn.PortCheckResult
+import com.example.vpn.PortConflictPrompt
 import com.example.vpn.WorkerVpnService
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -209,6 +189,7 @@ private fun PalangApp(
     var showHomeAmir2Picker by remember { mutableStateOf(false) }
     var showCleanIpScanner by remember { mutableStateOf(false) }
     var showSettingsLogs by remember { mutableStateOf(false) }
+    var pendingPortConflict by remember { mutableStateOf<PortConflictPrompt?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -248,7 +229,7 @@ private fun PalangApp(
         }
     }
 
-    val proceedToVpnConnect: (TunnelMode, Boolean) -> Unit = { mode, isRestart ->
+    val launchVpnAfterPortCheck: (TunnelMode, Boolean) -> Unit = { mode, isRestart ->
         if (mode == TunnelMode.VPN_AND_SOCKS5) {
             val prepare = runCatching { VpnService.prepare(context) }.getOrNull()
             if (prepare != null) {
@@ -264,6 +245,36 @@ private fun PalangApp(
             }
         } else {
             startServiceWithMode(mode, isRestart)
+        }
+    }
+
+    val proceedToVpnConnect: (TunnelMode, Boolean) -> Unit = { mode, isRestart ->
+        val socksPort = settings.localSocksPort
+        val httpPort = settings.localHttpPort
+        val allowLan = settings.allowLan
+        uiScope.launch {
+            val check = withContext(Dispatchers.IO) {
+                LocalPortChecker.checkPorts(
+                    socksPort = socksPort,
+                    httpPort = httpPort,
+                    allowLan = allowLan,
+                    ownBoundPorts = WorkerVpnService.activeBoundPorts
+                )
+            }
+            when (check) {
+                PortCheckResult.Available -> launchVpnAfterPortCheck(mode, isRestart)
+                is PortCheckResult.Conflict -> {
+                    pendingPortConflict = PortConflictPrompt(
+                        busySocksPort = check.busySocksPort,
+                        busyHttpPort = check.busyHttpPort,
+                        suggestedSocksPort = check.suggestedSocksPort,
+                        suggestedHttpPort = check.suggestedHttpPort,
+                        targetMode = mode,
+                        isRestart = isRestart,
+                        connectAfterSave = true
+                    )
+                }
+            }
         }
     }
 
@@ -402,153 +413,49 @@ private fun PalangApp(
     }
 
     PalangTheme(themePref = settings.themePref, colorTheme = settings.colorTheme) {
+        val statusAccent by animateColorAsState(
+            targetValue = when (vpnState) {
+                is VpnState.Connected -> if (isDark) StatusConnectedDark else StatusConnectedLight
+                is VpnState.Connecting -> if (isDark) StatusConnectingDark else StatusConnectingLight
+                is VpnState.Error -> if (isDark) StatusErrorDark else StatusErrorLight
+                is VpnState.Disconnected -> MaterialTheme.colorScheme.secondary
+            },
+            animationSpec = tween(420),
+            label = "chrome_status_accent"
+        )
+
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
-            LeopardBackdrop(isDark = isDark) {
+            LeopardBackdrop(
+                isDark = isDark,
+                ambientAccent = statusAccent
+            ) {
                 Scaffold(
                     containerColor = Color.Transparent,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbar) },
                     topBar = {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_palang_logo_fg),
-                                    contentDescription = strings.brandTitle,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .border(
-                                            width = 1.dp,
-                                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
-                                            shape = RoundedCornerShape(12.dp)
-                                        )
-                                )
-                                Column {
-                                    Text(
-                                        text = strings.brandTitle,
-                                        style = MaterialTheme.typography.headlineSmall.copy(
-                                            fontFamily = DisplayFont,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
-                                    Text(
-                                        text = strings.brandSubtitle,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = DisplayFont,
-                                            letterSpacing = 2.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
-                            }
-
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(
-                                    onClick = { vm.toggleLang() },
-                                    modifier = Modifier.testTag("toggle_lang_button")
-                                ) {
-                                    Text(
-                                        text = if (settings.lang == AppLang.FA) "EN" else "فا",
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showThemePicker = true },
-                                    modifier = Modifier.testTag("open_color_theme_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Palette,
-                                        contentDescription = strings.colorThemeButtonDesc,
-                                        tint = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
-                                val (themeIcon, themeDesc) = when (settings.themePref) {
-                                    ThemePref.SYSTEM -> Icons.Filled.BrightnessAuto to strings.themeSystemDesc
-                                    ThemePref.DARK -> Icons.Filled.DarkMode to strings.themeDarkDesc
-                                    ThemePref.LIGHT -> Icons.Filled.LightMode to strings.themeLightDesc
-                                }
-                                IconButton(
-                                    onClick = { vm.cycleTheme() },
-                                    modifier = Modifier.testTag("toggle_theme_button")
-                                ) {
-                                    Icon(
-                                        imageVector = themeIcon,
-                                        contentDescription = themeDesc,
-                                        tint = MaterialTheme.colorScheme.secondary
-                                    )
-                                }
-                            }
-                        }
+                        StealthTopHeader(
+                            isDark = isDark,
+                            lang = settings.lang,
+                            themePref = settings.themePref,
+                            vpnState = vpnState,
+                            statusAccent = statusAccent,
+                            strings = strings,
+                            onToggleLang = { vm.toggleLang() },
+                            onOpenColorTheme = { showThemePicker = true },
+                            onCycleTheme = { vm.cycleTheme() }
+                        )
                     },
                     bottomBar = {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
-                        ) {
-                            NavigationBarItem(
-                                selected = selectedTab == 0,
-                                onClick = {
-                                    showSettingsLogs = false
-                                    selectedTab = 0
-                                },
-                                icon = { Icon(Icons.Filled.PowerSettingsNew, contentDescription = strings.navHome) },
-                                label = { Text(strings.navHome, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_home")
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 1,
-                                onClick = {
-                                    showSettingsLogs = false
-                                    selectedTab = 1
-                                },
-                                icon = { Icon(Icons.Filled.Tune, contentDescription = strings.navConfigs) },
-                                label = { Text(strings.navConfigs, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_configs")
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 2,
-                                onClick = {
-                                    showSettingsLogs = false
-                                    selectedTab = 2
-                                },
-                                icon = { Icon(Icons.Filled.CloudUpload, contentDescription = strings.navSignup) },
-                                label = { Text(strings.navSignup, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_signup")
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 3,
-                                onClick = {
-                                    showSettingsLogs = false
-                                    selectedTab = 3
-                                },
-                                icon = { Icon(Icons.Filled.Settings, contentDescription = strings.navSettings) },
-                                label = { Text(strings.navSettings, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_settings")
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 4,
-                                onClick = {
-                                    showSettingsLogs = false
-                                    selectedTab = 4
-                                },
-                                icon = { Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = strings.navGuide) },
-                                label = { Text(strings.navGuide, maxLines = 1) },
-                                modifier = Modifier.testTag("nav_guide")
-                            )
-                        }
+                        FloatingCapsuleDock(
+                            isDark = isDark,
+                            selectedTab = selectedTab,
+                            strings = strings,
+                            onSelectTab = { index ->
+                                showSettingsLogs = false
+                                selectedTab = index
+                            }
+                        )
                     }
                 ) { innerPadding ->
                     Box(
@@ -564,6 +471,7 @@ private fun PalangApp(
                                 vpnState = vpnState,
                                 stats = stats,
                                 activeProfile = settings.activeProfile,
+                                localSocksPort = settings.localSocksPort,
                                 isInternetAvailable = isInternetAvailable,
                                 isPinging = isPinging,
                                 realDelayError = realDelayError,
@@ -772,6 +680,8 @@ private fun PalangApp(
                                     strings = strings,
                                     vpnState = vpnState,
                                     tunnelMode = settings.tunnelMode,
+                                    localSocksPort = settings.localSocksPort,
+                                    localHttpPort = settings.localHttpPort,
                                     allowLan = settings.allowLan,
                                     bypassIran = settings.bypassIran,
                                     autoReconnect = settings.autoReconnect,
@@ -786,6 +696,44 @@ private fun PalangApp(
                                     onSelectMode = { mode ->
                                         vm.setTunnelMode(mode) {
                                             restartVpnIfActive(mode)
+                                        }
+                                    },
+                                    onSaveLocalPorts = { newSocks, newHttp ->
+                                        uiScope.launch {
+                                            val check = withContext(Dispatchers.IO) {
+                                                LocalPortChecker.checkPorts(
+                                                    socksPort = newSocks,
+                                                    httpPort = newHttp,
+                                                    allowLan = settings.allowLan,
+                                                    ownBoundPorts = WorkerVpnService.activeBoundPorts
+                                                )
+                                            }
+                                            when (check) {
+                                                PortCheckResult.Available -> {
+                                                    vm.setLocalPorts(newSocks, newHttp) {
+                                                        uiScope.launch {
+                                                            snackbar.showSnackbar(strings.settingsPortsSavedToast)
+                                                        }
+                                                        restartVpnIfActive(null)
+                                                    }
+                                                }
+                                                is PortCheckResult.Conflict -> {
+                                                    pendingPortConflict = PortConflictPrompt(
+                                                        busySocksPort = check.busySocksPort,
+                                                        busyHttpPort = check.busyHttpPort,
+                                                        suggestedSocksPort = check.suggestedSocksPort,
+                                                        suggestedHttpPort = check.suggestedHttpPort,
+                                                        targetMode = null,
+                                                        isRestart = false,
+                                                        connectAfterSave = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onInvalidLocalPorts = {
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.settingsPortsInvalidToast)
                                         }
                                     },
                                     onToggleAllowLan = { enabled ->
@@ -1018,6 +966,27 @@ private fun PalangApp(
                         }
                     },
                     onDismiss = { showUpdateDialog = false }
+                )
+            }
+
+            pendingPortConflict?.let { prompt ->
+                PortConflictDialog(
+                    prompt = prompt,
+                    strings = strings,
+                    onConfirmChange = { newSocks, newHttp ->
+                        pendingPortConflict = null
+                        vm.setLocalPorts(newSocks, newHttp) {
+                            uiScope.launch {
+                                snackbar.showSnackbar(strings.settingsPortsSavedToast)
+                            }
+                            if (prompt.connectAfterSave) {
+                                launchVpnAfterPortCheck(prompt.targetMode ?: settings.tunnelMode, prompt.isRestart)
+                            } else {
+                                restartVpnIfActive(null)
+                            }
+                        }
+                    },
+                    onDismiss = { pendingPortConflict = null }
                 )
             }
         }
