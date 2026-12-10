@@ -56,7 +56,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppLang
@@ -65,7 +64,7 @@ import com.example.ui.components.PalangIconBadge
 import com.example.ui.components.PalangPanel
 import com.example.ui.components.PalangSectionHeader
 import com.example.ui.i18n.AppStrings
-import com.example.ui.theme.DisplayFont
+import com.example.ui.theme.BodyFont
 import com.example.ui.theme.MonoFont
 
 private data class GuideItem(
@@ -190,7 +189,7 @@ fun GuideScreen(
                                 Text(
                                     text = if (lang == AppLang.FA) "شروع سریع در ۳ قدم ساده" else "Quick Start in 3 Easy Steps",
                                     style = MaterialTheme.typography.titleSmall.copy(
-                                        fontFamily = DisplayFont,
+                                        fontFamily = BodyFont,
                                         fontWeight = FontWeight.Bold
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface
@@ -355,9 +354,7 @@ private fun GuideQuickJumpPill(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurface
             )
         }
     }
@@ -416,12 +413,10 @@ private fun GuideSectionCard(
                         Text(
                             text = section.title,
                             style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = DisplayFont,
+                                fontFamily = BodyFont,
                                 fontWeight = FontWeight.Bold
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Text(

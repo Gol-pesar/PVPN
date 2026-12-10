@@ -54,7 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
@@ -486,9 +486,8 @@ fun SettingsScreen(
                                 Text(
                                     text = strings.settingsBackupExport,
                                     style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                             OutlinedButton(
@@ -496,7 +495,7 @@ fun SettingsScreen(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 46.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settings_import_backup_button"),
                                 shape = RoundedCornerShape(13.dp)
                             ) {
@@ -505,8 +504,8 @@ fun SettingsScreen(
                                 Text(
                                     text = strings.settingsBackupImport,
                                     style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -550,9 +549,7 @@ fun SettingsScreen(
                                 Text(
                                     text = strings.settingsLogsSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             PalangStatusPill(
@@ -673,9 +670,9 @@ fun SettingsScreen(
                                             fontWeight = FontWeight.SemiBold
                                         ),
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(vertical = 8.dp)
                                     )
                                 }
                                 IconButton(
@@ -719,8 +716,7 @@ fun SettingsScreen(
                                     text = strings.settingsPlayStoreOpenAction,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    textAlign = TextAlign.Center
                                 )
                             }
                             OutlinedButton(
@@ -741,8 +737,8 @@ fun SettingsScreen(
                                 Text(
                                     text = strings.settingsPlayStoreShareAction,
                                     style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }

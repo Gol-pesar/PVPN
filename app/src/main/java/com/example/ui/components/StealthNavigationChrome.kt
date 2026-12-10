@@ -1,15 +1,7 @@
 package com.example.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,7 +54,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -69,13 +62,14 @@ import com.example.model.AppLang
 import com.example.model.ThemePref
 import com.example.model.VpnState
 import com.example.ui.i18n.AppStrings
+import com.example.ui.theme.BodyFont
 import com.example.ui.theme.DisplayFont
-import com.example.ui.theme.MonoFont
 import com.example.ui.theme.specularBorderBrush
 
 /**
- * Editorial floating top header with PalaNG double-bezel emblem, live connection status tag,
- * and smoked-glass unified utility capsule (Language | Color Theme | Light/Dark).
+ * Couture Luxury Top Header:
+ * satin jewel emblem with live status dot, bold PalaNG wordmark, full clear status label,
+ * and smoked-glass utility capsule (Language | Color Theme | Light/Dark).
  */
 @Composable
 fun StealthTopHeader(
@@ -90,12 +84,12 @@ fun StealthTopHeader(
     onCycleTheme: () -> Unit
 ) {
     val capsuleBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f)
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
     }
     val capsuleBorder = specularBorderBrush(isDark = isDark, outline = MaterialTheme.colorScheme.outline)
-    val dividerColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.35f else 0.45f)
+    val dividerColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.38f else 0.48f)
 
     val liveTagText = when (vpnState) {
         is VpnState.Connected -> strings.statusConnected
@@ -112,28 +106,29 @@ fun StealthTopHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Brand Lockup + Live Telemetry Tag
+        // Brand Lockup + Clear Status Readout
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            modifier = Modifier.weight(1f)
         ) {
             Box(contentAlignment = Alignment.BottomEnd) {
                 Box(
                     modifier = Modifier
                         .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(15.dp))
                         .background(
                             if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh
                             else MaterialTheme.colorScheme.surface
                         )
                         .border(
-                            width = 1.2.dp,
+                            width = 1.25.dp,
                             brush = specularBorderBrush(
                                 isDark = isDark,
                                 outline = MaterialTheme.colorScheme.outline,
                                 accent = if (vpnState is VpnState.Connected) statusAccent else MaterialTheme.colorScheme.secondary
                             ),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(15.dp)
                         )
                         .padding(2.dp)
                 ) {
@@ -143,7 +138,7 @@ fun StealthTopHeader(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(13.dp))
                     )
                 }
 
@@ -174,7 +169,7 @@ fun StealthTopHeader(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -188,40 +183,40 @@ fun StealthTopHeader(
                     Text(
                         text = liveTagText,
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = if (vpnState is VpnState.Disconnected) DisplayFont else MonoFont,
-                            letterSpacing = if (vpnState is VpnState.Disconnected) 2.2.sp else 0.4.sp,
+                            fontFamily = if (vpnState is VpnState.Disconnected) DisplayFont else BodyFont,
+                            letterSpacing = if (vpnState is VpnState.Disconnected) 2.0.sp else 0.sp,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp
+                            fontSize = 11.sp
                         ),
                         color = if (vpnState is VpnState.Disconnected) {
                             MaterialTheme.colorScheme.secondary
                         } else {
                             statusAccent
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        }
                     )
                 }
             }
         }
 
-        // Floating Smoked-Glass Control Capsule
+        Spacer(Modifier.width(8.dp))
+
+        // Satin-Glass Control Capsule
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(999.dp),
             color = capsuleBg,
             border = BorderStroke(1.dp, capsuleBorder),
-            shadowElevation = if (isDark) 5.dp else 2.dp
+            shadowElevation = if (isDark) 6.dp else 2.dp
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.height(44.dp)
+                modifier = Modifier.height(46.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .widthIn(min = 44.dp)
-                        .clip(RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp))
+                        .heightIn(min = 46.dp)
+                        .widthIn(min = 46.dp)
+                        .clip(RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp))
                         .clickable(
                             role = Role.Button,
                             onClick = onToggleLang
@@ -247,7 +242,7 @@ fun StealthTopHeader(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(46.dp)
                         .clickable(
                             role = Role.Button,
                             onClick = onOpenColorTheme
@@ -277,8 +272,8 @@ fun StealthTopHeader(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(topEnd = 999.dp, bottomEnd = 999.dp))
                         .clickable(
                             role = Role.Button,
                             onClick = onCycleTheme
@@ -305,9 +300,9 @@ private data class DockTabItem(
 )
 
 /**
- * Signature Expanding-Pill Floating Dock.
- * The active destination expands smoothly into a bold accent capsule with icon + label,
- * while inactive destinations stay crisp and minimal with accessible >=48dp touch targets.
+ * Couture Frosted Floating 5-Tab Navigation Bar:
+ * Every destination clearly shows its icon AND full readable label (never hidden, never truncated),
+ * with a luminous satin-accent pill illuminating the active destination.
  */
 @Composable
 fun FloatingCapsuleDock(
@@ -342,95 +337,82 @@ fun FloatingCapsuleDock(
         modifier = modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(30.dp),
+            shape = RoundedCornerShape(28.dp),
             color = dockBg,
             border = BorderStroke(1.dp, dockBorder),
-            shadowElevation = if (isDark) 14.dp else 8.dp,
+            shadowElevation = if (isDark) 16.dp else 9.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 520.dp)
+                .widthIn(max = 560.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 7.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceEvenly
             ) {
                 tabs.forEach { tab ->
                     val selected = selectedTab == tab.index
-                    val pillColor by animateColorAsState(
+                    val pillBg by animateColorAsState(
                         targetValue = if (selected) {
-                            MaterialTheme.colorScheme.secondary
+                            MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.20f else 0.14f)
                         } else {
                             Color.Transparent
                         },
                         animationSpec = tween(220),
                         label = "dock_pill_${tab.index}"
                     )
-                    val iconTint by animateColorAsState(
+                    val contentColor by animateColorAsState(
                         targetValue = if (selected) {
-                            MaterialTheme.colorScheme.onSecondary
+                            MaterialTheme.colorScheme.secondary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         animationSpec = tween(220),
-                        label = "dock_icon_${tab.index}"
+                        label = "dock_fg_${tab.index}"
                     )
 
                     val interactionSource = remember { MutableInteractionSource() }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                         modifier = Modifier
-                            .animateContentSize(
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                )
-                            )
-                            .heightIn(min = 48.dp)
-                            .widthIn(min = 48.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(pillColor)
+                            .weight(1f)
+                            .heightIn(min = 54.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(pillBg)
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = ripple(bounded = true),
                                 role = Role.Tab,
                                 onClick = { onSelectTab(tab.index) }
                             )
-                            .padding(
-                                horizontal = if (selected) 16.dp else 12.dp,
-                                vertical = 10.dp
-                            )
+                            .padding(horizontal = 2.dp, vertical = 6.dp)
                             .testTag(tab.testTag)
                     ) {
                         Icon(
                             imageVector = tab.icon,
                             contentDescription = tab.label,
-                            tint = iconTint,
+                            tint = contentColor,
                             modifier = Modifier.size(21.dp)
                         )
-                        AnimatedVisibility(
-                            visible = selected,
-                            enter = fadeIn(tween(180)) + expandHorizontally(tween(220)),
-                            exit = fadeOut(tween(120)) + shrinkHorizontally(tween(180))
-                        ) {
-                            Text(
-                                text = tab.label,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = MaterialTheme.colorScheme.onSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 7.dp)
-                            )
-                        }
+                        Text(
+                            text = tab.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = BodyFont,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = contentColor,
+                            textAlign = TextAlign.Center,
+                            softWrap = true
+                        )
                     }
                 }
             }

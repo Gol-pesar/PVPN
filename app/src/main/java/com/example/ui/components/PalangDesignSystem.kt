@@ -45,23 +45,23 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.ui.theme.DisplayFont
+import com.example.ui.theme.BodyFont
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.specularBorderBrush
 
 /**
- * Architectural sculpted surface panel used uniformly across all PalaNG screens.
- * Supports optional top-lit accent specular rim and a vertical status LED rail on the start edge.
+ * Couture Satin-Glass Surface Panel used uniformly across all PalaNG screens.
+ * Features a top-lit metallic hairline rim and optional floating start-edge jewel accent bar.
  */
 @Composable
 fun PalangPanel(
     isDark: Boolean,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape = RoundedCornerShape(24.dp),
     accentBorder: Color? = null,
     accentRailColor: Color? = null,
     containerColor: Color? = null,
@@ -70,9 +70,9 @@ fun PalangPanel(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val bg = containerColor ?: if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
     }
     val borderBrush = specularBorderBrush(
         isDark = isDark,
@@ -95,7 +95,7 @@ fun PalangPanel(
         shape = shape,
         color = bg,
         border = BorderStroke(if (accentBorder != null) 1.25.dp else 1.dp, borderBrush),
-        shadowElevation = if (isDark) 3.dp else 1.5.dp
+        shadowElevation = if (isDark) 4.dp else 2.dp
     ) {
         if (accentRailColor != null) {
             Row(
@@ -106,8 +106,10 @@ fun PalangPanel(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(4.dp)
+                        .padding(start = 5.dp, top = 12.dp, bottom = 12.dp)
+                        .width(3.5.dp)
                         .fillMaxHeight()
+                        .clip(CircleShape)
                         .background(
                             Brush.verticalGradient(
                                 listOf(
@@ -137,7 +139,7 @@ fun PalangPanel(
 }
 
 /**
- * Editorial numbered chapter header (e.g. `01` · NETWORK & ROUTING ─────────)
+ * Editorial numbered chapter header — always shows the complete title clearly without truncation.
  */
 @Composable
 fun PalangSectionHeader(
@@ -150,14 +152,14 @@ fun PalangSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 2.dp, vertical = 2.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(7.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.9f else 0.95f),
-            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.32f))
+            shape = RoundedCornerShape(9.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.92f else 0.98f),
+            border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.36f))
         ) {
             Text(
                 text = index,
@@ -167,24 +169,17 @@ fun PalangSectionHeader(
                     letterSpacing = 0.6.sp
                 ),
                 color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontFamily = DisplayFont,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.3.sp
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = BodyFont,
+                fontWeight = FontWeight.Bold
             ),
             color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        HorizontalDivider(
-            modifier = Modifier.weight(1f),
-            thickness = 0.75.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.38f else 0.45f)
+            modifier = Modifier.weight(1f)
         )
         if (trailing != null) {
             trailing()
@@ -193,7 +188,7 @@ fun PalangSectionHeader(
 }
 
 /**
- * Tonal squircle icon emblem with crisp hairline frame.
+ * Tonal squircle icon emblem with satin hairline frame.
  */
 @Composable
 fun PalangIconBadge(
@@ -201,7 +196,7 @@ fun PalangIconBadge(
     tint: Color,
     isDark: Boolean,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
+    size: Dp = 42.dp,
     iconSize: Dp = 20.dp,
     contentDescription: String? = null
 ) {
@@ -209,12 +204,12 @@ fun PalangIconBadge(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(13.dp))
             .background(tint.copy(alpha = if (isDark) 0.16f else 0.11f))
             .border(
-                width = 0.8.dp,
-                color = tint.copy(alpha = if (isDark) 0.34f else 0.26f),
-                shape = RoundedCornerShape(12.dp)
+                width = 0.85.dp,
+                color = tint.copy(alpha = if (isDark) 0.34f else 0.25f),
+                shape = RoundedCornerShape(13.dp)
             )
     ) {
         Icon(
@@ -227,7 +222,7 @@ fun PalangIconBadge(
 }
 
 /**
- * Crisp micro status/protocol badge pill.
+ * Crisp full-text status or protocol pill (never truncates).
  */
 @Composable
 fun PalangStatusPill(
@@ -241,11 +236,11 @@ fun PalangStatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(999.dp),
-        color = accent.copy(alpha = if (isDark) 0.16f else 0.11f),
-        border = BorderStroke(0.8.dp, accent.copy(alpha = if (isDark) 0.42f else 0.30f))
+        color = accent.copy(alpha = if (isDark) 0.16f else 0.12f),
+        border = BorderStroke(0.85.dp, accent.copy(alpha = if (isDark) 0.42f else 0.30f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -260,20 +255,18 @@ fun PalangStatusPill(
             Text(
                 text = text,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = if (mono) MonoFont else MaterialTheme.typography.labelSmall.fontFamily,
+                    fontFamily = if (mono) MonoFont else BodyFont,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = if (mono) 0.5.sp else 0.sp
+                    letterSpacing = if (mono) 0.4.sp else 0.sp
                 ),
-                color = accent,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = accent
             )
         }
     }
 }
 
 /**
- * Recessed architectural segmented control item.
+ * Recessed segmented control item.
  */
 data class PalangSegmentItem(
     val id: String,
@@ -283,7 +276,7 @@ data class PalangSegmentItem(
 )
 
 /**
- * Sleek custom segmented selector with recessed track and luminous selected capsule.
+ * Sleek segmented selector with full multi-line text clarity (never truncates with ellipsis).
  */
 @Composable
 fun PalangSegmentedBar(
@@ -294,20 +287,21 @@ fun PalangSegmentedBar(
     modifier: Modifier = Modifier
 ) {
     val trackBg = if (isDark) {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
     } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.82f)
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f)
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(16.dp),
         color = trackBg,
-        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.45f else 0.55f))
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.48f else 0.58f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(IntrinsicSize.Min)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -337,8 +331,9 @@ fun PalangSegmentedBar(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .fillMaxHeight()
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .background(pillBg)
                         .clickable(
                             role = Role.Tab,
@@ -361,10 +356,10 @@ fun PalangSegmentedBar(
                     Text(
                         text = item.label,
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                         color = fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        textAlign = TextAlign.Center,
+                        softWrap = true
                     )
                 }
             }
@@ -373,7 +368,7 @@ fun PalangSegmentedBar(
 }
 
 /**
- * Unified grouped toggle row for Settings and Home quick controls.
+ * Unified grouped toggle row with full, crisp descriptions.
  */
 @Composable
 fun PalangToggleRow(
@@ -391,7 +386,7 @@ fun PalangToggleRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 60.dp)
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -404,12 +399,12 @@ fun PalangToggleRow(
         )
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
@@ -433,7 +428,7 @@ fun PalangToggleRow(
 }
 
 /**
- * Tactile vertical icon-on-top architectural action tile (used in Configs import bar & Home quick actions).
+ * Tactile vertical icon-on-top action tile with full centered text (never truncates with ellipsis).
  */
 @Composable
 fun PalangActionTile(
@@ -447,43 +442,44 @@ fun PalangActionTile(
     highlighted: Boolean = false
 ) {
     val bg = when {
-        highlighted -> accent.copy(alpha = if (isDark) 0.22f else 0.14f)
-        isDark -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
+        highlighted -> accent.copy(alpha = if (isDark) 0.20f else 0.13f)
+        isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f)
+        else -> MaterialTheme.colorScheme.surface
     }
     val borderColor = if (highlighted) {
         accent.copy(alpha = 0.55f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.36f else 0.55f)
+        MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.45f else 0.60f)
     }
     Surface(
-        modifier = modifier.heightIn(min = 68.dp),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.heightIn(min = 78.dp),
+        shape = RoundedCornerShape(18.dp),
         color = bg,
         border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (isDark) 2.dp else 1.dp,
         onClick = onClick,
         enabled = enabled
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 11.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+            verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(21.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                textAlign = TextAlign.Center,
+                softWrap = true
             )
         }
     }
@@ -496,7 +492,7 @@ fun PalangHairlineDivider(
 ) {
     HorizontalDivider(
         modifier = modifier.fillMaxWidth(),
-        thickness = 0.7.dp,
-        color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.30f else 0.42f)
+        thickness = 0.75.dp,
+        color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.34f else 0.46f)
     )
 }

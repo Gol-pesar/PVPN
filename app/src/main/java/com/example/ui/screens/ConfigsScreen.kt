@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -70,7 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.AmirConfigCodec
@@ -309,11 +311,10 @@ fun ConfigsScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = strings.findingFastestLabel,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            textAlign = TextAlign.Center
                                         )
                                     } else {
                                         Icon(
@@ -325,11 +326,10 @@ fun ConfigsScreen(
                                         Spacer(Modifier.width(5.dp))
                                         Text(
                                             text = strings.connectFastestAction,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            textAlign = TextAlign.Center
                                         )
                                     }
                                 }
@@ -342,7 +342,7 @@ fun ConfigsScreen(
                                 border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = 46.dp)
                                     .testTag("configs_clean_ip_scanner_button")
                             ) {
                                 Row(
@@ -359,11 +359,10 @@ fun ConfigsScreen(
                                     Spacer(Modifier.width(5.dp))
                                     Text(
                                         text = strings.cleanIpScannerAction,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        textAlign = TextAlign.Center
                                     )
                                 }
                             }
@@ -499,23 +498,19 @@ fun ConfigsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = activeSub.name,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 if (activeSub.url.isNotBlank()) {
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                         Text(
                                             text = activeSub.url,
                                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -754,10 +749,8 @@ private fun FolderPillTab(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = fg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                color = fg
             )
             Surface(
                 shape = CircleShape,
@@ -779,6 +772,7 @@ private fun FolderPillTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SlimProfileCard(
     isDark: Boolean,
@@ -798,7 +792,7 @@ private fun SlimProfileCard(
 
     PalangPanel(
         isDark = isDark,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         accentBorder = if (isSelected) activeAccent else null,
         accentRailColor = if (isSelected) activeAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
         containerColor = if (isSelected) {
@@ -806,20 +800,20 @@ private fun SlimProfileCard(
         } else {
             null
         },
-        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 11.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         onClick = onSelect,
         modifier = Modifier.testTag("profile_card_${profile.id}")
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // Row 1: Active Badge + Name + Protocol Tag + Latency Pill
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            // Row 1: Full Profile Name + Active Badge + Protocol Pill + Latency Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     if (isSelected) {
@@ -827,7 +821,9 @@ private fun SlimProfileCard(
                             Icons.Filled.CheckCircle,
                             contentDescription = null,
                             tint = activeAccent,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier
+                                .size(18.dp)
+                                .align(Alignment.CenterVertically)
                         )
                     }
                     Text(
@@ -835,19 +831,18 @@ private fun SlimProfileCard(
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                     PalangStatusPill(
                         text = profile.protocol.displayName,
                         accent = activeAccent,
                         isDark = isDark,
-                        mono = true
+                        mono = true,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                 }
 
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
 
                 ConfigRealDelayPill(
                     isDark = isDark,
@@ -858,37 +853,30 @@ private fun SlimProfileCard(
                 )
             }
 
-            // Row 2: Monospace Endpoint Strip + Optional Folder Tag
-            Row(
+            // Row 2: Full Monospace Endpoint + Optional Folder Tag
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        val proxySuffix = if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
-                            " • ${profile.proxyIp}"
-                        } else {
-                            ""
-                        }
-                        Text(
-                            text = "${profile.workerHost}$proxySuffix",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    val proxySuffix = if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
+                        "  •  ${profile.proxyIp}"
+                    } else {
+                        ""
                     }
-                    if (!subscriptionName.isNullOrBlank()) {
-                        Text(
-                            text = subscriptionName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = activeAccent,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Text(
+                        text = "${profile.workerHost}$proxySuffix",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!subscriptionName.isNullOrBlank()) {
+                    Text(
+                        text = subscriptionName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = activeAccent,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 

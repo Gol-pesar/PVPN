@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,7 +48,7 @@ import com.example.ui.components.PalangIconBadge
 import com.example.ui.components.PalangPanel
 import com.example.ui.components.PalangStatusPill
 import com.example.ui.i18n.AppStrings
-import com.example.ui.theme.DisplayFont
+import com.example.ui.theme.BodyFont
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.StatusConnectedDark
 import com.example.ui.theme.StatusConnectedLight
@@ -68,8 +67,8 @@ fun LogsScreen(
     val okColor = if (isDark) StatusConnectedDark else StatusConnectedLight
     val warnColor = if (isDark) StatusConnectingDark else StatusConnectingLight
     val errColor = MaterialTheme.colorScheme.error
-    val terminalBg = if (isDark) Color(0xFF070A0F) else Color(0xFFF4F7FB)
-    val terminalChromeBg = if (isDark) Color(0xFF0D131D) else Color(0xFFE9EFF7)
+    val terminalBg = if (isDark) Color(0xFF0A0A0F) else Color(0xFFF7F6F3)
+    val terminalChromeBg = if (isDark) Color(0xFF13131B) else Color(0xFFECEAE3)
 
     if (onBack != null) {
         BackHandler(onBack = onBack)
@@ -125,12 +124,10 @@ fun LogsScreen(
                             Text(
                                 text = strings.logsTitle,
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = DisplayFont,
+                                    fontFamily = BodyFont,
                                     fontWeight = FontWeight.Bold
                                 ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             PalangStatusPill(
                                 text = "${logs.size} EVENTS",
@@ -370,12 +367,10 @@ fun LogsScreen(
                                                 text = "[${entry.tag}]",
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     fontFamily = MonoFont,
-                                                    fontSize = 10.5.sp,
+                                                    fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold
                                                 ),
-                                                color = tagColor,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                color = tagColor
                                             )
                                         }
                                         Text(

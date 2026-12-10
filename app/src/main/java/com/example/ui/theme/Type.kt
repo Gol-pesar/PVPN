@@ -26,18 +26,19 @@ val MonoFont = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Bold)
 )
 
+// Crisp, generous typography tuned for effortless Persian (Vazirmatn) and Latin readability.
 val PalangTypography = Typography(
     displaySmall = TextStyle(
         fontFamily = DisplayFont,
         fontWeight = FontWeight.Bold,
         fontSize = 30.sp,
         lineHeight = 36.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.4).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = DisplayFont,
+        fontFamily = BodyFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
+        fontSize = 23.sp,
         lineHeight = 32.sp
     ),
     titleLarge = TextStyle(
@@ -48,15 +49,15 @@ val PalangTypography = Typography(
     ),
     titleMedium = TextStyle(
         fontFamily = BodyFont,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 24.sp
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.5.sp,
+        lineHeight = 25.sp
     ),
     titleSmall = TextStyle(
         fontFamily = BodyFont,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 21.sp
+        fontWeight = FontWeight.Bold,
+        fontSize = 14.5.sp,
+        lineHeight = 22.sp
     ),
     bodyLarge = TextStyle(
         fontFamily = BodyFont,
@@ -67,31 +68,31 @@ val PalangTypography = Typography(
     bodyMedium = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.5.sp,
-        lineHeight = 21.sp
+        fontSize = 14.sp,
+        lineHeight = 22.sp
     ),
     bodySmall = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.5.sp,
-        lineHeight = 19.sp
+        fontSize = 13.sp,
+        lineHeight = 20.sp
     ),
     labelLarge = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.5.sp,
-        lineHeight = 20.sp
+        fontSize = 14.sp,
+        lineHeight = 21.sp
     ),
     labelMedium = TextStyle(
         fontFamily = BodyFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.5.sp,
         lineHeight = 18.sp
     ),
     labelSmall = TextStyle(
         fontFamily = BodyFont,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.5.sp,
+        fontSize = 12.sp,
         lineHeight = 17.sp
     )
 )

@@ -50,7 +50,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.model.UpstreamProxyConfig
@@ -90,8 +89,6 @@ internal fun ProxyEndpointRow(
                     fontWeight = FontWeight.Bold
                 ),
                 color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -187,8 +184,6 @@ internal fun UpstreamProxySettingsCard(
                             text = upstreamProxy.endpointSummary,
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFont),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
