@@ -744,6 +744,9 @@ class VpnPrefsRepo(private val context: Context) {
                         put("proxyDomain", p.proxyDomain)
                         put("nat64Prefix", p.nat64Prefix)
                         put("subscriptionId", p.subscriptionId)
+                        if (p.workerHosts.isNotEmpty()) {
+                            put("workerHosts", JSONArray(p.workerHosts))
+                        }
                     }
                 )
             }
@@ -763,6 +766,14 @@ class VpnPrefsRepo(private val context: Context) {
                         val uuid = obj.optString("uuid").trim()
                         if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
                         val protocol = AmirProtocolType.fromId(obj.optString("protocol"))
+                        val extraWorkerHosts = buildList {
+                            obj.optJSONArray("workerHosts")?.let { wArr ->
+                                for (wIdx in 0 until wArr.length()) {
+                                    val h = wArr.optString(wIdx).trim()
+                                    if (h.isNotEmpty()) add(h)
+                                }
+                            }
+                        }
                         add(
                             VpnProfile(
                                 id = id,
@@ -779,7 +790,8 @@ class VpnPrefsRepo(private val context: Context) {
                                 proxyIp = obj.optString("proxyIp").trim(),
                                 proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
                                 nat64Prefix = obj.optString("nat64Prefix").trim(),
-                                subscriptionId = obj.optString("subscriptionId").trim()
+                                subscriptionId = obj.optString("subscriptionId").trim(),
+                                workerHosts = extraWorkerHosts
                             )
                         )
                     }

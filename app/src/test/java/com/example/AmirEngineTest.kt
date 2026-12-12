@@ -1488,7 +1488,120 @@ class AmirEngineTest {
         )
     }
 
+    @Test
+    fun `amir4 cluster worker name generation produces 10 distinct valid Cloudflare slugs within 63 chars`() {
+        assertTrue(com.example.vpn.DeployPreset.AMIR4.deploysWorkerCluster)
+        assertEquals(10, com.example.vpn.DeployPreset.AMIR4.workerDeployCount)
+        assertFalse(com.example.vpn.DeployPreset.AMIR1.deploysWorkerCluster)
+        assertEquals(1, com.example.vpn.DeployPreset.AMIR1.workerDeployCount)
+        assertFalse(com.example.vpn.DeployPreset.AMIR2.deploysWorkerCluster)
+        assertFalse(com.example.vpn.DeployPreset.AMIR2_1.deploysWorkerCluster)
+
+        val names = com.example.vpn.CloudflareDeployer.generateClusterWorkerNames(
+            baseName = "palang-amir4",
+            count = 10,
+            isFa = false
+        )
+        assertEquals(10, names.size)
+        assertEquals(10, names.toSet().size)
+        assertEquals("palang-amir4-1", names.first())
+        assertEquals("palang-amir4-10", names.last())
+        assertTrue(names.all { it.length <= 63 && it.matches(Regex("^[a-z0-9][a-z0-9-]*[a-z0-9]$")) })
+
+        // Long base name (70 chars) must truncate cleanly so every suffixed name stays <= 63 chars and distinct.
+        val longBase = "a".repeat(70)
+        val longNames = com.example.vpn.CloudflareDeployer.generateClusterWorkerNames(
+            baseName = longBase,
+            count = 10,
+            isFa = false
+        )
+        assertEquals(10, longNames.size)
+        assertEquals(10, longNames.toSet().size)
+        assertTrue(longNames.all { it.length <= 63 && it.matches(Regex("^[a-z0-9][a-z0-9-]*[a-z0-9]$")) })
+    }
+
+    @Test
+    fun `amir4 10-worker cluster config key encodes decodes and preserves all 10 hosts without client nat64`() {
+        val allHosts = (1..10).map { "palang-node-$it.demo-account.workers.dev" }
+        val key = com.example.vpn.CloudflareDeployer.makeConfigKey(
+            preset = com.example.vpn.DeployPreset.AMIR4,
+            authValue = "987654",
+            host = allHosts.first(),
+            workerName = "palang-node",
+            proxyIp = "104.16.10.20",
+            nat64Prefix = "2a02:898:146:64::",
+            extraHosts = allHosts.drop(1)
+        )
+
+        assertTrue("Expected amir4:// scheme", key.startsWith("amir4://"))
+        assertTrue("Expected workers= parameter in cluster key", key.contains("workers="))
+        assertFalse("NAT64 must stay worker-only and never appear in client config key", key.contains("nat64="))
+
+        val decoded = com.example.model.AmirConfigCodec.decode(key)
+        assertTrue("Cluster amir4:// key must decode", decoded.isSuccess)
+        val profile = decoded.getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.AMIR4, profile.protocol)
+        assertEquals("987654", profile.uuid)
+        assertEquals("104.16.10.20", profile.proxyIp)
+        assertEquals("", profile.nat64Prefix)
+        assertTrue(profile.isMultiWorker)
+        assertEquals(10, profile.allWorkerHosts.size)
+        assertEquals(allHosts, profile.allWorkerHosts)
+        assertEquals(allHosts.drop(1), profile.workerHosts)
+
+        // Re-encode and decode again to verify full round-trip fidelity
+        val reEncoded = com.example.model.AmirConfigCodec.encode(profile)
+        assertTrue(reEncoded.contains("workers="))
+        val reDecoded = com.example.model.AmirConfigCodec.decode(reEncoded).getOrThrow()
+        assertEquals(allHosts, reDecoded.allWorkerHosts)
+        assertEquals(profile.uuid, reDecoded.uuid)
+        assertEquals(profile.proxyIp, reDecoded.proxyIp)
+    }
+
+    @Test
+    fun `directAmirDialer distributes across all 10 workers evenly and fails over around penalized or excluded hosts`() {
+        val dialer = com.example.vpn.DirectAmirDialer(socketProtector = null)
+        val hosts = (1..10).map { "cluster-$it.example.workers.dev" }
+        hosts.forEach { dialer.clearWorkerPenalty(it) }
+
+        val t0 = 1_000_000L
+        // 10 consecutive picks must visit all 10 unique worker hosts once each
+        val firstPass = (1..10).map {
+            dialer.pickNextWorkerHost(hosts, excludeHost = null, nowMs = t0)
+        }
+        assertEquals(10, firstPass.toSet().size)
+        assertEquals(hosts.toSet(), firstPass.toSet())
+
+        // Penalize host 3 and verify it is skipped during cooldown
+        val badHost = hosts[2]
+        dialer.penalizeWorkerHost(badHost, nowMs = t0)
+        val duringCooldown = (1..18).map {
+            dialer.pickNextWorkerHost(hosts, excludeHost = null, nowMs = t0 + 1_000L)
+        }
+        assertFalse("Penalized worker host must be skipped during cooldown", badHost in duringCooldown)
+        assertEquals(9, duringCooldown.toSet().size)
+
+        // Exclude host 1 explicitly for instant failover
+        val excluded = hosts[0]
+        val failoverPick = dialer.pickNextWorkerHost(
+            hosts,
+            excludeHost = excluded,
+            nowMs = t0 + 1_000L
+        )
+        assertTrue(failoverPick != excluded && failoverPick != badHost)
+
+        // After cooldown expires (> 8s), badHost re-enters active rotation
+        val afterCooldown = (1..10).map {
+            dialer.pickNextWorkerHost(hosts, excludeHost = null, nowMs = t0 + 10_000L)
+        }
+        assertTrue("Host should re-enter rotation after cooldown expires", badHost in afterCooldown)
+        assertEquals(10, afterCooldown.toSet().size)
+
+        hosts.forEach { dialer.clearWorkerPenalty(it) }
+    }
+
 }
+
 
 
 

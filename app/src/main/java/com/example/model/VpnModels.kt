@@ -138,8 +138,27 @@ data class VpnProfile(
     val proxyIp: String = "",
     val proxyDomain: String = DEFAULT_PROXY_DOMAIN,
     val nat64Prefix: String = "",
-    val subscriptionId: String = ""
+    val subscriptionId: String = "",
+    val workerHosts: List<String> = emptyList()
 ) {
+    val allWorkerHosts: List<String>
+        get() = buildList {
+            val seen = HashSet<String>()
+            val primary = AmirConfigCodec.extractHost(workerUrl).ifEmpty { workerHost.trim() }
+            if (primary.isNotEmpty() && seen.add(primary.lowercase())) {
+                add(primary)
+            }
+            for (raw in workerHosts) {
+                val cleaned = AmirConfigCodec.extractHost(raw).ifEmpty { raw.trim() }
+                if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase())) {
+                    add(cleaned)
+                }
+            }
+        }
+
+    val isMultiWorker: Boolean
+        get() = allWorkerHosts.size > 1
+
     val cleanIpList: List<String>
         get() = cleanIp.split(',', ';', '\n', '\r', ' ')
             .map { it.trim() }

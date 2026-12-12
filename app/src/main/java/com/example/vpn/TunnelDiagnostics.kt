@@ -63,7 +63,8 @@ object TunnelDiagnostics {
 
     fun routeCacheKey(profile: VpnProfile?): String {
         if (profile == null) return "none"
-        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp.trim()}|${profile.nat64Prefix.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
+        val clusterCount = profile.allWorkerHosts.size
+        return "${profile.id}|${profile.protocol.id}|w$clusterCount|${profile.proxyIp.trim()}|${profile.nat64Prefix.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
     }
 
     fun resolveLocationWithCache(
@@ -320,10 +321,11 @@ object TunnelDiagnostics {
 
     private fun buildRouteLabel(profile: VpnProfile): String {
         val cleanIps = profile.cleanIpList
+        val clusterPrefix = if (profile.isMultiWorker) "${profile.allWorkerHosts.size} Workers • " else ""
         val base = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
-            if (cleanIps.size > 1) "${cleanIps.size} Clean IPs" else "Clean IP (${cleanIps.first()})"
+            if (cleanIps.size > 1) "$clusterPrefix${cleanIps.size} Clean IPs" else "${clusterPrefix}Clean IP (${cleanIps.first()})"
         } else {
-            "Direct (${profile.workerHost.trim()})"
+            if (profile.isMultiWorker) "${profile.allWorkerHosts.size} Workers • Direct" else "Direct (${profile.workerHost.trim()})"
         }
         return if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
             "$base • Proxy ${profile.proxyIp.trim()}"

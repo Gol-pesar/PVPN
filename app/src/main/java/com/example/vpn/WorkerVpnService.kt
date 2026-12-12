@@ -252,7 +252,7 @@ class WorkerVpnService : VpnService() {
             }
             publishState(VpnState.Connecting(candidate.name, mode))
 
-            val useRust = RustCoreBridge.isAvailable && !settings.bypassIran
+            val useRust = RustCoreBridge.isAvailable && !settings.bypassIran && !candidate.isMultiWorker
             val connected = if (useRust) {
                 tryStartNativeRustVpn(candidate, settings, mode)
             } else {
@@ -292,7 +292,8 @@ class WorkerVpnService : VpnService() {
         val upstream = settings.upstreamProxy
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
         val bypassNote = if (settings.bypassIran) " [Bypass .ir]" else ""
-        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag) -> ${profile.workerHost}$upstreamNote$bypassNote")
+        val clusterNote = if (profile.isMultiWorker) " [${profile.allWorkerHosts.size} Workers Parallel]" else ""
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag)$clusterNote -> ${profile.workerHost}$upstreamNote$bypassNote")
 
         val dialer = DirectAmirDialer(
             socketProtector = { sock -> protect(sock) },

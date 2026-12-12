@@ -167,6 +167,7 @@ interface AppStrings {
     val signupPresetAmir21: String
     val signupPresetAmir4: String
     val signupPresetCustom: String
+    val signupAmir4ClusterNote: String
     val signupWorkerNameLabel: String
     val signupWorkerUrlLabel: String
     val signupUuidLabel: String
@@ -179,7 +180,12 @@ interface AppStrings {
     val signupAzureSearchHint: String
     val signupCustomAzureLabel: String
     val signupDeployAction: String
+    val signupDeployClusterAction: String
     val signupDeploying: String
+    val signupClusterProgressFormat: String
+    val signupClusterWorkersLabel: String
+    val multiWorkerBadgeFormat: String
+    val extraWorkerHostsHint: String
     val signupStageVerifying: String
     val signupStageFetching: String
     val signupStageSubdomain: String
@@ -479,8 +485,9 @@ private object FaStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (رمز)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
-    override val signupPresetAmir4 = "AMIR4 (جدید)"
+    override val signupPresetAmir4 = "AMIR4 (۱۰ ورکر)"
     override val signupPresetCustom = "لینک دلخواه"
+    override val signupAmir4ClusterNote = "پروتکل AMIR4 به صورت همزمان ۱۰ ورکر با مشخصات کاملاً یکسان و نام‌های متفاوت (name-1 تا name-10) می‌سازد و هنگام اتصال، ترافیک را به‌طور همزمان از هر ۱۰ ورکر عبور می‌دهد تا سرعت بالاتر برود."
     override val signupWorkerNameLabel = "نام ورکر"
     override val signupWorkerUrlLabel = "لینک فایل ورکر در GitHub"
     override val signupUuidLabel = "UUID (برای AMIR1)"
@@ -493,7 +500,12 @@ private object FaStrings : AppStrings {
     override val signupAzureSearchHint = "جستجوی کشور یا منطقه Azure..."
     override val signupCustomAzureLabel = "منطقه Azure دلخواه (اختیاری)"
     override val signupDeployAction = "ساخت و دیپلوی ورکر + Key و QR"
+    override val signupDeployClusterAction = "ساخت ۱۰ ورکر همزمان + Key و QR"
     override val signupDeploying = "در حال دیپلوی..."
+    override val signupClusterProgressFormat = "در حال ساخت ورکر %d از %d..."
+    override val signupClusterWorkersLabel = "ورکرهای ساخته‌شده (%d)"
+    override val multiWorkerBadgeFormat = "%d ورکر همزمان"
+    override val extraWorkerHostsHint = "ورکرهای اضافی همزمان (هر خط یا با ویرگول)"
     override val signupStageVerifying = "در حال تایید Token کلودفلر..."
     override val signupStageFetching = "در حال دریافت کد ورکر از گیت‌هاب..."
     override val signupStageSubdomain = "در حال بررسی زیردامنه workers.dev..."
@@ -780,8 +792,9 @@ private object EnStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (Secret)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
-    override val signupPresetAmir4 = "AMIR4 (New)"
+    override val signupPresetAmir4 = "AMIR4 (10x Workers)"
     override val signupPresetCustom = "Custom URL"
+    override val signupAmir4ClusterNote = "AMIR4 deploys 10 identical workers concurrently with distinct names (name-1 to name-10) and routes traffic across all 10 workers simultaneously for higher throughput."
     override val signupWorkerNameLabel = "Worker Name"
     override val signupWorkerUrlLabel = "GitHub Worker URL"
     override val signupUuidLabel = "UUID (for AMIR1)"
@@ -794,7 +807,12 @@ private object EnStrings : AppStrings {
     override val signupAzureSearchHint = "Search Azure country or region..."
     override val signupCustomAzureLabel = "Custom Azure Region (optional)"
     override val signupDeployAction = "Deploy Worker + Key & QR"
+    override val signupDeployClusterAction = "Deploy 10 Workers + Key & QR"
     override val signupDeploying = "Deploying..."
+    override val signupClusterProgressFormat = "Deploying worker %d of %d..."
+    override val signupClusterWorkersLabel = "Deployed Workers (%d)"
+    override val multiWorkerBadgeFormat = "%d Workers"
+    override val extraWorkerHostsHint = "Extra parallel worker hosts (comma or newline separated)"
     override val signupStageVerifying = "Verifying Cloudflare Token..."
     override val signupStageFetching = "Fetching worker script from GitHub..."
     override val signupStageSubdomain = "Preparing workers.dev subdomain..."

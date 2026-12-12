@@ -92,6 +92,7 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.ln
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     isDark: Boolean,
@@ -201,9 +202,9 @@ fun HomeScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         PalangStatusPill(
                             text = when (vpnState) {
@@ -224,6 +225,17 @@ fun HomeScreen(
                                 isDark = isDark,
                                 mono = true
                             )
+                            if (activeProfile.isMultiWorker) {
+                                PalangStatusPill(
+                                    text = String.format(
+                                        strings.multiWorkerBadgeFormat,
+                                        activeProfile.allWorkerHosts.size
+                                    ),
+                                    accent = connectedAccent,
+                                    isDark = isDark,
+                                    mono = false
+                                )
+                            }
                         }
                     }
 
@@ -727,6 +739,18 @@ private fun ActiveProfileBoardingCard(
                             mono = true,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
+                        if (activeProfile?.isMultiWorker == true) {
+                            PalangStatusPill(
+                                text = String.format(
+                                    strings.multiWorkerBadgeFormat,
+                                    activeProfile.allWorkerHosts.size
+                                ),
+                                accent = if (isDark) StatusConnectedDark else StatusConnectedLight,
+                                isDark = isDark,
+                                mono = false,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
                     }
 
                     if (activeProfile != null) {
@@ -739,10 +763,15 @@ private fun ActiveProfileBoardingCard(
                             }
                             val routeText = (vpnState as? VpnState.Connected)?.routeLabel
                                 ?: stats.activeRoute.ifBlank { edgeSummary }
+                            val hostDisplay = if (activeProfile.isMultiWorker) {
+                                "${activeProfile.workerHost}  (+${activeProfile.allWorkerHosts.size - 1})"
+                            } else {
+                                activeProfile.workerHost
+                            }
 
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = activeProfile.workerHost,
+                                    text = hostDisplay,
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFamily = MonoFont,
                                         fontWeight = FontWeight.Medium

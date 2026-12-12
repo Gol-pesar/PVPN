@@ -76,6 +76,9 @@ data class SignupUiState(
     val isVerifying: Boolean = false,
     val isDeploying: Boolean = false,
     val deployStage: DeployStage? = null,
+    val deployCompletedCount: Int = 0,
+    val deployTotalCount: Int = 1,
+    val deployCurrentWorker: String = "",
     val errorMessage: String? = null,
     val deployResult: DeployResult? = null,
     val savedSubscriptionId: String? = null,
@@ -1086,6 +1089,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 isDeploying = true,
                 deployStage = DeployStage.VERIFYING_TOKEN,
+                deployCompletedCount = 0,
+                deployTotalCount = snap.preset.workerDeployCount,
+                deployCurrentWorker = "",
                 errorMessage = null
             )
         }
@@ -1104,13 +1110,23 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     nat64Prefix = if (snap.preset.supportsWorkerNat64) snap.nat64Prefix else "",
                     onStage = { stage ->
                         _signupState.update { it.copy(deployStage = stage) }
+                    },
+                    onWorkerProgress = { completed, total, currentName ->
+                        _signupState.update {
+                            it.copy(
+                                deployCompletedCount = completed,
+                                deployTotalCount = total,
+                                deployCurrentWorker = currentName
+                            )
+                        }
                     }
                 )
             }
             res.fold(
                 onSuccess = { deployRes ->
                     // Automatically add deployed config into a brand-new Subscription category and activate it
-                    val newSubName = "Cloudflare • ${deployRes.workerName}"
+                    val clusterTag = if (deployRes.isCluster) " (${deployRes.workerHosts.size}x)" else ""
+                    val newSubName = "Cloudflare • ${deployRes.workerName}$clusterTag"
                     val newSub = SubscriptionGroup(
                         id = UUID.randomUUID().toString(),
                         name = newSubName,
@@ -1135,6 +1151,9 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         current.copy(
                             isDeploying = false,
                             deployStage = null,
+                            deployCompletedCount = deployRes.workerHosts.size.coerceAtLeast(1),
+                            deployTotalCount = deployRes.workerHosts.size.coerceAtLeast(1),
+                            deployCurrentWorker = "",
                             verifiedAccount = verified,
                             selectedAccountId = deployRes.accountId,
                             workerName = deployRes.workerName,
@@ -1145,10 +1164,11 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                             savedSubscriptionName = if (decodedProfile != null) newSubName else null
                         )
                     }
+                    val countNote = if (deployRes.isCluster) " [${deployRes.workerHosts.size} Workers]" else ""
                     VpnStateStore.log(
                         LogLevel.SUCCESS,
                         "DEPLOY",
-                        "Worker '${deployRes.workerName}' deployed (${deployRes.preset.id}, ${deployRes.placement}) -> Subscription '$newSubName'"
+                        "Worker '${deployRes.workerName}'$countNote deployed (${deployRes.preset.id}, ${deployRes.placement}) -> Subscription '$newSubName'"
                     )
                 },
                 onFailure = { err ->
@@ -1157,6 +1177,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isDeploying = false,
                             deployStage = null,
+                            deployCompletedCount = 0,
+                            deployCurrentWorker = "",
                             errorMessage = msg
                         )
                     }
