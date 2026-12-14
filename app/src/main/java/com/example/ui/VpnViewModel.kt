@@ -546,11 +546,11 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                 error = null
             )
             try {
-                val results = TlsFragmentScanner.scanFragments(
+                val outcome = TlsFragmentScanner.scanFragmentsWithDiagnostics(
                     activeProfile = activeProfile,
                     upstreamProxy = upstream,
                     concurrency = 4,
-                    timeoutMs = 3_500
+                    timeoutMs = 5_500
                 ) { tested, totalCount, found ->
                     _tlsFragmentScanState.value = TlsFragmentScanState(
                         isScanning = true,
@@ -562,6 +562,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         error = null
                     )
                 }
+                val results = outcome.probes
                 val fastest = results.firstOrNull()
                 if (autoApplyFastest && fastest != null) {
                     val appliedConfig = fastest.config.copy(enabled = true).normalized()
@@ -570,7 +571,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isScanning = false,
                             results = results,
-                            autoApplied = fastest
+                            autoApplied = fastest,
+                            error = null
                         )
                     }
                     VpnStateStore.log(
@@ -583,15 +585,24 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     _tlsFragmentScanState.update {
                         it.copy(
                             isScanning = false,
-                            results = results
+                            results = results,
+                            error = outcome.lastError
                         )
                     }
-                    VpnStateStore.log(
-                        LogLevel.SUCCESS,
-                        "FRAGMENT",
-                        "TLS Fragment scan finished: ${results.size} working" +
-                            (fastest?.let { " (best: ${it.label} @ ${it.latencyMs}ms)" }.orEmpty())
-                    )
+                    if (results.isEmpty() && outcome.lastError != null) {
+                        VpnStateStore.log(
+                            LogLevel.WARN,
+                            "FRAGMENT",
+                            "TLS Fragment scan found 0 working presets (${outcome.lastError})"
+                        )
+                    } else {
+                        VpnStateStore.log(
+                            LogLevel.SUCCESS,
+                            "FRAGMENT",
+                            "TLS Fragment scan finished: ${results.size} working" +
+                                (fastest?.let { " (best: ${it.label} @ ${it.latencyMs}ms)" }.orEmpty())
+                        )
+                    }
                 }
             } catch (_: CancellationException) {
                 _tlsFragmentScanState.update { it.copy(isScanning = false) }

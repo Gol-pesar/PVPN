@@ -1694,10 +1694,136 @@ class AmirEngineTest {
         )
     }
 
+    @Test
+    fun `tlsFragmentEngineSocket completes full TLS handshake and encrypted HTTP exchange in TLS_HELLO and TCP_SEGMENT modes`() {
+        // Generate an ephemeral self-signed PKCS12 keystore using the JDK's keytool
+        val ksFile = java.io.File.createTempFile("palang-tls-test", ".p12")
+        ksFile.delete()
+        val password = "changeit".toCharArray()
+        try {
+            val keytoolBin = java.io.File(System.getProperty("java.home"), "bin/keytool").absolutePath
+            val proc = ProcessBuilder(
+                keytoolBin,
+                "-genkeypair",
+                "-alias", "localhost",
+                "-keyalg", "RSA",
+                "-keysize", "2048",
+                "-validity", "1",
+                "-dname", "CN=localhost",
+                "-ext", "SAN=DNS:localhost,IP:127.0.0.1",
+                "-storetype", "PKCS12",
+                "-keystore", ksFile.absolutePath,
+                "-storepass", String(password),
+                "-keypass", String(password)
+            ).redirectErrorStream(true).start()
+            val keytoolOut = proc.inputStream.bufferedReader().readText()
+            assertEquals("keytool failed: $keytoolOut", 0, proc.waitFor())
+
+            val keyStore = java.security.KeyStore.getInstance("PKCS12").apply {
+                ksFile.inputStream().use { load(it, password) }
+            }
+            val kmf = javax.net.ssl.KeyManagerFactory.getInstance(
+                javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm()
+            ).apply { init(keyStore, password) }
+            val tmf = javax.net.ssl.TrustManagerFactory.getInstance(
+                javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()
+            ).apply { init(keyStore) }
+
+            val serverCtx = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+                init(kmf.keyManagers, null, null)
+            }
+            val clientCtx = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+                init(null, tmf.trustManagers, null)
+            }
+
+            val modesToTest = listOf(
+                com.example.model.TlsFragmentConfig(
+                    enabled = true,
+                    mode = com.example.model.TlsFragmentMode.TLS_HELLO,
+                    lengthMin = 15,
+                    lengthMax = 35,
+                    intervalMinMs = 0,
+                    intervalMaxMs = 0
+                ),
+                com.example.model.TlsFragmentConfig(
+                    enabled = true,
+                    mode = com.example.model.TlsFragmentMode.TCP_SEGMENT,
+                    lengthMin = 10,
+                    lengthMax = 25,
+                    intervalMinMs = 0,
+                    intervalMaxMs = 0
+                )
+            )
+
+            for (fragCfg in modesToTest) {
+                val serverSocket = serverCtx.serverSocketFactory.createServerSocket(
+                    0,
+                    1,
+                    java.net.InetAddress.getByName("127.0.0.1")
+                ) as javax.net.ssl.SSLServerSocket
+
+                serverSocket.use { srv ->
+                    val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+                    val serverThread = Thread {
+                        try {
+                            val accepted = srv.accept() as javax.net.ssl.SSLSocket
+                            accepted.use { conn ->
+                                conn.soTimeout = 5_000
+                                conn.startHandshake()
+                                val reader = conn.inputStream.bufferedReader(Charsets.US_ASCII)
+                                val reqLine = reader.readLine()
+                                while (true) {
+                                    val line = reader.readLine() ?: break
+                                    if (line.isEmpty()) break
+                                }
+                                val body = "ok-${fragCfg.mode.id}-${reqLine ?: ""}"
+                                val resp = "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n$body"
+                                conn.outputStream.write(resp.toByteArray(Charsets.US_ASCII))
+                                conn.outputStream.flush()
+                            }
+                        } catch (t: Throwable) {
+                            serverErr.set(t)
+                        }
+                    }.apply { start() }
+
+                    val raw = java.net.Socket()
+                    raw.connect(java.net.InetSocketAddress("127.0.0.1", srv.localPort), 3_000)
+                    raw.soTimeout = 5_000
+                    val sleepCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
+                    val tls = com.example.vpn.TlsFragmentEngineSocket(
+                        rawSocket = raw,
+                        sslContext = clientCtx,
+                        sniHost = "localhost",
+                        port = srv.localPort,
+                        fragmentConfig = fragCfg,
+                        verifyHostname = true,
+                        random = kotlin.random.Random(123),
+                        sleepFn = { sleepCalls.incrementAndGet() }
+                    )
+
+                    tls.use { sock ->
+                        sock.tcpNoDelay = true
+                        sock.soTimeout = 5_000
+                        sock.startHandshake()
+
+                        val out = sock.getOutputStream()
+                        out.write("GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                        out.flush()
+
+                        val respText = sock.getInputStream().bufferedReader(Charsets.US_ASCII).readText()
+                        assertTrue("Expected HTTP/1.1 200 OK for ${fragCfg.mode}, got: $respText", respText.startsWith("HTTP/1.1 200 OK"))
+                        assertTrue("Expected response body for ${fragCfg.mode}, got: $respText", respText.contains("ok-${fragCfg.mode.id}-GET /ping HTTP/1.1"))
+                    }
+
+                    assertTrue("Socket must report closed after use()", tls.isClosed)
+                    serverThread.join(5_000)
+                    assertEquals("Server encountered unexpected error in ${fragCfg.mode}", null, serverErr.get())
+                }
+            }
+        } finally {
+            ksFile.delete()
+        }
+    }
+
 }
-
-
-
-
-
-

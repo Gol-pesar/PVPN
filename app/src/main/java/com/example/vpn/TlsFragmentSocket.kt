@@ -1,14 +1,24 @@
 package com.example.vpn
 
+import android.os.Build
 import com.example.model.TlsFragmentConfig
 import com.example.model.TlsFragmentMode
+import java.io.EOFException
 import java.io.FilterOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketAddress
+import java.net.SocketImpl
+import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLEngineResult
 import kotlin.random.Random
 
 /**
@@ -63,7 +73,6 @@ class TlsFragmentOutputStream(
             (b[off + 1].toInt() and 0xFF) == TLS_MAJOR_VERSION_3
 
         if (!isTlsHandshake) {
-            // Not a TLS handshake record (or already past it): pass through directly.
             out.write(b, off, len)
             return
         }
@@ -110,7 +119,6 @@ class TlsFragmentOutputStream(
             }
         }
 
-        // Write any trailing bytes after this record unmodified.
         val consumed = 5 + recordLen
         if (consumed < len) {
             out.write(b, off + consumed, len - consumed)
@@ -167,63 +175,488 @@ class TlsFragmentOutputStream(
 }
 
 /**
- * Delegating [Socket] wrapper that exposes [TlsFragmentOutputStream] for [getOutputStream]
- * while keeping TCP_NODELAY enabled so fragmented writes are flushed as distinct TCP packets.
+ * Pure [SSLEngine]-backed TLS socket that fragments the outgoing ClientHello / initial TCP writes
+ * directly on the connected [rawSocket] stream before completing TLS encryption.
+ *
+ * Why SSLEngine instead of wrapping `Socket()` inside `SSLSocketFactory.createSocket(...)`:
+ * On Android (Conscrypt / BoringSSL), `OpenSSLSocketFactoryImpl.createSocket(Socket, ...)` inspects
+ * `Socket.getFileDescriptor$()` on the outer `Socket` subclass. A custom `Socket()` wrapper exposes
+ * an unconnected/closed `SocketImpl` FD, causing Conscrypt to create a `ConscryptFileDescriptorSocket`
+ * and fail immediately with `SocketException: Socket is closed`.
+ *
+ * Driving [SSLEngine] directly over `rawSocket`'s streams avoids Conscrypt's FD-extraction path
+ * completely, guarantees real wire-level ClientHello fragmentation on every Android version/OEM,
+ * and switches to direct zero-fragmentation BoringSSL encryption immediately after handshake.
  */
-class TlsFragmentSocket(
-    private val delegate: Socket,
-    private val config: TlsFragmentConfig,
-) : Socket() {
+class TlsFragmentEngineSocket(
+    private val rawSocket: Socket,
+    sslContext: SSLContext,
+    sniHost: String,
+    port: Int,
+    fragmentConfig: TlsFragmentConfig,
+    verifyHostname: Boolean = true,
+    random: Random = Random.Default,
+    sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) }
+) : Socket(null as SocketImpl?) {
+
+    private val rawIn: InputStream = rawSocket.getInputStream()
+    private val rawOut: OutputStream = rawSocket.getOutputStream()
+    private val fragOut: TlsFragmentOutputStream = TlsFragmentOutputStream(
+        delegate = rawOut,
+        config = fragmentConfig,
+        random = random,
+        sleepFn = sleepFn
+    )
+    private val engine: SSLEngine
+    private val wrapLock = Any()
+    private val unwrapLock = Any()
+    private val closed = AtomicBoolean(false)
+
+    @Volatile
+    private var handshakeComplete = false
+
+    // Invariant: netInBuf is ALWAYS kept in WRITE mode between unwrap calls
+    // (0..position = unread ciphertext bytes currently buffered).
+    private var netInBuf: ByteBuffer
+    private var netOutBuf: ByteBuffer
+    private var appInBuf: ByteBuffer
+    private val readScratch = ByteArray(16_384)
+
+    // Plaintext staging buffer for InputStream.read()
+    private var decrypted = ByteArray(16_384)
+    private var decryptedPos = 0
+    private var decryptedLimit = 0
+
+    private val tlsInputStream = EngineInputStream()
+    private val tlsOutputStream = EngineOutputStream()
 
     init {
-        runCatching { delegate.tcpNoDelay = true }
+        runCatching { rawSocket.tcpNoDelay = true }
+        val cleanSni = sniHost.trim().trimEnd('.')
+        engine = sslContext.createSSLEngine(cleanSni.ifEmpty { null }, port).apply {
+            useClientMode = true
+            val params = sslParameters
+            if (cleanSni.isNotEmpty() &&
+                AmirProtocol.parseIpv4Literal(cleanSni) == null &&
+                AmirProtocol.parseIpv6Literal(cleanSni) == null
+            ) {
+                runCatching { params.serverNames = listOf(SNIHostName(cleanSni)) }
+            }
+            if (verifyHostname) {
+                params.endpointIdentificationAlgorithm = "HTTPS"
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                params.applicationProtocols = arrayOf("http/1.1")
+            }
+            sslParameters = params
+        }
+        val packetSize = maxOf(engine.session.packetBufferSize, 16_640)
+        val appSize = maxOf(engine.session.applicationBufferSize, 16_384)
+        netInBuf = ByteBuffer.allocate(packetSize * 2)
+        netOutBuf = ByteBuffer.allocate(packetSize)
+        appInBuf = ByteBuffer.allocate(appSize)
     }
 
-    private val wrappedOutput: OutputStream by lazy {
-        TlsFragmentOutputStream(delegate.getOutputStream(), config)
+    /**
+     * Performs the full TLS handshake while fragmenting the initial ClientHello / TCP packets.
+     */
+    fun startHandshake() {
+        if (handshakeComplete) return
+        engine.beginHandshake()
+        var hsStatus = engine.handshakeStatus
+
+        while (hsStatus != SSLEngineResult.HandshakeStatus.FINISHED &&
+            hsStatus != SSLEngineResult.HandshakeStatus.NOT_HANDSHAKING
+        ) {
+            if (closed.get() || rawSocket.isClosed) {
+                throw IOException("Socket closed during TLS handshake")
+            }
+            when (hsStatus) {
+                SSLEngineResult.HandshakeStatus.NEED_TASK -> {
+                    runDelegatedTasks()
+                    hsStatus = engine.handshakeStatus
+                }
+
+                SSLEngineResult.HandshakeStatus.NEED_WRAP -> {
+                    hsStatus = wrapHandshakeLocked()
+                }
+
+                SSLEngineResult.HandshakeStatus.NEED_UNWRAP -> {
+                    hsStatus = unwrapHandshakeLocked()
+                }
+
+                else -> {
+                    hsStatus = engine.handshakeStatus
+                }
+            }
+        }
+        handshakeComplete = true
     }
 
-    override fun getOutputStream(): OutputStream = wrappedOutput
-    override fun getInputStream(): InputStream = delegate.getInputStream()
+    private fun runDelegatedTasks() {
+        while (true) {
+            val task = engine.delegatedTask ?: break
+            task.run()
+        }
+    }
 
-    override fun connect(endpoint: SocketAddress?) = delegate.connect(endpoint)
-    override fun connect(endpoint: SocketAddress?, timeout: Int) = delegate.connect(endpoint, timeout)
-    override fun bind(bindpoint: SocketAddress?) = delegate.bind(bindpoint)
-    override fun getInetAddress(): InetAddress? = delegate.inetAddress
-    override fun getLocalAddress(): InetAddress = delegate.localAddress
-    override fun getPort(): Int = delegate.port
-    override fun getLocalPort(): Int = delegate.localPort
-    override fun getRemoteSocketAddress(): SocketAddress? = delegate.remoteSocketAddress
-    override fun getLocalSocketAddress(): SocketAddress? = delegate.localSocketAddress
-    override fun getChannel(): SocketChannel? = delegate.channel
-    override fun setTcpNoDelay(on: Boolean) { delegate.tcpNoDelay = on }
-    override fun getTcpNoDelay(): Boolean = delegate.tcpNoDelay
-    override fun setSoLinger(on: Boolean, linger: Int) = delegate.setSoLinger(on, linger)
-    override fun getSoLinger(): Int = delegate.soLinger
-    override fun sendUrgentData(data: Int) = delegate.sendUrgentData(data)
-    override fun setOOBInline(on: Boolean) { delegate.oobInline = on }
-    override fun getOOBInline(): Boolean = delegate.oobInline
-    override fun setSoTimeout(timeout: Int) { delegate.soTimeout = timeout }
-    override fun getSoTimeout(): Int = delegate.soTimeout
-    override fun setSendBufferSize(size: Int) { delegate.sendBufferSize = size }
-    override fun getSendBufferSize(): Int = delegate.sendBufferSize
-    override fun setReceiveBufferSize(size: Int) { delegate.receiveBufferSize = size }
-    override fun getReceiveBufferSize(): Int = delegate.receiveBufferSize
-    override fun setKeepAlive(on: Boolean) { delegate.keepAlive = on }
-    override fun getKeepAlive(): Boolean = delegate.keepAlive
-    override fun setTrafficClass(tc: Int) { delegate.trafficClass = tc }
-    override fun getTrafficClass(): Int = delegate.trafficClass
-    override fun setReuseAddress(on: Boolean) { delegate.reuseAddress = on }
-    override fun getReuseAddress(): Boolean = delegate.reuseAddress
-    override fun close() = delegate.close()
-    override fun shutdownInput() = delegate.shutdownInput()
-    override fun shutdownOutput() = delegate.shutdownOutput()
-    override fun isConnected(): Boolean = delegate.isConnected
-    override fun isBound(): Boolean = delegate.isBound
-    override fun isClosed(): Boolean = delegate.isClosed
-    override fun isInputShutdown(): Boolean = delegate.isInputShutdown
-    override fun isOutputShutdown(): Boolean = delegate.isOutputShutdown
+    private fun wrapHandshakeLocked(): SSLEngineResult.HandshakeStatus {
+        synchronized(wrapLock) {
+            while (true) {
+                netOutBuf.clear()
+                val res = engine.wrap(EMPTY_BUF, netOutBuf)
+                when (res.status) {
+                    SSLEngineResult.Status.OK -> {
+                        val produced = netOutBuf.position()
+                        if (produced > 0) {
+                            fragOut.write(netOutBuf.array(), 0, produced)
+                            fragOut.flush()
+                        }
+                        return res.handshakeStatus
+                    }
+
+                    SSLEngineResult.Status.BUFFER_OVERFLOW -> {
+                        val target = maxOf(netOutBuf.capacity() * 2, engine.session.packetBufferSize + 4096)
+                        netOutBuf = ByteBuffer.allocate(target)
+                    }
+
+                    SSLEngineResult.Status.CLOSED -> {
+                        val produced = netOutBuf.position()
+                        if (produced > 0) {
+                            runCatching {
+                                rawOut.write(netOutBuf.array(), 0, produced)
+                                rawOut.flush()
+                            }
+                        }
+                        throw EOFException("TLS engine closed during handshake wrap")
+                    }
+
+                    SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
+                        return res.handshakeStatus
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unwrapHandshakeLocked(): SSLEngineResult.HandshakeStatus {
+        synchronized(unwrapLock) {
+            if (netInBuf.position() == 0) {
+                if (!readMoreEncrypted()) {
+                    throw EOFException("Peer closed connection during TLS handshake")
+                }
+            }
+            while (true) {
+                appInBuf.clear()
+                netInBuf.flip()
+                val res = try {
+                    engine.unwrap(netInBuf, appInBuf)
+                } finally {
+                    netInBuf.compact()
+                }
+
+                if (appInBuf.position() > 0) {
+                    stashDecrypted(appInBuf)
+                }
+
+                when (res.status) {
+                    SSLEngineResult.Status.OK -> {
+                        return res.handshakeStatus
+                    }
+
+                    SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
+                        if (!readMoreEncrypted()) {
+                            throw EOFException("Unexpected EOF during TLS handshake")
+                        }
+                    }
+
+                    SSLEngineResult.Status.BUFFER_OVERFLOW -> {
+                        val target = maxOf(appInBuf.capacity() * 2, engine.session.applicationBufferSize + 4096)
+                        appInBuf = ByteBuffer.allocate(target)
+                    }
+
+                    SSLEngineResult.Status.CLOSED -> {
+                        throw EOFException("TLS peer closed connection during handshake")
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Reads at least 1 encrypted byte from [rawIn] into [netInBuf] (which is kept in WRITE mode).
+     * Returns `false` on clean EOF.
+     */
+    private fun readMoreEncrypted(): Boolean {
+        if (!netInBuf.hasRemaining()) {
+            val newCap = maxOf(netInBuf.capacity() * 2, engine.session.packetBufferSize * 2)
+            val grown = ByteBuffer.allocate(newCap)
+            netInBuf.flip()
+            grown.put(netInBuf)
+            netInBuf = grown
+        }
+        val maxRead = minOf(netInBuf.remaining(), readScratch.size)
+        val n = rawIn.read(readScratch, 0, maxRead)
+        if (n <= 0) return false
+        netInBuf.put(readScratch, 0, n)
+        return true
+    }
+
+    private fun stashDecrypted(src: ByteBuffer) {
+        val count = src.position()
+        if (count <= 0) return
+        val existing = decryptedLimit - decryptedPos
+        if (existing == 0) {
+            decryptedPos = 0
+            decryptedLimit = 0
+        } else if (decryptedPos > 0 && decrypted.size - decryptedLimit < count) {
+            System.arraycopy(decrypted, decryptedPos, decrypted, 0, existing)
+            decryptedPos = 0
+            decryptedLimit = existing
+        }
+        if (decrypted.size - decryptedLimit < count) {
+            val newSize = maxOf(decrypted.size * 2, decryptedLimit + count)
+            decrypted = decrypted.copyOf(newSize)
+        }
+        src.flip()
+        src.get(decrypted, decryptedLimit, count)
+        decryptedLimit += count
+        src.clear()
+    }
+
+    private fun wrapPostHandshakeControl() {
+        synchronized(wrapLock) {
+            var guard = 0
+            while (guard++ < 8 && engine.handshakeStatus == SSLEngineResult.HandshakeStatus.NEED_WRAP) {
+                netOutBuf.clear()
+                val res = engine.wrap(EMPTY_BUF, netOutBuf)
+                if (res.status == SSLEngineResult.Status.BUFFER_OVERFLOW) {
+                    netOutBuf = ByteBuffer.allocate(maxOf(netOutBuf.capacity() * 2, engine.session.packetBufferSize + 4096))
+                    continue
+                }
+                val produced = netOutBuf.position()
+                if (produced > 0) {
+                    rawOut.write(netOutBuf.array(), 0, produced)
+                    rawOut.flush()
+                }
+                if (res.handshakeStatus == SSLEngineResult.HandshakeStatus.NEED_TASK) {
+                    runDelegatedTasks()
+                }
+                if (res.status == SSLEngineResult.Status.CLOSED) break
+            }
+        }
+    }
+
+    private inner class EngineInputStream : InputStream() {
+        private val singleByte = ByteArray(1)
+
+        override fun available(): Int = synchronized(unwrapLock) {
+            (decryptedLimit - decryptedPos).coerceAtLeast(0)
+        }
+
+        override fun read(): Int {
+            val n = read(singleByte, 0, 1)
+            return if (n <= 0) -1 else (singleByte[0].toInt() and 0xFF)
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            synchronized(unwrapLock) {
+                while (true) {
+                    val avail = decryptedLimit - decryptedPos
+                    if (avail > 0) {
+                        val toCopy = minOf(len, avail)
+                        System.arraycopy(decrypted, decryptedPos, b, off, toCopy)
+                        decryptedPos += toCopy
+                        if (decryptedPos == decryptedLimit) {
+                            decryptedPos = 0
+                            decryptedLimit = 0
+                        }
+                        return toCopy
+                    }
+
+                    if (closed.get() || rawSocket.isClosed) return -1
+
+                    if (netInBuf.position() == 0) {
+                        if (!readMoreEncrypted()) return -1
+                    }
+
+                    appInBuf.clear()
+                    netInBuf.flip()
+                    val res = try {
+                        engine.unwrap(netInBuf, appInBuf)
+                    } finally {
+                        netInBuf.compact()
+                    }
+
+                    if (appInBuf.position() > 0) {
+                        stashDecrypted(appInBuf)
+                    }
+
+                    when (res.handshakeStatus) {
+                        SSLEngineResult.HandshakeStatus.NEED_TASK -> runDelegatedTasks()
+                        SSLEngineResult.HandshakeStatus.NEED_WRAP -> wrapPostHandshakeControl()
+                        else -> Unit
+                    }
+
+                    when (res.status) {
+                        SSLEngineResult.Status.OK -> {
+                            // Loop back: if decrypted bytes were stashed we return immediately;
+                            // otherwise (e.g. TLS 1.3 NewSessionTicket) keep unwrapping.
+                        }
+
+                        SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
+                            if (!readMoreEncrypted()) {
+                                return if (decryptedLimit > decryptedPos) continue else -1
+                            }
+                        }
+
+                        SSLEngineResult.Status.BUFFER_OVERFLOW -> {
+                            val target = maxOf(appInBuf.capacity() * 2, engine.session.applicationBufferSize + 4096)
+                            appInBuf = ByteBuffer.allocate(target)
+                        }
+
+                        SSLEngineResult.Status.CLOSED -> {
+                            if (decryptedLimit > decryptedPos) continue
+                            return -1
+                        }
+                    }
+                }
+            }
+        }
+
+        override fun close() {
+            this@TlsFragmentEngineSocket.close()
+        }
+    }
+
+    private inner class EngineOutputStream : OutputStream() {
+        private val singleByte = ByteArray(1)
+
+        override fun write(b: Int) {
+            singleByte[0] = b.toByte()
+            write(singleByte, 0, 1)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (len <= 0) return
+            synchronized(wrapLock) {
+                if (closed.get() || rawSocket.isClosed) {
+                    throw IOException("TLS socket is closed")
+                }
+                val src = ByteBuffer.wrap(b, off, len)
+                while (src.hasRemaining()) {
+                    netOutBuf.clear()
+                    val res = engine.wrap(src, netOutBuf)
+                    when (res.status) {
+                        SSLEngineResult.Status.OK -> {
+                            val produced = netOutBuf.position()
+                            if (produced > 0) {
+                                // Handshake is complete; write encrypted application records directly
+                                // with zero fragmentation overhead.
+                                rawOut.write(netOutBuf.array(), 0, produced)
+                            }
+                            if (res.handshakeStatus == SSLEngineResult.HandshakeStatus.NEED_TASK) {
+                                runDelegatedTasks()
+                            }
+                        }
+
+                        SSLEngineResult.Status.BUFFER_OVERFLOW -> {
+                            val target = maxOf(netOutBuf.capacity() * 2, engine.session.packetBufferSize + 4096)
+                            netOutBuf = ByteBuffer.allocate(target)
+                        }
+
+                        SSLEngineResult.Status.CLOSED -> {
+                            throw IOException("TLS engine is closed")
+                        }
+
+                        SSLEngineResult.Status.BUFFER_UNDERFLOW -> {
+                            throw IOException("Unexpected BUFFER_UNDERFLOW during TLS wrap")
+                        }
+                    }
+                }
+            }
+        }
+
+        override fun flush() {
+            synchronized(wrapLock) {
+                if (!closed.get() && !rawSocket.isClosed) {
+                    rawOut.flush()
+                }
+            }
+        }
+
+        override fun close() {
+            this@TlsFragmentEngineSocket.close()
+        }
+    }
+
+    override fun getInputStream(): InputStream = tlsInputStream
+    override fun getOutputStream(): OutputStream = tlsOutputStream
+
+    override fun close() {
+        if (closed.compareAndSet(false, true)) {
+            if (handshakeComplete) {
+                runCatching {
+                    synchronized(wrapLock) {
+                        engine.closeOutbound()
+                        if (!rawSocket.isClosed && rawSocket.isConnected) {
+                            netOutBuf.clear()
+                            val res = engine.wrap(EMPTY_BUF, netOutBuf)
+                            val produced = netOutBuf.position()
+                            if (produced > 0 && res.status != SSLEngineResult.Status.BUFFER_OVERFLOW) {
+                                rawOut.write(netOutBuf.array(), 0, produced)
+                                rawOut.flush()
+                            }
+                        }
+                    }
+                }
+            }
+            runCatching { rawSocket.close() }
+        }
+    }
+
+    override fun connect(endpoint: SocketAddress?) = rawSocket.connect(endpoint)
+    override fun connect(endpoint: SocketAddress?, timeout: Int) = rawSocket.connect(endpoint, timeout)
+    override fun bind(bindpoint: SocketAddress?) = rawSocket.bind(bindpoint)
+    override fun getInetAddress(): InetAddress? = rawSocket.inetAddress
+    override fun getLocalAddress(): InetAddress = rawSocket.localAddress
+    override fun getPort(): Int = rawSocket.port
+    override fun getLocalPort(): Int = rawSocket.localPort
+    override fun getRemoteSocketAddress(): SocketAddress? = rawSocket.remoteSocketAddress
+    override fun getLocalSocketAddress(): SocketAddress? = rawSocket.localSocketAddress
+    override fun getChannel(): SocketChannel? = rawSocket.channel
+    override fun setTcpNoDelay(on: Boolean) { rawSocket.tcpNoDelay = on }
+    override fun getTcpNoDelay(): Boolean = rawSocket.tcpNoDelay
+    override fun setSoLinger(on: Boolean, linger: Int) = rawSocket.setSoLinger(on, linger)
+    override fun getSoLinger(): Int = rawSocket.soLinger
+    override fun sendUrgentData(data: Int) = rawSocket.sendUrgentData(data)
+    override fun setOOBInline(on: Boolean) { rawSocket.oobInline = on }
+    override fun getOOBInline(): Boolean = rawSocket.oobInline
+    override fun setSoTimeout(timeout: Int) { rawSocket.soTimeout = timeout }
+    override fun getSoTimeout(): Int = rawSocket.soTimeout
+    override fun setSendBufferSize(size: Int) { rawSocket.sendBufferSize = size }
+    override fun getSendBufferSize(): Int = rawSocket.sendBufferSize
+    override fun setReceiveBufferSize(size: Int) { rawSocket.receiveBufferSize = size }
+    override fun getReceiveBufferSize(): Int = rawSocket.receiveBufferSize
+    override fun setKeepAlive(on: Boolean) { rawSocket.keepAlive = on }
+    override fun getKeepAlive(): Boolean = rawSocket.keepAlive
+    override fun setTrafficClass(tc: Int) { rawSocket.trafficClass = tc }
+    override fun getTrafficClass(): Int = rawSocket.trafficClass
+    override fun setReuseAddress(on: Boolean) { rawSocket.reuseAddress = on }
+    override fun getReuseAddress(): Boolean = rawSocket.reuseAddress
+    override fun shutdownInput() = rawSocket.shutdownInput()
+    override fun shutdownOutput() = rawSocket.shutdownOutput()
+    override fun isConnected(): Boolean = rawSocket.isConnected
+    override fun isBound(): Boolean = rawSocket.isBound
+    override fun isClosed(): Boolean = closed.get() || rawSocket.isClosed
+    override fun isInputShutdown(): Boolean = rawSocket.isInputShutdown
+    override fun isOutputShutdown(): Boolean = rawSocket.isOutputShutdown
     override fun setPerformancePreferences(connectionTime: Int, latency: Int, bandwidth: Int) =
-        delegate.setPerformancePreferences(connectionTime, latency, bandwidth)
-    override fun toString(): String = "TlsFragmentSocket($delegate)"
+        rawSocket.setPerformancePreferences(connectionTime, latency, bandwidth)
+    override fun toString(): String = "TlsFragmentEngineSocket($rawSocket)"
+
+    companion object {
+        private val EMPTY_BUF: ByteBuffer = ByteBuffer.allocate(0)
+    }
 }

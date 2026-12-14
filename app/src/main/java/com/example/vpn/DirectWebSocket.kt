@@ -305,11 +305,13 @@ class DirectAmirDialer(
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
         // Shared SSLContext enables TLS 1.3 session ticket reuse across pooled & diagnostic connections
-        private val sharedSslSocketFactory: SSLSocketFactory by lazy {
+        private val sharedSslContext: SSLContext by lazy {
             SSLContext.getInstance("TLS").apply {
                 init(null, null, null)
-            }.socketFactory
+            }
         }
+        private val sharedSslSocketFactory: SSLSocketFactory
+            get() = sharedSslContext.socketFactory
 
         private const val NAT64_DNS_TIMEOUT_MS = 3_000L
         private const val NAT64_DNS_TTL_MS = 60_000L
@@ -732,28 +734,37 @@ class DirectAmirDialer(
 
             if (isTls) {
                 val cleanSni = sniHost.trim().trimEnd('.')
-                val underlyingForTls: Socket = if (tlsFragment.isUsable) {
-                    TlsFragmentSocket(rawSocket, tlsFragment)
+                if (tlsFragment.isUsable) {
+                    val fragTls = TlsFragmentEngineSocket(
+                        rawSocket = rawSocket,
+                        sslContext = sharedSslContext,
+                        sniHost = cleanSni,
+                        port = port,
+                        fragmentConfig = tlsFragment
+                    )
+                    activeSocket = fragTls
+                    fragTls.tcpNoDelay = true
+                    fragTls.soTimeout = connectTimeoutMs
+                    fragTls.startHandshake()
                 } else {
-                    rawSocket
+                    val sslSocket = sslSocketFactory.createSocket(rawSocket, cleanSni, port, true) as SSLSocket
+                    activeSocket = sslSocket
+                    sslSocket.tcpNoDelay = true
+                    sslSocket.soTimeout = connectTimeoutMs
+                    val params = sslSocket.sslParameters
+                    if (cleanSni.isNotEmpty() &&
+                        AmirProtocol.parseIpv4Literal(cleanSni) == null &&
+                        AmirProtocol.parseIpv6Literal(cleanSni) == null
+                    ) {
+                        runCatching { params.serverNames = listOf(SNIHostName(cleanSni)) }
+                    }
+                    params.endpointIdentificationAlgorithm = "HTTPS"
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        params.applicationProtocols = arrayOf("http/1.1")
+                    }
+                    sslSocket.sslParameters = params
+                    sslSocket.startHandshake()
                 }
-                val sslSocket = sslSocketFactory.createSocket(underlyingForTls, cleanSni, port, true) as SSLSocket
-                activeSocket = sslSocket
-                sslSocket.tcpNoDelay = true
-                sslSocket.soTimeout = connectTimeoutMs
-                val params = sslSocket.sslParameters
-                if (cleanSni.isNotEmpty() &&
-                    AmirProtocol.parseIpv4Literal(cleanSni) == null &&
-                    AmirProtocol.parseIpv6Literal(cleanSni) == null
-                ) {
-                    runCatching { params.serverNames = listOf(SNIHostName(cleanSni)) }
-                }
-                params.endpointIdentificationAlgorithm = "HTTPS"
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    params.applicationProtocols = arrayOf("http/1.1")
-                }
-                sslSocket.sslParameters = params
-                sslSocket.startHandshake()
             }
 
             val input = BufferedInputStream(activeSocket.getInputStream(), INPUT_BUFFER_BYTES)
