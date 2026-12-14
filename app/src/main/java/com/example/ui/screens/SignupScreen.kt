@@ -5,8 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -59,7 +57,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -554,39 +551,6 @@ fun SignupScreen(
                         )
                     }
 
-                    AnimatedVisibility(visible = state.preset.deploysWorkerCluster) {
-                        PalangPanel(
-                            isDark = isDark,
-                            containerColor = okColor.copy(alpha = if (isDark) 0.14f else 0.10f),
-                            accentBorder = okColor.copy(alpha = 0.45f),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .padding(top = 10.dp)
-                                .testTag("signup_amir4_cluster_note")
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.RocketLaunch,
-                                    contentDescription = null,
-                                    tint = okColor,
-                                    modifier = Modifier
-                                        .padding(top = 2.dp)
-                                        .size(17.dp)
-                                )
-                                Text(
-                                    text = strings.signupAmir4ClusterNote,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-
                     AnimatedVisibility(visible = state.preset.supportsWorkerNat64) {
                         Text(
                             text = strings.nat64WorkerNote,
@@ -827,69 +791,17 @@ fun SignupScreen(
                                 color = MaterialTheme.colorScheme.onSecondary
                             )
                             Spacer(Modifier.width(10.dp))
-                            val deployLabel = if (state.deployTotalCount > 1 &&
-                                state.deployStage == DeployStage.DEPLOYING_WORKER
-                            ) {
-                                String.format(
-                                    strings.signupClusterProgressFormat,
-                                    state.deployCompletedCount.coerceIn(0, state.deployTotalCount),
-                                    state.deployTotalCount
-                                )
-                            } else {
-                                stageLabel(state.deployStage, strings)
-                            }
                             Text(
-                                text = deployLabel,
+                                text = stageLabel(state.deployStage, strings),
                                 fontWeight = FontWeight.Bold
                             )
                         } else {
                             Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (state.preset.deploysWorkerCluster) {
-                                    strings.signupDeployClusterAction
-                                } else {
-                                    strings.signupDeployAction
-                                },
+                                text = strings.signupDeployAction,
                                 fontWeight = FontWeight.Bold
                             )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = state.isDeploying && state.deployTotalCount > 1) {
-                        val rawProgress = if (state.deployTotalCount > 0) {
-                            (state.deployCompletedCount.toFloat() / state.deployTotalCount.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
-                        val animatedProgress by animateFloatAsState(
-                            targetValue = rawProgress,
-                            animationSpec = tween(250),
-                            label = "cluster_deploy_progress"
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp)
-                                .testTag("signup_cluster_progress_box"),
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            LinearProgressIndicator(
-                                progress = { animatedProgress },
-                                color = okColor,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(7.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                            )
-                            if (state.deployCurrentWorker.isNotBlank()) {
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = "${state.deployCompletedCount}/${state.deployTotalCount}  •  ${state.deployCurrentWorker}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -1204,16 +1116,8 @@ private fun DeployResultCard(
                     text = strings.signupSuccessTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = okColor,
-                    modifier = Modifier.weight(1f)
+                    color = okColor
                 )
-                if (result.isCluster) {
-                    PalangStatusPill(
-                        text = String.format(strings.multiWorkerBadgeFormat, result.workerHosts.size),
-                        accent = okColor,
-                        isDark = isDark
-                    )
-                }
             }
 
             if (!savedSubscriptionName.isNullOrBlank()) {
@@ -1258,17 +1162,7 @@ private fun DeployResultCard(
                 ) {
                     ResultMetaRow(strings.protocolLabel, result.preset.id)
                     ResultMetaRow(strings.signupWorkerNameLabel, result.workerName)
-                    if (result.isCluster && result.workerHosts.isNotEmpty()) {
-                        val hostListText = result.workerHosts
-                            .mapIndexed { idx, h -> "${idx + 1}. $h" }
-                            .joinToString("\n")
-                        ResultMetaRow(
-                            String.format(strings.signupClusterWorkersLabel, result.workerHosts.size),
-                            hostListText
-                        )
-                    } else {
-                        ResultMetaRow(strings.signupWorkerLinkLabel, result.workerUrl)
-                    }
+                    ResultMetaRow(strings.signupWorkerLinkLabel, result.workerUrl)
                     ResultMetaRow(strings.signupAccountId, result.accountId)
                     ResultMetaRow(strings.signupPlacementLabel, result.placement)
                     ResultMetaRow(

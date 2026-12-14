@@ -252,7 +252,7 @@ class WorkerVpnService : VpnService() {
             }
             publishState(VpnState.Connecting(candidate.name, mode))
 
-            val useRust = RustCoreBridge.isAvailable && !settings.bypassIran && !candidate.isMultiWorker
+            val useRust = RustCoreBridge.isAvailable && !settings.bypassIran && !settings.tlsFragment.isUsable
             val connected = if (useRust) {
                 tryStartNativeRustVpn(candidate, settings, mode)
             } else {
@@ -292,12 +292,13 @@ class WorkerVpnService : VpnService() {
         val upstream = settings.upstreamProxy
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
         val bypassNote = if (settings.bypassIran) " [Bypass .ir]" else ""
-        val clusterNote = if (profile.isMultiWorker) " [${profile.allWorkerHosts.size} Workers Parallel]" else ""
-        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag)$clusterNote -> ${profile.workerHost}$upstreamNote$bypassNote")
+        val fragNote = if (settings.tlsFragment.isUsable) " [TLS Fragment ${settings.tlsFragment.summaryText}]" else ""
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag)$fragNote -> ${profile.workerHost}$upstreamNote$bypassNote")
 
         val dialer = DirectAmirDialer(
             socketProtector = { sock -> protect(sock) },
-            upstreamProxy = upstream
+            upstreamProxy = upstream,
+            tlsFragment = settings.tlsFragment
         )
         activeDialer = dialer
 

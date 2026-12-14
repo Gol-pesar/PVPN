@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.model.PerAppMode
+import com.example.model.TlsFragmentConfig
 import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
@@ -89,6 +90,7 @@ fun SettingsScreen(
     autoReconnect: Boolean,
     autoFailover: Boolean,
     upstreamProxy: UpstreamProxyConfig,
+    tlsFragment: TlsFragmentConfig,
     activeProfile: VpnProfile?,
     perAppMode: PerAppMode,
     perAppCount: Int,
@@ -105,6 +107,10 @@ fun SettingsScreen(
     onToggleUpstreamProxy: (Boolean) -> Unit,
     onSaveUpstreamProxy: (UpstreamProxyConfig) -> Unit,
     onInvalidUpstreamInput: () -> Unit,
+    onToggleTlsFragment: (Boolean) -> Unit,
+    onSaveTlsFragment: (TlsFragmentConfig) -> Unit,
+    onInvalidTlsFragment: () -> Unit,
+    onOpenTlsFragmentScanner: () -> Unit,
     onOpenPerAppDialog: () -> Unit,
     onOpenLogs: () -> Unit,
     onExportBackup: () -> Unit,
@@ -367,6 +373,18 @@ fun SettingsScreen(
                     localHttpPort = localHttpPort,
                     onSavePorts = onSaveLocalPorts,
                     onInvalidPorts = onInvalidLocalPorts
+                )
+            }
+
+            item {
+                TlsFragmentSettingsCard(
+                    isDark = isDark,
+                    strings = strings,
+                    tlsFragment = tlsFragment,
+                    onToggleEnabled = onToggleTlsFragment,
+                    onSave = onSaveTlsFragment,
+                    onInvalid = onInvalidTlsFragment,
+                    onOpenScanner = onOpenTlsFragmentScanner
                 )
             }
 

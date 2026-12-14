@@ -138,27 +138,8 @@ data class VpnProfile(
     val proxyIp: String = "",
     val proxyDomain: String = DEFAULT_PROXY_DOMAIN,
     val nat64Prefix: String = "",
-    val subscriptionId: String = "",
-    val workerHosts: List<String> = emptyList()
+    val subscriptionId: String = ""
 ) {
-    val allWorkerHosts: List<String>
-        get() = buildList {
-            val seen = HashSet<String>()
-            val primary = AmirConfigCodec.extractHost(workerUrl).ifEmpty { workerHost.trim() }
-            if (primary.isNotEmpty() && seen.add(primary.lowercase())) {
-                add(primary)
-            }
-            for (raw in workerHosts) {
-                val cleaned = AmirConfigCodec.extractHost(raw).ifEmpty { raw.trim() }
-                if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase())) {
-                    add(cleaned)
-                }
-            }
-        }
-
-    val isMultiWorker: Boolean
-        get() = allWorkerHosts.size > 1
-
     val cleanIpList: List<String>
         get() = cleanIp.split(',', ';', '\n', '\r', ' ')
             .map { it.trim() }
@@ -330,4 +311,94 @@ data class CleanIpScanState(
     val results: List<CleanIpProbe> = emptyList(),
     val error: String? = null
 )
+
+enum class TlsFragmentMode(val id: String, val displayLabel: String) {
+    TLS_HELLO("tlshello", "TLS Hello"),
+    TCP_SEGMENT("1-3", "TCP 1-3");
+
+    companion object {
+        fun fromId(id: String?): TlsFragmentMode {
+            val norm = id?.trim()?.lowercase().orEmpty()
+            return when {
+                norm == "1-3" || norm == "tcp" || norm == "tcp_segment" -> TCP_SEGMENT
+                else -> TLS_HELLO
+            }
+        }
+    }
+}
+
+data class TlsFragmentConfig(
+    val enabled: Boolean = false,
+    val mode: TlsFragmentMode = TlsFragmentMode.TLS_HELLO,
+    val lengthMin: Int = DEFAULT_LENGTH_MIN,
+    val lengthMax: Int = DEFAULT_LENGTH_MAX,
+    val intervalMinMs: Int = DEFAULT_INTERVAL_MIN_MS,
+    val intervalMaxMs: Int = DEFAULT_INTERVAL_MAX_MS
+) {
+    val isUsable: Boolean
+        get() = enabled && lengthMin in 1..MAX_LENGTH && lengthMax in lengthMin..MAX_LENGTH
+
+    val lengthRangeText: String
+        get() = "$lengthMin-$lengthMax"
+
+    val intervalRangeText: String
+        get() = "$intervalMinMs-$intervalMaxMs"
+
+    val summaryText: String
+        get() = "${mode.id} • ${lengthMin}-${lengthMax}B • ${intervalMinMs}-${intervalMaxMs}ms"
+
+    fun normalized(): TlsFragmentConfig {
+        val loLen = lengthMin.coerceIn(MIN_LENGTH, MAX_LENGTH)
+        val hiLen = lengthMax.coerceIn(loLen, MAX_LENGTH)
+        val loInt = intervalMinMs.coerceIn(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
+        val hiInt = intervalMaxMs.coerceIn(loInt, MAX_INTERVAL_MS)
+        return copy(
+            lengthMin = loLen,
+            lengthMax = hiLen,
+            intervalMinMs = loInt,
+            intervalMaxMs = hiInt
+        )
+    }
+
+    companion object {
+        const val DEFAULT_LENGTH_MIN = 10
+        const val DEFAULT_LENGTH_MAX = 20
+        const val DEFAULT_INTERVAL_MIN_MS = 10
+        const val DEFAULT_INTERVAL_MAX_MS = 20
+        const val MIN_LENGTH = 1
+        const val MAX_LENGTH = 1024
+        const val MIN_INTERVAL_MS = 0
+        const val MAX_INTERVAL_MS = 500
+
+        fun parseRange(raw: String, minBound: Int, maxBound: Int): Pair<Int, Int>? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            val parts = trimmed.split('-', '–', '—', ',', ' ')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            if (parts.isEmpty() || parts.size > 2) return null
+            val first = parts[0].toIntOrNull() ?: return null
+            val second = if (parts.size == 2) (parts[1].toIntOrNull() ?: return null) else first
+            if (first < minBound || second > maxBound || first > second) return null
+            return first to second
+        }
+    }
+}
+
+data class TlsFragmentProbe(
+    val config: TlsFragmentConfig,
+    val label: String,
+    val latencyMs: Long
+)
+
+data class TlsFragmentScanState(
+    val isScanning: Boolean = false,
+    val testedCount: Int = 0,
+    val totalTarget: Int = 0,
+    val targetHost: String = "",
+    val results: List<TlsFragmentProbe> = emptyList(),
+    val autoApplied: TlsFragmentProbe? = null,
+    val error: String? = null
+)
+
 

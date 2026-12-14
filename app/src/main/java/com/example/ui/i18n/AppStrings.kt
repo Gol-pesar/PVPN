@@ -167,7 +167,6 @@ interface AppStrings {
     val signupPresetAmir21: String
     val signupPresetAmir4: String
     val signupPresetCustom: String
-    val signupAmir4ClusterNote: String
     val signupWorkerNameLabel: String
     val signupWorkerUrlLabel: String
     val signupUuidLabel: String
@@ -180,12 +179,7 @@ interface AppStrings {
     val signupAzureSearchHint: String
     val signupCustomAzureLabel: String
     val signupDeployAction: String
-    val signupDeployClusterAction: String
     val signupDeploying: String
-    val signupClusterProgressFormat: String
-    val signupClusterWorkersLabel: String
-    val multiWorkerBadgeFormat: String
-    val extraWorkerHostsHint: String
     val signupStageVerifying: String
     val signupStageFetching: String
     val signupStageSubdomain: String
@@ -237,6 +231,31 @@ interface AppStrings {
     val settingsUpstreamSaveApply: String
     val settingsUpstreamSavedToast: String
     val settingsUpstreamInvalidToast: String
+    val settingsTlsFragmentTitle: String
+    val settingsTlsFragmentSubtitle: String
+    val settingsTlsFragmentModeLabel: String
+    val settingsTlsFragmentModeHello: String
+    val settingsTlsFragmentModeTcp: String
+    val settingsTlsFragmentLengthLabel: String
+    val settingsTlsFragmentIntervalLabel: String
+    val settingsTlsFragmentResetAction: String
+    val settingsTlsFragmentSaveApply: String
+    val settingsTlsFragmentSavedToast: String
+    val settingsTlsFragmentInvalidToast: String
+    val tlsFragmentScannerAction: String
+    val tlsFragmentScannerTitle: String
+    val tlsFragmentScannerSubtitle: String
+    val tlsFragmentScannerTargetLabel: String
+    val tlsFragmentScannerAutoApply: String
+    val tlsFragmentScannerStart: String
+    val tlsFragmentScannerStop: String
+    val tlsFragmentScannerScanning: String
+    val tlsFragmentScannerNoResults: String
+    val tlsFragmentScannerApplyAction: String
+    val tlsFragmentScannerApplyFastest: String
+    val tlsFragmentScannerAppliedToast: String
+    val tlsFragmentScannerAutoAppliedBanner: String
+    val tlsFragmentHomeOffHint: String
     val settingsRoutingSection: String
     val settingsAppSection: String
     val subAllLabel: String
@@ -485,9 +504,8 @@ private object FaStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (رمز)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
-    override val signupPresetAmir4 = "AMIR4 (۱۰ ورکر)"
+    override val signupPresetAmir4 = "AMIR4 (جدید)"
     override val signupPresetCustom = "لینک دلخواه"
-    override val signupAmir4ClusterNote = "پروتکل AMIR4 به صورت همزمان ۱۰ ورکر با مشخصات کاملاً یکسان و نام‌های متفاوت (name-1 تا name-10) می‌سازد و هنگام اتصال، ترافیک را به‌طور همزمان از هر ۱۰ ورکر عبور می‌دهد تا سرعت بالاتر برود."
     override val signupWorkerNameLabel = "نام ورکر"
     override val signupWorkerUrlLabel = "لینک فایل ورکر در GitHub"
     override val signupUuidLabel = "UUID (برای AMIR1)"
@@ -500,12 +518,7 @@ private object FaStrings : AppStrings {
     override val signupAzureSearchHint = "جستجوی کشور یا منطقه Azure..."
     override val signupCustomAzureLabel = "منطقه Azure دلخواه (اختیاری)"
     override val signupDeployAction = "ساخت و دیپلوی ورکر + Key و QR"
-    override val signupDeployClusterAction = "ساخت ۱۰ ورکر همزمان + Key و QR"
     override val signupDeploying = "در حال دیپلوی..."
-    override val signupClusterProgressFormat = "در حال ساخت ورکر %d از %d..."
-    override val signupClusterWorkersLabel = "ورکرهای ساخته‌شده (%d)"
-    override val multiWorkerBadgeFormat = "%d ورکر همزمان"
-    override val extraWorkerHostsHint = "ورکرهای اضافی همزمان (هر خط یا با ویرگول)"
     override val signupStageVerifying = "در حال تایید Token کلودفلر..."
     override val signupStageFetching = "در حال دریافت کد ورکر از گیت‌هاب..."
     override val signupStageSubdomain = "در حال بررسی زیردامنه workers.dev..."
@@ -557,6 +570,31 @@ private object FaStrings : AppStrings {
     override val settingsUpstreamSaveApply = "ذخیره و اعمال پروکسی بالادست"
     override val settingsUpstreamSavedToast = "تنظیمات پروکسی بالادست ذخیره شد"
     override val settingsUpstreamInvalidToast = "آدرس سرور یا پورت معتبر نیست (۱ تا ۶۵۵۳۵)"
+    override val settingsTlsFragmentTitle = "تکه‌سازی TLS (TLS Fragment)"
+    override val settingsTlsFragmentSubtitle = "بسته‌های ClientHello را به قطعات کوچک می‌شکند تا فیلترینگ SNI دور زده شود و اتصال پایدارتر و سریع‌تر شود"
+    override val settingsTlsFragmentModeLabel = "حالت تکه‌سازی (Packets)"
+    override val settingsTlsFragmentModeHello = "TLS Hello"
+    override val settingsTlsFragmentModeTcp = "TCP 1-3"
+    override val settingsTlsFragmentLengthLabel = "طول قطعه (بایت، مثلاً 10-20)"
+    override val settingsTlsFragmentIntervalLabel = "فاصله زمانی (میلی‌ثانیه، مثلاً 5-10)"
+    override val settingsTlsFragmentResetAction = "پیش‌فرض"
+    override val settingsTlsFragmentSaveApply = "ذخیره و اعمال فرگمنت"
+    override val settingsTlsFragmentSavedToast = "تنظیمات TLS Fragment ذخیره شد"
+    override val settingsTlsFragmentInvalidToast = "بازه طول (۱ تا ۱۰۲۴) یا فاصله زمانی (۰ تا ۵۰۰) نامعتبر است"
+    override val tlsFragmentScannerAction = "اسکن سریع‌ترین فرگمنت"
+    override val tlsFragmentScannerTitle = "اسکنر مقادیر TLS Fragment"
+    override val tlsFragmentScannerSubtitle = "ترکیب‌های مختلف حالت، طول و فاصله زمانی فرگمنت را روی اینترنت فعلی شما تست می‌کند و پرسرعت‌ترین را تنظیم می‌کند"
+    override val tlsFragmentScannerTargetLabel = "هدف تست"
+    override val tlsFragmentScannerAutoApply = "تنظیم خودکار پرسرعت‌ترین مقدار پس از پایان اسکن"
+    override val tlsFragmentScannerStart = "شروع اسکن فرگمنت"
+    override val tlsFragmentScannerStop = "توقف"
+    override val tlsFragmentScannerScanning = "در حال تست مقادیر..."
+    override val tlsFragmentScannerNoResults = "برای یافتن سریع‌ترین مقدار TLS Fragment روی اینترنت شما، دکمه شروع اسکن را لمس کنید."
+    override val tlsFragmentScannerApplyAction = "اعمال"
+    override val tlsFragmentScannerApplyFastest = "اعمال سریع‌ترین"
+    override val tlsFragmentScannerAppliedToast = "تنظیمات فرگمنت اعمال شد"
+    override val tlsFragmentScannerAutoAppliedBanner = "پرسرعت‌ترین فرگمنت به‌صورت خودکار فعال و ذخیره شد"
+    override val tlsFragmentHomeOffHint = "برای عبور از اختلال و افزایش سرعت، فرگمنت را فعال یا اسکن کنید"
     override val settingsRoutingSection = "مسیریابی و شبکه"
     override val settingsAppSection = "برنامه و به‌روزرسانی"
     override val subAllLabel = "همه"
@@ -792,9 +830,8 @@ private object EnStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (Secret)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
-    override val signupPresetAmir4 = "AMIR4 (10x Workers)"
+    override val signupPresetAmir4 = "AMIR4 (New)"
     override val signupPresetCustom = "Custom URL"
-    override val signupAmir4ClusterNote = "AMIR4 deploys 10 identical workers concurrently with distinct names (name-1 to name-10) and routes traffic across all 10 workers simultaneously for higher throughput."
     override val signupWorkerNameLabel = "Worker Name"
     override val signupWorkerUrlLabel = "GitHub Worker URL"
     override val signupUuidLabel = "UUID (for AMIR1)"
@@ -807,12 +844,7 @@ private object EnStrings : AppStrings {
     override val signupAzureSearchHint = "Search Azure country or region..."
     override val signupCustomAzureLabel = "Custom Azure Region (optional)"
     override val signupDeployAction = "Deploy Worker + Key & QR"
-    override val signupDeployClusterAction = "Deploy 10 Workers + Key & QR"
     override val signupDeploying = "Deploying..."
-    override val signupClusterProgressFormat = "Deploying worker %d of %d..."
-    override val signupClusterWorkersLabel = "Deployed Workers (%d)"
-    override val multiWorkerBadgeFormat = "%d Workers"
-    override val extraWorkerHostsHint = "Extra parallel worker hosts (comma or newline separated)"
     override val signupStageVerifying = "Verifying Cloudflare Token..."
     override val signupStageFetching = "Fetching worker script from GitHub..."
     override val signupStageSubdomain = "Preparing workers.dev subdomain..."
@@ -864,6 +896,31 @@ private object EnStrings : AppStrings {
     override val settingsUpstreamSaveApply = "Save & Apply Upstream Proxy"
     override val settingsUpstreamSavedToast = "Upstream proxy settings saved"
     override val settingsUpstreamInvalidToast = "Invalid proxy host or port (1–65535)"
+    override val settingsTlsFragmentTitle = "TLS Fragment"
+    override val settingsTlsFragmentSubtitle = "Splits the TLS ClientHello into small fragments to bypass SNI DPI throttling and improve stability"
+    override val settingsTlsFragmentModeLabel = "Fragment Mode (Packets)"
+    override val settingsTlsFragmentModeHello = "TLS Hello"
+    override val settingsTlsFragmentModeTcp = "TCP 1-3"
+    override val settingsTlsFragmentLengthLabel = "Chunk Length (bytes, e.g. 10-20)"
+    override val settingsTlsFragmentIntervalLabel = "Interval (ms, e.g. 5-10)"
+    override val settingsTlsFragmentResetAction = "Default"
+    override val settingsTlsFragmentSaveApply = "Save & Apply Fragment"
+    override val settingsTlsFragmentSavedToast = "TLS Fragment settings saved"
+    override val settingsTlsFragmentInvalidToast = "Invalid length (1–1024) or interval (0–500) range"
+    override val tlsFragmentScannerAction = "Scan Fastest Fragment"
+    override val tlsFragmentScannerTitle = "TLS Fragment Speed Scanner"
+    override val tlsFragmentScannerSubtitle = "Benchmarks curated fragment modes, lengths, and intervals on your network and auto-applies the fastest"
+    override val tlsFragmentScannerTargetLabel = "Target"
+    override val tlsFragmentScannerAutoApply = "Auto-apply the fastest preset when scan finishes"
+    override val tlsFragmentScannerStart = "Start Fragment Scan"
+    override val tlsFragmentScannerStop = "Stop"
+    override val tlsFragmentScannerScanning = "Testing presets..."
+    override val tlsFragmentScannerNoResults = "Tap Start Fragment Scan to discover the fastest TLS Fragment preset for your network."
+    override val tlsFragmentScannerApplyAction = "Apply"
+    override val tlsFragmentScannerApplyFastest = "Apply Fastest"
+    override val tlsFragmentScannerAppliedToast = "TLS Fragment applied"
+    override val tlsFragmentScannerAutoAppliedBanner = "Fastest TLS Fragment preset automatically applied and enabled"
+    override val tlsFragmentHomeOffHint = "Enable or scan TLS Fragment to bypass SNI throttling"
     override val settingsRoutingSection = "Network & Routing"
     override val settingsAppSection = "App & Updates"
     override val subAllLabel = "All"

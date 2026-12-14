@@ -1489,115 +1489,209 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `amir4 cluster worker name generation produces 10 distinct valid Cloudflare slugs within 63 chars`() {
-        assertTrue(com.example.vpn.DeployPreset.AMIR4.deploysWorkerCluster)
-        assertEquals(10, com.example.vpn.DeployPreset.AMIR4.workerDeployCount)
-        assertFalse(com.example.vpn.DeployPreset.AMIR1.deploysWorkerCluster)
-        assertEquals(1, com.example.vpn.DeployPreset.AMIR1.workerDeployCount)
-        assertFalse(com.example.vpn.DeployPreset.AMIR2.deploysWorkerCluster)
-        assertFalse(com.example.vpn.DeployPreset.AMIR2_1.deploysWorkerCluster)
+    fun `tlsFragmentConfig parses ranges normalizes bounds and formats summaries`() {
+        assertEquals(10 to 20, com.example.model.TlsFragmentConfig.parseRange("10-20", 1, 1024))
+        assertEquals(15 to 15, com.example.model.TlsFragmentConfig.parseRange("15", 1, 1024))
+        assertEquals(0 to 5, com.example.model.TlsFragmentConfig.parseRange("0-5", 0, 500))
+        assertEquals(null, com.example.model.TlsFragmentConfig.parseRange("50-10", 1, 1024))
+        assertEquals(null, com.example.model.TlsFragmentConfig.parseRange("0-10", 1, 1024))
+        assertEquals(null, com.example.model.TlsFragmentConfig.parseRange("abc", 1, 1024))
 
-        val names = com.example.vpn.CloudflareDeployer.generateClusterWorkerNames(
-            baseName = "palang-amir4",
-            count = 10,
-            isFa = false
-        )
-        assertEquals(10, names.size)
-        assertEquals(10, names.toSet().size)
-        assertEquals("palang-amir4-1", names.first())
-        assertEquals("palang-amir4-10", names.last())
-        assertTrue(names.all { it.length <= 63 && it.matches(Regex("^[a-z0-9][a-z0-9-]*[a-z0-9]$")) })
+        assertEquals(com.example.model.TlsFragmentMode.TLS_HELLO, com.example.model.TlsFragmentMode.fromId("tlshello"))
+        assertEquals(com.example.model.TlsFragmentMode.TCP_SEGMENT, com.example.model.TlsFragmentMode.fromId("1-3"))
+        assertEquals(com.example.model.TlsFragmentMode.TLS_HELLO, com.example.model.TlsFragmentMode.fromId("unknown"))
 
-        // Long base name (70 chars) must truncate cleanly so every suffixed name stays <= 63 chars and distinct.
-        val longBase = "a".repeat(70)
-        val longNames = com.example.vpn.CloudflareDeployer.generateClusterWorkerNames(
-            baseName = longBase,
-            count = 10,
-            isFa = false
-        )
-        assertEquals(10, longNames.size)
-        assertEquals(10, longNames.toSet().size)
-        assertTrue(longNames.all { it.length <= 63 && it.matches(Regex("^[a-z0-9][a-z0-9-]*[a-z0-9]$")) })
+        val disabled = com.example.model.TlsFragmentConfig(enabled = false)
+        assertFalse(disabled.isUsable)
+
+        val clamped = com.example.model.TlsFragmentConfig(
+            enabled = true,
+            mode = com.example.model.TlsFragmentMode.TCP_SEGMENT,
+            lengthMin = 50,
+            lengthMax = 20,
+            intervalMinMs = 30,
+            intervalMaxMs = 10
+        ).normalized()
+        assertTrue(clamped.isUsable)
+        assertEquals(50, clamped.lengthMin)
+        assertEquals(50, clamped.lengthMax)
+        assertEquals(30, clamped.intervalMinMs)
+        assertEquals(30, clamped.intervalMaxMs)
+        assertEquals("1-3", clamped.mode.id)
+        assertEquals("50-50", clamped.lengthRangeText)
+        assertEquals("30-30", clamped.intervalRangeText)
+        assertEquals("1-3 • 50-50B • 30-30ms", clamped.summaryText)
     }
 
     @Test
-    fun `amir4 10-worker cluster config key encodes decodes and preserves all 10 hosts without client nat64`() {
-        val allHosts = (1..10).map { "palang-node-$it.demo-account.workers.dev" }
-        val key = com.example.vpn.CloudflareDeployer.makeConfigKey(
-            preset = com.example.vpn.DeployPreset.AMIR4,
-            authValue = "987654",
-            host = allHosts.first(),
-            workerName = "palang-node",
-            proxyIp = "104.16.10.20",
-            nat64Prefix = "2a02:898:146:64::",
-            extraHosts = allHosts.drop(1)
+    fun `tlsFragmentOutputStream TLS_HELLO splits ClientHello into valid TLS Handshake records and passes app data through`() {
+        val rawOut = java.io.ByteArrayOutputStream()
+        val writeSizes = mutableListOf<Int>()
+        val flushCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val delays = mutableListOf<Long>()
+
+        val recordingOut = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                rawOut.write(b)
+                writeSizes.add(1)
+            }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                rawOut.write(b, off, len)
+                writeSizes.add(len)
+            }
+            override fun flush() {
+                flushCount.incrementAndGet()
+            }
+        }
+
+        val cfg = com.example.model.TlsFragmentConfig(
+            enabled = true,
+            mode = com.example.model.TlsFragmentMode.TLS_HELLO,
+            lengthMin = 10,
+            lengthMax = 20,
+            intervalMinMs = 2,
+            intervalMaxMs = 5
+        )
+        val fragStream = com.example.vpn.TlsFragmentOutputStream(
+            delegate = recordingOut,
+            config = cfg,
+            random = kotlin.random.Random(42),
+            sleepFn = { ms -> delays.add(ms) }
         )
 
-        assertTrue("Expected amir4:// scheme", key.startsWith("amir4://"))
-        assertTrue("Expected workers= parameter in cluster key", key.contains("workers="))
-        assertFalse("NAT64 must stay worker-only and never appear in client config key", key.contains("nat64="))
+        // Build synthetic TLS 1.0/1.2 ClientHello record (contentType=0x16, version=0x03 0x01, payload=120 bytes)
+        val helloPayload = ByteArray(120) { (it * 7 + 3).toByte() }
+        val clientHelloRecord = ByteArray(5 + helloPayload.size)
+        clientHelloRecord[0] = 0x16
+        clientHelloRecord[1] = 0x03
+        clientHelloRecord[2] = 0x01
+        clientHelloRecord[3] = ((helloPayload.size ushr 8) and 0xFF).toByte()
+        clientHelloRecord[4] = (helloPayload.size and 0xFF).toByte()
+        System.arraycopy(helloPayload, 0, clientHelloRecord, 5, helloPayload.size)
 
-        val decoded = com.example.model.AmirConfigCodec.decode(key)
-        assertTrue("Cluster amir4:// key must decode", decoded.isSuccess)
-        val profile = decoded.getOrThrow()
-        assertEquals(com.example.model.AmirProtocolType.AMIR4, profile.protocol)
-        assertEquals("987654", profile.uuid)
-        assertEquals("104.16.10.20", profile.proxyIp)
-        assertEquals("", profile.nat64Prefix)
-        assertTrue(profile.isMultiWorker)
-        assertEquals(10, profile.allWorkerHosts.size)
-        assertEquals(allHosts, profile.allWorkerHosts)
-        assertEquals(allHosts.drop(1), profile.workerHosts)
+        fragStream.write(clientHelloRecord)
 
-        // Re-encode and decode again to verify full round-trip fidelity
-        val reEncoded = com.example.model.AmirConfigCodec.encode(profile)
-        assertTrue(reEncoded.contains("workers="))
-        val reDecoded = com.example.model.AmirConfigCodec.decode(reEncoded).getOrThrow()
-        assertEquals(allHosts, reDecoded.allWorkerHosts)
-        assertEquals(profile.uuid, reDecoded.uuid)
-        assertEquals(profile.proxyIp, reDecoded.proxyIp)
+        // Parse emitted TLS records and verify framing + exact payload reconstruction
+        val wire = rawOut.toByteArray()
+        var pos = 0
+        var recordCount = 0
+        val reconstructed = java.io.ByteArrayOutputStream()
+        while (pos < wire.size) {
+            assertEquals("ContentType must stay 0x16", 0x16, wire[pos].toInt() and 0xFF)
+            assertEquals("Version major must stay 0x03", 0x03, wire[pos + 1].toInt() and 0xFF)
+            assertEquals("Version minor must stay 0x01", 0x01, wire[pos + 2].toInt() and 0xFF)
+            val recLen = ((wire[pos + 3].toInt() and 0xFF) shl 8) or (wire[pos + 4].toInt() and 0xFF)
+            assertTrue("Chunk length $recLen must be <= lengthMax (20)", recLen in 1..20)
+            reconstructed.write(wire, pos + 5, recLen)
+            pos += 5 + recLen
+            recordCount++
+        }
+        assertTrue("ClientHello should be split into multiple TLS records", recordCount >= 6)
+        assertArrayEquals(helloPayload, reconstructed.toByteArray())
+        assertEquals(recordCount - 1, delays.size)
+        assertTrue(delays.all { it in 2L..5L })
+        assertEquals(recordCount, flushCount.get())
+
+        // Subsequent Application Data (0x17) must pass through in a single unfragmented write with no extra sleep
+        val writesBeforeApp = writeSizes.size
+        val delaysBeforeApp = delays.size
+        val appData = ByteArray(64) { 0x5A.toByte() }
+        appData[0] = 0x17
+        appData[1] = 0x03
+        appData[2] = 0x03
+        fragStream.write(appData)
+        assertEquals(writesBeforeApp + 1, writeSizes.size)
+        assertEquals(64, writeSizes.last())
+        assertEquals(delaysBeforeApp, delays.size)
     }
 
     @Test
-    fun `directAmirDialer distributes across all 10 workers evenly and fails over around penalized or excluded hosts`() {
-        val dialer = com.example.vpn.DirectAmirDialer(socketProtector = null)
-        val hosts = (1..10).map { "cluster-$it.example.workers.dev" }
-        hosts.forEach { dialer.clearWorkerPenalty(it) }
-
-        val t0 = 1_000_000L
-        // 10 consecutive picks must visit all 10 unique worker hosts once each
-        val firstPass = (1..10).map {
-            dialer.pickNextWorkerHost(hosts, excludeHost = null, nowMs = t0)
+    fun `tlsFragmentOutputStream TCP_SEGMENT splits initial writes preserving exact bytes then switches to passthrough`() {
+        val rawOut = java.io.ByteArrayOutputStream()
+        val chunkLens = mutableListOf<Int>()
+        val recordingOut = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                rawOut.write(b)
+                chunkLens.add(1)
+            }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                rawOut.write(b, off, len)
+                chunkLens.add(len)
+            }
         }
-        assertEquals(10, firstPass.toSet().size)
-        assertEquals(hosts.toSet(), firstPass.toSet())
 
-        // Penalize host 3 and verify it is skipped during cooldown
-        val badHost = hosts[2]
-        dialer.penalizeWorkerHost(badHost, nowMs = t0)
-        val duringCooldown = (1..18).map {
-            dialer.pickNextWorkerHost(hosts, excludeHost = null, nowMs = t0 + 1_000L)
-        }
-        assertFalse("Penalized worker host must be skipped during cooldown", badHost in duringCooldown)
-        assertEquals(9, duringCooldown.toSet().size)
-
-        // Exclude host 1 explicitly for instant failover
-        val excluded = hosts[0]
-        val failoverPick = dialer.pickNextWorkerHost(
-            hosts,
-            excludeHost = excluded,
-            nowMs = t0 + 1_000L
+        val cfg = com.example.model.TlsFragmentConfig(
+            enabled = true,
+            mode = com.example.model.TlsFragmentMode.TCP_SEGMENT,
+            lengthMin = 5,
+            lengthMax = 10,
+            intervalMinMs = 1,
+            intervalMaxMs = 2
         )
-        assertTrue(failoverPick != excluded && failoverPick != badHost)
+        val fragStream = com.example.vpn.TlsFragmentOutputStream(
+            delegate = recordingOut,
+            config = cfg,
+            random = kotlin.random.Random(99),
+            sleepFn = {}
+        )
 
-        // After cooldown expires (> 8s), badHost re-enters active rotation
-        val afterCooldown = (1..10).map {
-            dialer.pickNextWorkerHost(hosts, excludeHost = null, nowMs = t0 + 10_000L)
-        }
-        assertTrue("Host should re-enter rotation after cooldown expires", badHost in afterCooldown)
-        assertEquals(10, afterCooldown.toSet().size)
+        val msg1 = ByteArray(35) { it.toByte() }
+        val msg2 = ByteArray(25) { (it + 40).toByte() }
+        val msg3 = ByteArray(20) { (it + 80).toByte() }
+        val msg4 = ByteArray(50) { (it + 110).toByte() }
 
-        hosts.forEach { dialer.clearWorkerPenalty(it) }
+        fragStream.write(msg1)
+        fragStream.write(msg2)
+        fragStream.write(msg3)
+        val chunksAfterThreeWrites = chunkLens.size
+        assertTrue("First 3 writes should be fragmented into chunks <= 10B", chunkLens.all { it in 1..10 })
+        assertTrue(chunksAfterThreeWrites >= 8)
+
+        // 4th write must go straight through unfragmented
+        fragStream.write(msg4)
+        assertEquals(chunksAfterThreeWrites + 1, chunkLens.size)
+        assertEquals(50, chunkLens.last())
+
+        val expectedAll = msg1 + msg2 + msg3 + msg4
+        assertArrayEquals(expectedAll, rawOut.toByteArray())
+    }
+
+    @Test
+    fun `tlsFragmentScanner candidates are valid unique presets and resolveTarget honors cleanIp and fallback`() {
+        val candidates = com.example.vpn.TlsFragmentScanner.DEFAULT_CANDIDATES
+        assertTrue("Expected at least 12 fragment candidates", candidates.size >= 12)
+        assertEquals("All candidate labels must be unique", candidates.size, candidates.map { it.label }.toSet().size)
+        assertTrue(candidates.all { it.config.isUsable })
+        assertTrue(candidates.any { it.config.mode == com.example.model.TlsFragmentMode.TLS_HELLO })
+        assertTrue(candidates.any { it.config.mode == com.example.model.TlsFragmentMode.TCP_SEGMENT })
+
+        // Fallback when no active profile
+        assertEquals(
+            com.example.vpn.TlsFragmentScanner.FALLBACK_DIAL_HOST to com.example.vpn.TlsFragmentScanner.FALLBACK_SNI_HOST,
+            com.example.vpn.TlsFragmentScanner.resolveTarget(null)
+        )
+
+        // Active profile with Clean IP enabled uses Clean IP as dialHost and workerHost as SNI
+        val withCleanIp = VpnProfile(
+            id = "p1",
+            name = "Test",
+            uuid = "1234",
+            workerHost = "my-worker.demo.workers.dev",
+            workerUrl = "wss://my-worker.demo.workers.dev/",
+            cleanIp = "104.16.132.229, 172.67.70.244",
+            useCleanIp = true
+        )
+        assertEquals(
+            "104.16.132.229" to "my-worker.demo.workers.dev",
+            com.example.vpn.TlsFragmentScanner.resolveTarget(withCleanIp)
+        )
+
+        // Active profile with Clean IP disabled dials workerHost directly
+        val directProfile = withCleanIp.copy(useCleanIp = false)
+        assertEquals(
+            "my-worker.demo.workers.dev" to "my-worker.demo.workers.dev",
+            com.example.vpn.TlsFragmentScanner.resolveTarget(directProfile)
+        )
     }
 
 }

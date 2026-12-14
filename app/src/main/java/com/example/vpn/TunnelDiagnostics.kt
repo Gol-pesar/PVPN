@@ -4,6 +4,7 @@ import android.os.Build
 import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
 import com.example.model.GeoLookupOutcome
+import com.example.model.TlsFragmentConfig
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import java.io.ByteArrayOutputStream
@@ -63,8 +64,7 @@ object TunnelDiagnostics {
 
     fun routeCacheKey(profile: VpnProfile?): String {
         if (profile == null) return "none"
-        val clusterCount = profile.allWorkerHosts.size
-        return "${profile.id}|${profile.protocol.id}|w$clusterCount|${profile.proxyIp.trim()}|${profile.nat64Prefix.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
+        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp.trim()}|${profile.nat64Prefix.trim()}|${profile.workerHost.trim()}|${profile.useCleanIp}|${profile.cleanIp.trim()}"
     }
 
     fun resolveLocationWithCache(
@@ -265,7 +265,8 @@ object TunnelDiagnostics {
         profile: VpnProfile,
         connectedSocksPort: Int? = null,
         timeoutMs: Int = 8_000,
-        upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig()
+        upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
+        tlsFragment: TlsFragmentConfig = TlsFragmentConfig()
     ): Result<com.example.model.PingResult> {
         return runCatching {
             if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
@@ -289,8 +290,8 @@ object TunnelDiagnostics {
                     endpoint = routeLabel
                 )
             } else {
-                val dialer = if (upstreamProxy.isUsable) {
-                    DirectAmirDialer(upstreamProxy = upstreamProxy)
+                val dialer = if (upstreamProxy.isUsable || tlsFragment.isUsable) {
+                    DirectAmirDialer(upstreamProxy = upstreamProxy, tlsFragment = tlsFragment)
                 } else {
                     probeDialer
                 }
@@ -321,11 +322,10 @@ object TunnelDiagnostics {
 
     private fun buildRouteLabel(profile: VpnProfile): String {
         val cleanIps = profile.cleanIpList
-        val clusterPrefix = if (profile.isMultiWorker) "${profile.allWorkerHosts.size} Workers • " else ""
         val base = if (profile.useCleanIp && cleanIps.isNotEmpty()) {
-            if (cleanIps.size > 1) "$clusterPrefix${cleanIps.size} Clean IPs" else "${clusterPrefix}Clean IP (${cleanIps.first()})"
+            if (cleanIps.size > 1) "${cleanIps.size} Clean IPs" else "Clean IP (${cleanIps.first()})"
         } else {
-            if (profile.isMultiWorker) "${profile.allWorkerHosts.size} Workers • Direct" else "Direct (${profile.workerHost.trim()})"
+            "Direct (${profile.workerHost.trim()})"
         }
         return if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
             "$base • Proxy ${profile.proxyIp.trim()}"

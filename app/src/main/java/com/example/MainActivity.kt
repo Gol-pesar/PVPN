@@ -68,6 +68,7 @@ import com.example.ui.components.QrExportDialog
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.StealthTopHeader
 import com.example.ui.components.ThemePickerDialog
+import com.example.ui.components.TlsFragmentScannerDialog
 import com.example.ui.components.UpdateDialog
 import com.example.ui.components.buildBatteryExemptionIntent
 import com.example.ui.components.isBatteryOptimizationIgnored
@@ -147,6 +148,7 @@ private fun PalangApp(
     val isTestingAllLatencies by vm.isTestingAllLatencies.collectAsState()
     val isFindingFastest by vm.isFindingFastest.collectAsState()
     val cleanIpScanState by vm.cleanIpScanState.collectAsState()
+    val tlsFragmentScanState by vm.tlsFragmentScanState.collectAsState()
     val geoLocation by vm.geoLocation.collectAsState()
     val isTestingGeo by vm.isTestingGeo.collectAsState()
     val geoError by vm.geoError.collectAsState()
@@ -188,6 +190,7 @@ private fun PalangApp(
     var showThemePicker by remember { mutableStateOf(false) }
     var showHomeAmir2Picker by remember { mutableStateOf(false) }
     var showCleanIpScanner by remember { mutableStateOf(false) }
+    var showTlsFragmentScanner by remember { mutableStateOf(false) }
     var showSettingsLogs by remember { mutableStateOf(false) }
     var pendingPortConflict by remember { mutableStateOf<PortConflictPrompt?>(null) }
 
@@ -476,6 +479,7 @@ private fun PalangApp(
                                 vpnState = vpnState,
                                 stats = stats,
                                 activeProfile = settings.activeProfile,
+                                tlsFragment = settings.tlsFragment,
                                 localSocksPort = settings.localSocksPort,
                                 isInternetAvailable = isInternetAvailable,
                                 isPinging = isPinging,
@@ -493,6 +497,12 @@ private fun PalangApp(
                                     }
                                 },
                                 onOpenCleanIpScanner = { showCleanIpScanner = true },
+                                onToggleTlsFragment = { enabled ->
+                                    vm.setTlsFragmentEnabled(enabled) {
+                                        restartVpnIfActive(null)
+                                    }
+                                },
+                                onOpenTlsFragmentScanner = { showTlsFragmentScanner = true },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
                                 onTestPing = { vm.testActiveProfileLatency() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
@@ -692,6 +702,7 @@ private fun PalangApp(
                                     autoReconnect = settings.autoReconnect,
                                     autoFailover = settings.autoFailover,
                                     upstreamProxy = settings.upstreamProxy,
+                                    tlsFragment = settings.tlsFragment,
                                     activeProfile = settings.activeProfile,
                                     perAppMode = settings.perAppMode,
                                     perAppCount = settings.perAppPackages.size,
@@ -784,6 +795,25 @@ private fun PalangApp(
                                             snackbar.showSnackbar(strings.settingsUpstreamInvalidToast)
                                         }
                                     },
+                                    onToggleTlsFragment = { enabled ->
+                                        vm.setTlsFragmentEnabled(enabled) {
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onSaveTlsFragment = { config ->
+                                        vm.setTlsFragment(config) {
+                                            uiScope.launch {
+                                                snackbar.showSnackbar(strings.settingsTlsFragmentSavedToast)
+                                            }
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onInvalidTlsFragment = {
+                                        uiScope.launch {
+                                            snackbar.showSnackbar(strings.settingsTlsFragmentInvalidToast)
+                                        }
+                                    },
+                                    onOpenTlsFragmentScanner = { showTlsFragmentScanner = true },
                                     onOpenPerAppDialog = { showPerAppDialog = true },
                                     onOpenLogs = { showSettingsLogs = true },
                                     onExportBackup = {
@@ -896,6 +926,38 @@ private fun PalangApp(
                         }
                     },
                     onDismiss = { showCleanIpScanner = false }
+                )
+            }
+
+            if (showTlsFragmentScanner) {
+                TlsFragmentScannerDialog(
+                    isDark = isDark,
+                    strings = strings,
+                    scanState = tlsFragmentScanState,
+                    onStartScan = { autoApply ->
+                        vm.startTlsFragmentScan(autoApplyFastest = autoApply) { fastest ->
+                            uiScope.launch {
+                                snackbar.showSnackbar(
+                                    "${strings.tlsFragmentScannerAppliedToast}: ${fastest.label} (${fastest.latencyMs}ms)"
+                                )
+                            }
+                            restartVpnIfActive(null)
+                        }
+                    },
+                    onStopScan = { vm.stopTlsFragmentScan() },
+                    onApplyProbe = { probe ->
+                        vm.stopTlsFragmentScan()
+                        showTlsFragmentScanner = false
+                        vm.setTlsFragment(probe.config.copy(enabled = true)) {
+                            uiScope.launch {
+                                snackbar.showSnackbar(
+                                    "${strings.tlsFragmentScannerAppliedToast}: ${probe.label} (${probe.latencyMs}ms)"
+                                )
+                            }
+                            restartVpnIfActive(null)
+                        }
+                    },
+                    onDismiss = { showTlsFragmentScanner = false }
                 )
             }
 

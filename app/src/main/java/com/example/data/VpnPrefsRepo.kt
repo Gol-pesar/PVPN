@@ -13,6 +13,8 @@ import com.example.model.GeoLocationInfo
 import com.example.model.PerAppMode
 import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
+import com.example.model.TlsFragmentConfig
+import com.example.model.TlsFragmentMode
 import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.UpstreamProxyType
@@ -39,6 +41,7 @@ data class StoredSettings(
     val autoReconnect: Boolean = true,
     val autoFailover: Boolean = false,
     val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
+    val tlsFragment: TlsFragmentConfig = TlsFragmentConfig(),
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
     val themePref: ThemePref = ThemePref.SYSTEM,
@@ -73,6 +76,12 @@ class VpnPrefsRepo(private val context: Context) {
         val UPSTREAM_PORT = intPreferencesKey("upstream_port")
         val UPSTREAM_USERNAME = stringPreferencesKey("upstream_username")
         val UPSTREAM_PASSWORD = stringPreferencesKey("upstream_password")
+        val TLS_FRAGMENT_ENABLED = booleanPreferencesKey("tls_fragment_enabled")
+        val TLS_FRAGMENT_MODE = stringPreferencesKey("tls_fragment_mode")
+        val TLS_FRAGMENT_LEN_MIN = intPreferencesKey("tls_fragment_len_min")
+        val TLS_FRAGMENT_LEN_MAX = intPreferencesKey("tls_fragment_len_max")
+        val TLS_FRAGMENT_INT_MIN = intPreferencesKey("tls_fragment_int_min")
+        val TLS_FRAGMENT_INT_MAX = intPreferencesKey("tls_fragment_int_max")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -373,6 +382,13 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.UPSTREAM_PORT] = decoded.upstreamProxy.port.coerceIn(1, 65535)
             prefs[Keys.UPSTREAM_USERNAME] = decoded.upstreamProxy.username
             prefs[Keys.UPSTREAM_PASSWORD] = decoded.upstreamProxy.password
+            val normFrag = decoded.tlsFragment.normalized()
+            prefs[Keys.TLS_FRAGMENT_ENABLED] = normFrag.enabled
+            prefs[Keys.TLS_FRAGMENT_MODE] = normFrag.mode.id
+            prefs[Keys.TLS_FRAGMENT_LEN_MIN] = normFrag.lengthMin
+            prefs[Keys.TLS_FRAGMENT_LEN_MAX] = normFrag.lengthMax
+            prefs[Keys.TLS_FRAGMENT_INT_MIN] = normFrag.intervalMinMs
+            prefs[Keys.TLS_FRAGMENT_INT_MAX] = normFrag.intervalMaxMs
             prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
             prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
             prefs[Keys.THEME_PREF] = decoded.themePref.id
@@ -401,6 +417,24 @@ class VpnPrefsRepo(private val context: Context) {
     suspend fun setUpstreamProxyEnabled(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.UPSTREAM_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setTlsFragment(config: TlsFragmentConfig) {
+        val norm = config.normalized()
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.TLS_FRAGMENT_ENABLED] = norm.enabled
+            prefs[Keys.TLS_FRAGMENT_MODE] = norm.mode.id
+            prefs[Keys.TLS_FRAGMENT_LEN_MIN] = norm.lengthMin
+            prefs[Keys.TLS_FRAGMENT_LEN_MAX] = norm.lengthMax
+            prefs[Keys.TLS_FRAGMENT_INT_MIN] = norm.intervalMinMs
+            prefs[Keys.TLS_FRAGMENT_INT_MAX] = norm.intervalMaxMs
+        }
+    }
+
+    suspend fun setTlsFragmentEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.TLS_FRAGMENT_ENABLED] = enabled
         }
     }
 
@@ -556,6 +590,14 @@ class VpnPrefsRepo(private val context: Context) {
             username = prefs[Keys.UPSTREAM_USERNAME].orEmpty(),
             password = prefs[Keys.UPSTREAM_PASSWORD].orEmpty()
         )
+        val tlsFragmentConfig = TlsFragmentConfig(
+            enabled = prefs[Keys.TLS_FRAGMENT_ENABLED] ?: false,
+            mode = TlsFragmentMode.fromId(prefs[Keys.TLS_FRAGMENT_MODE]),
+            lengthMin = prefs[Keys.TLS_FRAGMENT_LEN_MIN] ?: TlsFragmentConfig.DEFAULT_LENGTH_MIN,
+            lengthMax = prefs[Keys.TLS_FRAGMENT_LEN_MAX] ?: TlsFragmentConfig.DEFAULT_LENGTH_MAX,
+            intervalMinMs = prefs[Keys.TLS_FRAGMENT_INT_MIN] ?: TlsFragmentConfig.DEFAULT_INTERVAL_MIN_MS,
+            intervalMaxMs = prefs[Keys.TLS_FRAGMENT_INT_MAX] ?: TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS
+        ).normalized()
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
         val safeHttp = if (rawHttp == rawSocks) {
@@ -575,6 +617,7 @@ class VpnPrefsRepo(private val context: Context) {
             autoReconnect = prefs[Keys.AUTO_RECONNECT] ?: true,
             autoFailover = prefs[Keys.AUTO_FAILOVER] ?: false,
             upstreamProxy = upstreamConfig,
+            tlsFragment = tlsFragmentConfig,
             perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
             perAppPackages = pkgSet,
             themePref = ThemePref.fromId(prefs[Keys.THEME_PREF]),
@@ -613,6 +656,18 @@ class VpnPrefsRepo(private val context: Context) {
                     put("port", settings.upstreamProxy.port)
                     put("username", settings.upstreamProxy.username)
                     put("password", settings.upstreamProxy.password)
+                }
+            )
+            val normFrag = settings.tlsFragment.normalized()
+            root.put(
+                "tlsFragment",
+                JSONObject().apply {
+                    put("enabled", normFrag.enabled)
+                    put("mode", normFrag.mode.id)
+                    put("lengthMin", normFrag.lengthMin)
+                    put("lengthMax", normFrag.lengthMax)
+                    put("intervalMinMs", normFrag.intervalMinMs)
+                    put("intervalMaxMs", normFrag.intervalMaxMs)
                 }
             )
             root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
@@ -659,6 +714,19 @@ class VpnPrefsRepo(private val context: Context) {
                 username = upObj?.optString("username").orEmpty(),
                 password = upObj?.optString("password").orEmpty()
             )
+            val fragObj = root.optJSONObject("tlsFragment")
+            val restoredFrag = TlsFragmentConfig(
+                enabled = fragObj?.optBoolean("enabled", false) ?: false,
+                mode = TlsFragmentMode.fromId(fragObj?.optString("mode")),
+                lengthMin = fragObj?.optInt("lengthMin", TlsFragmentConfig.DEFAULT_LENGTH_MIN)
+                    ?: TlsFragmentConfig.DEFAULT_LENGTH_MIN,
+                lengthMax = fragObj?.optInt("lengthMax", TlsFragmentConfig.DEFAULT_LENGTH_MAX)
+                    ?: TlsFragmentConfig.DEFAULT_LENGTH_MAX,
+                intervalMinMs = fragObj?.optInt("intervalMinMs", TlsFragmentConfig.DEFAULT_INTERVAL_MIN_MS)
+                    ?: TlsFragmentConfig.DEFAULT_INTERVAL_MIN_MS,
+                intervalMaxMs = fragObj?.optInt("intervalMaxMs", TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS)
+                    ?: TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS
+            ).normalized()
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
             val restoredHttp = if (rawRestoredHttp == restoredSocks) {
@@ -678,6 +746,7 @@ class VpnPrefsRepo(private val context: Context) {
                 autoReconnect = root.optBoolean("autoReconnect", true),
                 autoFailover = root.optBoolean("autoFailover", false),
                 upstreamProxy = upstream,
+                tlsFragment = restoredFrag,
                 perAppMode = PerAppMode.fromId(root.optString("perAppMode")),
                 perAppPackages = pkgSet,
                 themePref = ThemePref.fromId(root.optString("themePref")),
@@ -744,9 +813,6 @@ class VpnPrefsRepo(private val context: Context) {
                         put("proxyDomain", p.proxyDomain)
                         put("nat64Prefix", p.nat64Prefix)
                         put("subscriptionId", p.subscriptionId)
-                        if (p.workerHosts.isNotEmpty()) {
-                            put("workerHosts", JSONArray(p.workerHosts))
-                        }
                     }
                 )
             }
@@ -766,14 +832,6 @@ class VpnPrefsRepo(private val context: Context) {
                         val uuid = obj.optString("uuid").trim()
                         if (uuid.isEmpty() || (host.isEmpty() && url.isEmpty())) continue
                         val protocol = AmirProtocolType.fromId(obj.optString("protocol"))
-                        val extraWorkerHosts = buildList {
-                            obj.optJSONArray("workerHosts")?.let { wArr ->
-                                for (wIdx in 0 until wArr.length()) {
-                                    val h = wArr.optString(wIdx).trim()
-                                    if (h.isNotEmpty()) add(h)
-                                }
-                            }
-                        }
                         add(
                             VpnProfile(
                                 id = id,
@@ -790,8 +848,7 @@ class VpnPrefsRepo(private val context: Context) {
                                 proxyIp = obj.optString("proxyIp").trim(),
                                 proxyDomain = obj.optString("proxyDomain").trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
                                 nat64Prefix = obj.optString("nat64Prefix").trim(),
-                                subscriptionId = obj.optString("subscriptionId").trim(),
-                                workerHosts = extraWorkerHosts
+                                subscriptionId = obj.optString("subscriptionId").trim()
                             )
                         )
                     }

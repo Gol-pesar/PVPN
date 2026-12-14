@@ -840,18 +840,6 @@ private fun SlimProfileCard(
                         mono = true,
                         modifier = Modifier.align(Alignment.CenterVertically)
                     )
-                    if (profile.isMultiWorker) {
-                        PalangStatusPill(
-                            text = String.format(
-                                strings.multiWorkerBadgeFormat,
-                                profile.allWorkerHosts.size
-                            ),
-                            accent = if (isDark) StatusConnectedDark else StatusConnectedLight,
-                            isDark = isDark,
-                            mono = false,
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        )
-                    }
                 }
 
                 Spacer(Modifier.width(8.dp))
@@ -871,18 +859,13 @@ private fun SlimProfileCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    val clusterSuffix = if (profile.isMultiWorker) {
-                        " (+${profile.allWorkerHosts.size - 1})"
-                    } else {
-                        ""
-                    }
                     val proxySuffix = if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
                         "  •  ${profile.proxyIp}"
                     } else {
                         ""
                     }
                     Text(
-                        text = "${profile.workerHost}$clusterSuffix$proxySuffix",
+                        text = "${profile.workerHost}$proxySuffix",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1147,7 +1130,6 @@ private fun ProfileEditorDialog(
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var uuid by remember { mutableStateOf(initial?.uuid.orEmpty()) }
     var workerUrl by remember { mutableStateOf(initial?.workerUrl.orEmpty()) }
-    var extraWorkerHosts by remember { mutableStateOf(initial?.workerHosts?.joinToString("\n").orEmpty()) }
     var cleanIp by remember { mutableStateOf(initial?.cleanIp.orEmpty()) }
     var useCleanIp by remember { mutableStateOf(initial?.useCleanIp ?: (protocol == AmirProtocolType.AMIR)) }
     var proxyDomain by remember { mutableStateOf(initial?.proxyDomain ?: VpnProfile.DEFAULT_PROXY_DOMAIN) }
@@ -1280,22 +1262,6 @@ private fun ProfileEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (protocol == AmirProtocolType.AMIR4 || initial?.isMultiWorker == true) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = extraWorkerHosts,
-                            onValueChange = { extraWorkerHosts = it },
-                            label = { Text(strings.extraWorkerHostsHint) },
-                            minLines = 2,
-                            maxLines = 4,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("editor_extra_worker_hosts_input")
-                        )
-                    }
-                }
-
                 if (protocol.isV2Family) {
                     OutlinedTextField(
                         value = proxyDomain,
@@ -1360,13 +1326,6 @@ private fun ProfileEditorDialog(
                 onClick = {
                     val normUrl = AmirConfigCodec.normalizeWorkerUrl(workerUrl, "")
                     val host = AmirConfigCodec.extractHost(normUrl)
-                    val parsedExtraHosts = extraWorkerHosts
-                        .split(',', ';', '\n', '\r', ' ', '\t')
-                        .mapNotNull { token ->
-                            val cleaned = AmirConfigCodec.extractHost(token.trim())
-                            cleaned.takeIf { it.isNotBlank() && !it.equals(host, ignoreCase = true) }
-                        }
-                        .distinctBy { it.lowercase() }
                     val resolvedCleanIp = cleanIp.trim().ifBlank {
                         if (useCleanIp) VpnProfile.DEFAULT_CLEAN_IP else ""
                     }
@@ -1377,7 +1336,6 @@ private fun ProfileEditorDialog(
                             uuid = uuid.trim(),
                             workerHost = host,
                             workerUrl = normUrl,
-                            workerHosts = parsedExtraHosts,
                             cleanIp = resolvedCleanIp,
                             useCleanIp = useCleanIp && resolvedCleanIp.isNotBlank(),
                             socksPort = socksPort.toIntOrNull()?.coerceIn(1024, 65535)

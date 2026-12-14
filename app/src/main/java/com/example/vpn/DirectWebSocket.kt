@@ -6,6 +6,7 @@ import com.example.data.VpnStateStore
 import com.example.model.AmirConfigCodec
 import com.example.model.AmirProtocolType
 import com.example.model.PingResult
+import com.example.model.TlsFragmentConfig
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import java.io.BufferedInputStream
@@ -27,7 +28,6 @@ import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
@@ -283,19 +283,17 @@ private data class PreWarmedWs(
     val input: BufferedInputStream,
     val rawOutput: OutputStream,
     val viaCleanIp: Boolean,
-    val routeLabel: String,
-    val workerHost: String
+    val routeLabel: String
 )
 
 /**
- * Direct BoringSSL AMIR dialer with pre-warmed WebSocket connection pool:
- * - Single-worker profiles maintain a warm WS pool for instant 0ms stream startup
- * - Multi-worker profiles (e.g. AMIR4 10-worker clusters) maintain per-worker warm WS queues
- *   and distribute every tunnel simultaneously across all workers via atomic round-robin + failover
+ * Direct BoringSSL AMIR dialer with pre-warmed WebSocket connection pool
+ * and optional TLS ClientHello / TCP fragmentation for DPI bypass.
  */
 class DirectAmirDialer(
     private val socketProtector: ((Socket) -> Boolean)? = { WorkerVpnService.protectSocket(it) },
-    private val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig()
+    private val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
+    private val tlsFragment: TlsFragmentConfig = TlsFragmentConfig()
 ) {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
@@ -315,8 +313,6 @@ class DirectAmirDialer(
 
         private const val NAT64_DNS_TIMEOUT_MS = 3_000L
         private const val NAT64_DNS_TTL_MS = 60_000L
-        private const val WORKER_PENALTY_MS = 8_000L
-        private const val MULTI_WORKER_SLOTS_PER_HOST = 2
 
         private data class CachedDns(val addr: InetAddress, val expiresAtMs: Long)
         private data class CachedNat64V4(val ipv4: ByteArray?, val expiresAtMs: Long)
@@ -440,72 +436,26 @@ class DirectAmirDialer(
         get() = sharedSslSocketFactory
 
     @Volatile
-    private var workerPoolQueues: List<LinkedBlockingQueue<PreWarmedWs>> = emptyList()
-    @Volatile
-    private var poolWorkerHosts: List<String> = emptyList()
+    private var wsPool: LinkedBlockingQueue<PreWarmedWs>? = null
     private val poolRunning = AtomicBoolean(false)
     private val poolThreads = CopyOnWriteArrayList<Thread>()
     @Volatile
     private var poolProfileKey: String? = null
-    private val workerRrCounter = AtomicInteger(0)
-    private val workerPenaltyUntilMs = ConcurrentHashMap<String, Long>()
-
-    internal fun pickNextWorkerHost(
-        hosts: List<String>,
-        excludeHost: String? = null,
-        nowMs: Long = System.currentTimeMillis()
-    ): String {
-        if (hosts.isEmpty()) return ""
-        if (hosts.size == 1) return hosts.first()
-        val n = hosts.size
-        val start = Math.floorMod(workerRrCounter.getAndIncrement(), n)
-        // Pass 1: healthy & not excluded
-        for (offset in 0 until n) {
-            val candidate = hosts[(start + offset) % n]
-            if (excludeHost != null && candidate.equals(excludeHost, ignoreCase = true)) continue
-            val penaltyUntil = workerPenaltyUntilMs[candidate.lowercase()] ?: 0L
-            if (nowMs >= penaltyUntil) return candidate
-        }
-        // Pass 2: not excluded (even if penalized)
-        if (excludeHost != null) {
-            for (offset in 0 until n) {
-                val candidate = hosts[(start + offset) % n]
-                if (!candidate.equals(excludeHost, ignoreCase = true)) return candidate
-            }
-        }
-        return hosts[start]
-    }
-
-    internal fun penalizeWorkerHost(host: String, nowMs: Long = System.currentTimeMillis()) {
-        val clean = host.trim().lowercase()
-        if (clean.isNotEmpty()) {
-            workerPenaltyUntilMs[clean] = nowMs + WORKER_PENALTY_MS
-        }
-    }
-
-    internal fun clearWorkerPenalty(host: String) {
-        val clean = host.trim().lowercase()
-        if (clean.isNotEmpty()) {
-            workerPenaltyUntilMs.remove(clean)
-        }
-    }
 
     fun startPool(
         profile: VpnProfile,
-        poolSize: Int = if (profile.isMultiWorker) {
-            profile.allWorkerHosts.size * MULTI_WORKER_SLOTS_PER_HOST
-        } else if (profile.protocol.isV2Family) {
+        poolSize: Int = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_WS_POOL_SIZE
         } else {
             AmirProtocol.WS_POOL_SIZE
         }
     ) {
         stopPool()
-        val hosts = profile.allWorkerHosts.ifEmpty { listOf(profile.workerHost.trim()) }
-        val key = profilePoolKey(profile)
-        poolProfileKey = key
-        poolWorkerHosts = hosts
-        workerPenaltyUntilMs.clear()
+        val count = poolSize.coerceAtLeast(1)
+        val queue = LinkedBlockingQueue<PreWarmedWs>(count)
+        wsPool = queue
+        poolProfileKey = profilePoolKey(profile)
+        poolRunning.set(true)
 
         val retryBackoffMs = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_POOL_RETRY_MS
@@ -513,87 +463,38 @@ class DirectAmirDialer(
             POOL_RETRY_MS
         }
 
-        if (hosts.size > 1) {
-            // Multi-worker cluster (e.g. AMIR4 10 workers):
-            // 1 dedicated queue + 1 warmer thread per worker host keeps ALL workers warm simultaneously.
-            val queues = hosts.map { LinkedBlockingQueue<PreWarmedWs>(MULTI_WORKER_SLOTS_PER_HOST) }
-            workerPoolQueues = queues
-            poolRunning.set(true)
-            hosts.forEachIndexed { hostIdx, targetHost ->
-                val queue = queues[hostIdx]
-                val t = Thread({
-                    while (poolRunning.get()) {
+        for (idx in 1..count) {
+            val t = Thread({
+                while (poolRunning.get()) {
+                    try {
+                        val ws = connectRawWs(profile)
+                        if (!poolRunning.get()) {
+                            runCatching { ws.socket.close() }
+                            break
+                        }
+                        var enqueued = false
+                        while (poolRunning.get() && !enqueued) {
+                            enqueued = queue.offer(ws, 400L, TimeUnit.MILLISECONDS)
+                        }
+                        if (!enqueued) {
+                            runCatching { ws.socket.close() }
+                        }
+                    } catch (_: InterruptedException) {
+                        break
+                    } catch (_: Exception) {
+                        if (!poolRunning.get()) break
                         try {
-                            val ws = connectRawWs(profile, overrideWorkerHost = targetHost)
-                            clearWorkerPenalty(targetHost)
-                            if (!poolRunning.get()) {
-                                runCatching { ws.socket.close() }
-                                break
-                            }
-                            var enqueued = false
-                            while (poolRunning.get() && !enqueued) {
-                                enqueued = queue.offer(ws, 400L, TimeUnit.MILLISECONDS)
-                            }
-                            if (!enqueued) {
-                                runCatching { ws.socket.close() }
-                            }
+                            Thread.sleep(retryBackoffMs)
                         } catch (_: InterruptedException) {
                             break
-                        } catch (_: Exception) {
-                            penalizeWorkerHost(targetHost)
-                            if (!poolRunning.get()) break
-                            try {
-                                Thread.sleep(retryBackoffMs * 4L)
-                            } catch (_: InterruptedException) {
-                                break
-                            }
                         }
                     }
-                }, "palang-ws-cluster-${hostIdx + 1}").apply {
-                    isDaemon = true
-                    start()
                 }
-                poolThreads.add(t)
+            }, "palang-ws-pool-$idx").apply {
+                isDaemon = true
+                start()
             }
-        } else {
-            val count = poolSize.coerceAtLeast(1)
-            val singleQueue = LinkedBlockingQueue<PreWarmedWs>(count)
-            workerPoolQueues = listOf(singleQueue)
-            poolRunning.set(true)
-            val onlyHost = hosts.first()
-            for (idx in 1..count) {
-                val t = Thread({
-                    while (poolRunning.get()) {
-                        try {
-                            val ws = connectRawWs(profile, overrideWorkerHost = onlyHost)
-                            if (!poolRunning.get()) {
-                                runCatching { ws.socket.close() }
-                                break
-                            }
-                            var enqueued = false
-                            while (poolRunning.get() && !enqueued) {
-                                enqueued = singleQueue.offer(ws, 400L, TimeUnit.MILLISECONDS)
-                            }
-                            if (!enqueued) {
-                                runCatching { ws.socket.close() }
-                            }
-                        } catch (_: InterruptedException) {
-                            break
-                        } catch (_: Exception) {
-                            if (!poolRunning.get()) break
-                            try {
-                                Thread.sleep(retryBackoffMs)
-                            } catch (_: InterruptedException) {
-                                break
-                            }
-                        }
-                    }
-                }, "palang-ws-pool-$idx").apply {
-                    isDaemon = true
-                    start()
-                }
-                poolThreads.add(t)
-            }
+            poolThreads.add(t)
         }
     }
 
@@ -604,77 +505,39 @@ class DirectAmirDialer(
             t.interrupt()
         }
         poolThreads.clear()
-        val queues = workerPoolQueues
-        workerPoolQueues = emptyList()
-        poolWorkerHosts = emptyList()
-        for (q in queues) {
+        val queue = wsPool
+        wsPool = null
+        if (queue != null) {
             while (true) {
-                val ws = q.poll() ?: break
+                val ws = queue.poll() ?: break
                 runCatching { ws.socket.close() }
             }
         }
     }
 
-    private fun profilePoolKey(profile: VpnProfile): String =
-        "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.allWorkerHosts.joinToString(",")}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}"
+    private fun profilePoolKey(profile: VpnProfile): String {
+        val frag = tlsFragment.normalized()
+        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}"
+    }
 
-    private fun acquireRawWs(
-        profile: VpnProfile,
-        usePool: Boolean,
-        excludeWorkerHost: String? = null
-    ): Pair<PreWarmedWs, Boolean> {
+    private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
         val waitMs = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_POOL_WAIT_MS
         } else {
             POOL_WAIT_MS
         }
-        val queues = workerPoolQueues
-        val hosts = poolWorkerHosts
-        if (usePool && poolRunning.get() && queues.isNotEmpty() && poolProfileKey == profilePoolKey(profile)) {
-            if (queues.size > 1 && hosts.size == queues.size) {
-                val n = queues.size
-                val startIdx = Math.floorMod(workerRrCounter.getAndIncrement(), n)
-                // Round-robin: grab warm socket from next worker in ring first, then scan others
-                for (offset in 0 until n) {
-                    val idx = (startIdx + offset) % n
-                    if (excludeWorkerHost != null && hosts[idx].equals(excludeWorkerHost, ignoreCase = true)) {
-                        continue
-                    }
-                    queues[idx].poll()?.let { ws ->
-                        if (!ws.socket.isClosed) return ws to true
-                    }
-                }
-                // Brief wait on preferred slot before direct dial
-                val preferredIdx = if (excludeWorkerHost != null && hosts[startIdx].equals(excludeWorkerHost, ignoreCase = true)) {
-                    (startIdx + 1) % n
-                } else {
-                    startIdx
-                }
-                runCatching { queues[preferredIdx].poll(waitMs, TimeUnit.MILLISECONDS) }
-                    .getOrNull()
-                    ?.let { ws ->
-                        if (!ws.socket.isClosed) return ws to true
-                    }
-                return connectRawWs(profile, overrideWorkerHost = hosts[preferredIdx]) to false
-            } else {
-                val q = queues.first()
-                q.poll()?.let { ws ->
+        val queue = wsPool
+        if (usePool && poolRunning.get() && queue != null && poolProfileKey == profilePoolKey(profile)) {
+            queue.poll()?.let { ws ->
+                if (!ws.socket.isClosed) return ws to true
+            }
+            runCatching { queue.poll(waitMs, TimeUnit.MILLISECONDS) }
+                .getOrNull()
+                ?.let { ws ->
                     if (!ws.socket.isClosed) return ws to true
                 }
-                runCatching { q.poll(waitMs, TimeUnit.MILLISECONDS) }
-                    .getOrNull()
-                    ?.let { ws ->
-                        if (!ws.socket.isClosed) return ws to true
-                    }
-            }
         }
-        val allHosts = profile.allWorkerHosts
-        val targetHost = if (allHosts.size > 1) {
-            pickNextWorkerHost(allHosts, excludeHost = excludeWorkerHost)
-        } else {
-            null
-        }
-        return connectRawWs(profile, overrideWorkerHost = targetHost) to false
+        return connectRawWs(profile) to false
     }
 
     fun openTunnel(
@@ -687,7 +550,7 @@ class DirectAmirDialer(
     ): DirectAmirSession {
         val (rawWs, fromPool) = acquireRawWs(profile, usePool)
         return try {
-            val session = handshakeAmir(
+            handshakeAmir(
                 rawWs = rawWs,
                 profile = profile,
                 targetHost = targetHost,
@@ -695,22 +558,12 @@ class DirectAmirDialer(
                 countAsActiveTunnel = countAsActiveTunnel,
                 initialPayload = initialPayload
             )
-            clearWorkerPenalty(rawWs.workerHost)
-            session
         } catch (e: Exception) {
             runCatching { rawWs.socket.close() }
-            val shouldRetry = fromPool || profile.isMultiWorker
-            if (shouldRetry) {
-                if (profile.isMultiWorker) {
-                    penalizeWorkerHost(rawWs.workerHost)
-                }
-                val (fresh, _) = acquireRawWs(
-                    profile = profile,
-                    usePool = fromPool && profile.isMultiWorker,
-                    excludeWorkerHost = if (profile.isMultiWorker) rawWs.workerHost else null
-                )
+            if (fromPool) {
+                val fresh = connectRawWs(profile)
                 try {
-                    val session = handshakeAmir(
+                    handshakeAmir(
                         rawWs = fresh,
                         profile = profile,
                         targetHost = targetHost,
@@ -718,13 +571,8 @@ class DirectAmirDialer(
                         countAsActiveTunnel = countAsActiveTunnel,
                         initialPayload = initialPayload
                     )
-                    clearWorkerPenalty(fresh.workerHost)
-                    session
                 } catch (retryErr: Exception) {
                     runCatching { fresh.socket.close() }
-                    if (profile.isMultiWorker) {
-                        penalizeWorkerHost(fresh.workerHost)
-                    }
                     throw retryErr
                 }
             } else {
@@ -763,18 +611,12 @@ class DirectAmirDialer(
         )
     }
 
-    private fun connectRawWs(
-        profile: VpnProfile,
-        overrideWorkerHost: String? = null
-    ): PreWarmedWs {
+    private fun connectRawWs(profile: VpnProfile): PreWarmedWs {
         val normalizedUrl = AmirConfigCodec.normalizeWorkerUrl(profile.workerUrl, profile.workerHost)
         val uri = URI(normalizedUrl)
         val isTls = uri.scheme.equals("wss", true) || uri.scheme.equals("https", true)
-        val allHosts = profile.allWorkerHosts
-        val effectiveHost = overrideWorkerHost?.trim()?.takeIf { it.isNotEmpty() }
-            ?: if (allHosts.size > 1) pickNextWorkerHost(allHosts) else (uri.host?.takeIf { it.isNotBlank() } ?: profile.workerHost.trim())
-        val urlHost = effectiveHost
-        val sniHost = effectiveHost
+        val urlHost = uri.host?.takeIf { it.isNotBlank() } ?: profile.workerHost.trim()
+        val sniHost = profile.workerHost.trim().ifEmpty { urlHost }
         val port = if (uri.port > 0) uri.port else if (isTls) 443 else 80
         val pathAndQuery = buildString {
             append(uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/")
@@ -792,7 +634,6 @@ class DirectAmirDialer(
         }
         val connectTimeoutMs = if (isAmir2) AmirProtocol.AMIR2_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
         val cleanIps = profile.cleanIpList
-        val clusterPrefix = if (allHosts.size > 1) "${allHosts.size} Workers • " else ""
 
         var cleanError: Exception? = null
         if (profile.useCleanIp && cleanIps.isNotEmpty()) {
@@ -809,7 +650,7 @@ class DirectAmirDialer(
                         subprotocol = subproto,
                         connectTimeoutMs = connectTimeoutMs,
                         viaCleanIp = true,
-                        routeLabel = "${clusterPrefix}Clean IP ($cleanIp)"
+                        routeLabel = "Clean IP ($cleanIp)"
                     )
                     val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                     recordCleanIpRtt(cleanIp, dialMs)
@@ -831,7 +672,7 @@ class DirectAmirDialer(
                 subprotocol = subproto,
                 connectTimeoutMs = connectTimeoutMs,
                 viaCleanIp = false,
-                routeLabel = if (allHosts.size > 1) "${allHosts.size} Workers • Direct" else "Direct ($sniHost)"
+                routeLabel = "Direct ($sniHost)"
             )
         } catch (directError: Exception) {
             if (cleanError != null) {
@@ -862,10 +703,15 @@ class DirectAmirDialer(
             rawSocket.tcpNoDelay = true
             rawSocket.keepAlive = true
 
-            val effectiveRouteLabel = if (upstreamProxy.isUsable) {
+            val baseRoute = if (upstreamProxy.isUsable) {
                 "$routeLabel • ${upstreamProxy.type.displayName} Upstream"
             } else {
                 routeLabel
+            }
+            val effectiveRouteLabel = if (isTls && tlsFragment.isUsable) {
+                "$baseRoute • Frag"
+            } else {
+                baseRoute
             }
 
             if (upstreamProxy.isUsable) {
@@ -886,7 +732,12 @@ class DirectAmirDialer(
 
             if (isTls) {
                 val cleanSni = sniHost.trim().trimEnd('.')
-                val sslSocket = sslSocketFactory.createSocket(rawSocket, cleanSni, port, true) as SSLSocket
+                val underlyingForTls: Socket = if (tlsFragment.isUsable) {
+                    TlsFragmentSocket(rawSocket, tlsFragment)
+                } else {
+                    rawSocket
+                }
+                val sslSocket = sslSocketFactory.createSocket(underlyingForTls, cleanSni, port, true) as SSLSocket
                 activeSocket = sslSocket
                 sslSocket.tcpNoDelay = true
                 sslSocket.soTimeout = connectTimeoutMs
@@ -951,8 +802,7 @@ class DirectAmirDialer(
                 input = input,
                 rawOutput = rawOutput,
                 viaCleanIp = viaCleanIp,
-                routeLabel = effectiveRouteLabel,
-                workerHost = sniHost
+                routeLabel = effectiveRouteLabel
             )
         } catch (e: Exception) {
             runCatching { activeSocket.close() }

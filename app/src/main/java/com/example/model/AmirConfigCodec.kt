@@ -38,21 +38,10 @@ object AmirConfigCodec {
                 if (dom.isNotEmpty() && dom != VpnProfile.DEFAULT_PROXY_DOMAIN) {
                     append("&domain=").append(URLEncoder.encode(dom, "UTF-8"))
                 }
-                val extraHosts = profile.allWorkerHosts.drop(1)
-                if (extraHosts.isNotEmpty()) {
-                    val encodedWorkers = extraHosts.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
-                    append("&workers=").append(encodedWorkers)
-                }
             }
             "$scheme$secret?$workerUrl&$cleanIp$extra#$encodedName"
         } else {
-            val extraHosts = profile.allWorkerHosts.drop(1)
-            val workersSuffix = if (extraHosts.isNotEmpty()) {
-                "&workers=" + extraHosts.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
-            } else {
-                ""
-            }
-            "$SCHEME$secret?$workerUrl&$cleanIp$workersSuffix#$encodedName"
+            "$SCHEME$secret?$workerUrl&$cleanIp#$encodedName"
         }
     }
 
@@ -97,7 +86,6 @@ object AmirConfigCodec {
         var proxyDomain = VpnProfile.DEFAULT_PROXY_DOMAIN
         var nat64Prefix = ""
         var parsedProto = protocol
-        val parsedExtraWorkers = ArrayList<String>()
 
         for (i in 1 until segments.size) {
             val seg = segments[i].trim()
@@ -115,12 +103,6 @@ object AmirConfigCodec {
                     "nat64", "nat64prefix", "nat64_prefix" -> nat64Prefix = decodedVal
                     "proto", "protocol" -> parsedProto = AmirProtocolType.fromId(decodedVal)
                     "cleanip", "clean_ip" -> cleanIp = decodedVal
-                    "workers", "worker_hosts", "hosts" -> {
-                        decodedVal.split(',', ';', '|', '\n', '\r', ' ')
-                            .map { extractHost(it).ifEmpty { it.trim() } }
-                            .filter { it.isNotEmpty() }
-                            .forEach { parsedExtraWorkers.add(it) }
-                    }
                 }
             } else if (i == 1) {
                 cleanIp = seg
@@ -131,14 +113,6 @@ object AmirConfigCodec {
         val workerHost = extractHost(workerUrl)
         if (workerHost.isEmpty()) {
             return Result.failure(IllegalArgumentException("Could not parse Worker host"))
-        }
-
-        val dedupExtraWorkers = buildList {
-            val seen = HashSet<String>()
-            seen.add(workerHost.lowercase())
-            for (h in parsedExtraWorkers) {
-                if (seen.add(h.lowercase())) add(h)
-            }
         }
 
         return Result.success(
@@ -152,8 +126,7 @@ object AmirConfigCodec {
                 protocol = parsedProto,
                 proxyIp = proxyIp,
                 proxyDomain = proxyDomain,
-                nat64Prefix = nat64Prefix,
-                workerHosts = dedupExtraWorkers
+                nat64Prefix = nat64Prefix
             )
         )
     }

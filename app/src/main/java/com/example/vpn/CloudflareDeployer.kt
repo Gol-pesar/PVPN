@@ -10,9 +10,6 @@ import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
 import java.util.UUID
-import java.util.concurrent.Callable
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 
 enum class DeployPreset(val id: String) {
     AMIR1("AMIR1"),
@@ -26,12 +23,6 @@ enum class DeployPreset(val id: String) {
 
     val supportsWorkerNat64: Boolean
         get() = this == AMIR2_1 || this == AMIR4
-
-    val deploysWorkerCluster: Boolean
-        get() = this == AMIR4
-
-    val workerDeployCount: Int
-        get() = if (deploysWorkerCluster) CloudflareDeployer.AMIR4_CLUSTER_SIZE else 1
 }
 
 data class AzureRegion(
@@ -68,13 +59,8 @@ data class DeployResult(
     val placement: String,
     val authValue: String,
     val configKey: String,
-    val nat64Prefix: String = "",
-    val workerNames: List<String> = listOf(workerName),
-    val workerHosts: List<String> = emptyList()
-) {
-    val isCluster: Boolean
-        get() = workerHosts.size > 1
-}
+    val nat64Prefix: String = ""
+)
 
 data class PatchedWorkerScript(
     val code: String,
@@ -101,8 +87,6 @@ object CloudflareDeployer {
     const val DEFAULT_AZURE_REGION = "germanywestcentral"
     const val DEFAULT_WORKER_NAME = "my-worker"
     const val DEFAULT_AMIR2_SECRET = "1234"
-    const val AMIR4_CLUSTER_SIZE = 10
-    private const val CLUSTER_DEPLOY_CONCURRENCY = 4
 
     val PRESET_URLS: Map<DeployPreset, String> = mapOf(
         DeployPreset.AMIR1 to "https://github.com/Gol-pesar/AmirProtocol/blob/main/worker.js",
@@ -344,24 +328,6 @@ object CloudflareDeployer {
         return cleaned
     }
 
-    /**
-     * Generates [count] distinct, Cloudflare-compliant worker names (<= 63 chars each)
-     * sharing [baseName] as prefix: e.g. `my-worker-1` .. `my-worker-10`.
-     */
-    fun generateClusterWorkerNames(
-        baseName: String,
-        count: Int = AMIR4_CLUSTER_SIZE,
-        isFa: Boolean = false
-    ): List<String> {
-        val cleanBase = sanitizeWorkerName(baseName, isFa)
-        val safeCount = count.coerceAtLeast(1)
-        if (safeCount == 1) return listOf(cleanBase)
-        val suffixReserve = 1 + safeCount.toString().length
-        val maxPrefixLen = (63 - suffixReserve).coerceAtLeast(1)
-        val prefix = cleanBase.take(maxPrefixLen).trimEnd('-').ifEmpty { "w" }
-        return (1..safeCount).map { idx -> "$prefix-$idx" }
-    }
-
     private fun findFirstActiveMatch(regex: Regex, code: String): MatchResult? {
         return regex.findAll(code).firstOrNull { match ->
             val lineStart = code.lastIndexOf('\n', match.range.first).let { if (it < 0) 0 else it + 1 }
@@ -507,24 +473,8 @@ object CloudflareDeployer {
         host: String,
         workerName: String,
         proxyIp: String,
-        nat64Prefix: String = "",
-        extraHosts: List<String> = emptyList()
+        nat64Prefix: String = ""
     ): String {
-        val dedupExtras = buildList {
-            val seen = HashSet<String>()
-            seen.add(host.trim().lowercase())
-            for (h in extraHosts) {
-                val cleaned = h.trim()
-                if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase())) {
-                    add(cleaned)
-                }
-            }
-        }
-        val workersParam = if (dedupExtras.isNotEmpty()) {
-            "&workers=" + dedupExtras.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
-        } else {
-            ""
-        }
         if (preset.usesAmir2Worker) {
             val ip = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
             val encodedTag = URLEncoder.encode("$workerName Config", "UTF-8").replace("+", "%20")
@@ -533,9 +483,9 @@ object CloudflareDeployer {
                 DeployPreset.AMIR2_1 -> "amir2.1://"
                 else -> "amir2://"
             }
-            return "$scheme$authValue?wss://$host/&&proxy=$ip$workersParam#$encodedTag"
+            return "$scheme$authValue?wss://$host/&&proxy=$ip#$encodedTag"
         }
-        return "amir://$authValue?wss://$host/&$workersParam#$workerName"
+        return "amir://$authValue?wss://$host/&#$workerName"
     }
 
     fun looksLikeCloudflareToken(candidate: String): Boolean {
@@ -596,8 +546,7 @@ object CloudflareDeployer {
         azureRegion: String,
         isFa: Boolean,
         nat64Prefix: String = "",
-        onStage: (DeployStage) -> Unit = {},
-        onWorkerProgress: (completed: Int, total: Int, currentWorkerName: String) -> Unit = { _, _, _ -> }
+        onStage: (DeployStage) -> Unit = {}
     ): Result<DeployResult> = runCatching {
         val cleanToken = token.trim()
         if (cleanToken.isEmpty()) {
@@ -669,81 +618,10 @@ object CloudflareDeployer {
         onStage(DeployStage.PREPARING_SUBDOMAIN)
         val subdomain = ensureSubdomain(accountId, cleanToken)
 
-        if (preset.deploysWorkerCluster) {
-            val clusterNames = generateClusterWorkerNames(cleanName, AMIR4_CLUSTER_SIZE, isFa)
-            val total = clusterNames.size
-            val completed = AtomicInteger(0)
-
-            onStage(DeployStage.DEPLOYING_WORKER)
-            onWorkerProgress(0, total, clusterNames.first())
-
-            val executor = Executors.newFixedThreadPool(minOf(CLUSTER_DEPLOY_CONCURRENCY, total))
-            try {
-                val futures = clusterNames.map { targetName ->
-                    executor.submit(Callable<String> {
-                        uploadWorkerModuleWithRetry(
-                            accountId = accountId,
-                            token = cleanToken,
-                            workerName = targetName,
-                            scriptCode = patched.code,
-                            azureRegion = cleanRegion,
-                            isFa = isFa,
-                            envBindings = patched.envBindings
-                        )
-                        enableWorkerSubdomainWithRetry(accountId, cleanToken, targetName)
-                        val done = completed.incrementAndGet()
-                        onWorkerProgress(done, total, targetName)
-                        "$targetName.$subdomain.workers.dev"
-                    })
-                }
-                val deployedHosts = futures.mapIndexed { idx, future ->
-                    try {
-                        future.get()
-                    } catch (e: Exception) {
-                        val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
-                        val wName = clusterNames[idx]
-                        throw IOException(
-                            if (isFa) "خطا در دیپلوی ورکر $wName: ${cause.message}"
-                            else "Failed deploying worker $wName: ${cause.message}",
-                            cause
-                        )
-                    }
-                }
-
-                onStage(DeployStage.ENABLING_SUBDOMAIN)
-                val primaryHost = deployedHosts.first()
-                val configKey = makeConfigKey(
-                    preset = preset,
-                    authValue = resolvedAuth,
-                    host = primaryHost,
-                    workerName = cleanName,
-                    proxyIp = cleanProxyIp,
-                    nat64Prefix = cleanNat64,
-                    extraHosts = deployedHosts.drop(1)
-                )
-
-                return@runCatching DeployResult(
-                    preset = preset,
-                    workerName = cleanName,
-                    workerUrl = "https://$primaryHost/",
-                    accountId = accountId,
-                    placement = "azure:$cleanRegion",
-                    authValue = resolvedAuth,
-                    configKey = configKey,
-                    nat64Prefix = cleanNat64,
-                    workerNames = clusterNames,
-                    workerHosts = deployedHosts
-                )
-            } finally {
-                executor.shutdownNow()
-            }
-        }
-
         val workerHost = "$cleanName.$subdomain.workers.dev"
 
         onStage(DeployStage.DEPLOYING_WORKER)
-        onWorkerProgress(0, 1, cleanName)
-        uploadWorkerModuleWithRetry(
+        uploadWorkerModule(
             accountId = accountId,
             token = cleanToken,
             workerName = cleanName,
@@ -754,8 +632,7 @@ object CloudflareDeployer {
         )
 
         onStage(DeployStage.ENABLING_SUBDOMAIN)
-        enableWorkerSubdomainWithRetry(accountId, cleanToken, cleanName)
-        onWorkerProgress(1, 1, cleanName)
+        enableWorkerSubdomain(accountId, cleanToken, cleanName)
 
         val configKey = makeConfigKey(
             preset = preset,
@@ -774,67 +651,8 @@ object CloudflareDeployer {
             placement = "azure:$cleanRegion",
             authValue = resolvedAuth,
             configKey = configKey,
-            nat64Prefix = cleanNat64,
-            workerNames = listOf(cleanName),
-            workerHosts = listOf(workerHost)
+            nat64Prefix = cleanNat64
         )
-    }
-
-    private fun uploadWorkerModuleWithRetry(
-        accountId: String,
-        token: String,
-        workerName: String,
-        scriptCode: String,
-        azureRegion: String,
-        isFa: Boolean,
-        envBindings: Map<String, String> = emptyMap(),
-        maxAttempts: Int = 3
-    ) {
-        var lastError: Exception? = null
-        for (attempt in 1..maxAttempts) {
-            try {
-                uploadWorkerModule(
-                    accountId = accountId,
-                    token = token,
-                    workerName = workerName,
-                    scriptCode = scriptCode,
-                    azureRegion = azureRegion,
-                    isFa = isFa,
-                    envBindings = envBindings
-                )
-                return
-            } catch (e: Exception) {
-                lastError = e
-                if (attempt < maxAttempts) {
-                    runCatching { Thread.sleep(450L * attempt) }
-                }
-            }
-        }
-        throw lastError ?: IOException(if (isFa) "خطا در آپلود ورکر $workerName" else "Failed to upload worker $workerName")
-    }
-
-    private fun enableWorkerSubdomainWithRetry(
-        accountId: String,
-        token: String,
-        workerName: String,
-        maxAttempts: Int = 2
-    ) {
-        for (attempt in 1..maxAttempts) {
-            val ok = runCatching {
-                val body = JSONObject().put("enabled", true).toString()
-                val res = cfJsonRequest(
-                    "POST",
-                    "$CF_API/accounts/$accountId/workers/scripts/$workerName/subdomain",
-                    token,
-                    body
-                )
-                res.optBoolean("success", false)
-            }.getOrDefault(false)
-            if (ok) return
-            if (attempt < maxAttempts) {
-                runCatching { Thread.sleep(350L * attempt) }
-            }
-        }
     }
 
     private fun ensureSubdomain(accountId: String, token: String): String {

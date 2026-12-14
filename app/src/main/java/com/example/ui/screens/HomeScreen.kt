@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Public
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
 import com.example.model.GeoLocationInfo
+import com.example.model.TlsFragmentConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
@@ -101,6 +103,7 @@ fun HomeScreen(
     vpnState: VpnState,
     stats: VpnStats,
     activeProfile: VpnProfile?,
+    tlsFragment: TlsFragmentConfig,
     localSocksPort: Int,
     isInternetAvailable: Boolean,
     isPinging: Boolean,
@@ -114,6 +117,8 @@ fun HomeScreen(
     onToggleConnect: () -> Unit,
     onToggleUseCleanIp: (Boolean) -> Unit,
     onOpenCleanIpScanner: () -> Unit,
+    onToggleTlsFragment: (Boolean) -> Unit,
+    onOpenTlsFragmentScanner: () -> Unit,
     onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
     onTestGeoLocation: () -> Unit,
@@ -225,17 +230,14 @@ fun HomeScreen(
                                 isDark = isDark,
                                 mono = true
                             )
-                            if (activeProfile.isMultiWorker) {
-                                PalangStatusPill(
-                                    text = String.format(
-                                        strings.multiWorkerBadgeFormat,
-                                        activeProfile.allWorkerHosts.size
-                                    ),
-                                    accent = connectedAccent,
-                                    isDark = isDark,
-                                    mono = false
-                                )
-                            }
+                        }
+                        if (tlsFragment.isUsable) {
+                            PalangStatusPill(
+                                text = "TLS Fragment",
+                                accent = connectedAccent,
+                                isDark = isDark,
+                                mono = true
+                            )
                         }
                     }
 
@@ -547,6 +549,90 @@ fun HomeScreen(
                 }
             }
 
+            // 4b. TLS Fragment Shield Control & Fastest-Preset Scanner Card
+            PalangPanel(
+                isDark = isDark,
+                accentBorder = if (tlsFragment.enabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f) else null,
+                contentPadding = PaddingValues(15.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PalangIconBadge(
+                            icon = Icons.Filled.ContentCut,
+                            tint = if (tlsFragment.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            isDark = isDark,
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            contentDescription = strings.settingsTlsFragmentTitle
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = strings.settingsTlsFragmentTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (tlsFragment.enabled) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = tlsFragment.summaryText,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = strings.tlsFragmentHomeOffHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = tlsFragment.enabled,
+                            onCheckedChange = onToggleTlsFragment,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                checkedTrackColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.testTag("home_tls_fragment_switch")
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = onOpenTlsFragmentScanner,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 46.dp)
+                            .testTag("home_tls_fragment_scanner_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Radar,
+                            contentDescription = strings.tlsFragmentScannerAction,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.tlsFragmentScannerAction,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
             // 5. Full-Width 1-Tap Telegram SOCKS5 Proxy Card (full readable title + full address)
             PalangPanel(
                 isDark = isDark,
@@ -739,18 +825,6 @@ private fun ActiveProfileBoardingCard(
                             mono = true,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
-                        if (activeProfile?.isMultiWorker == true) {
-                            PalangStatusPill(
-                                text = String.format(
-                                    strings.multiWorkerBadgeFormat,
-                                    activeProfile.allWorkerHosts.size
-                                ),
-                                accent = if (isDark) StatusConnectedDark else StatusConnectedLight,
-                                isDark = isDark,
-                                mono = false,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                        }
                     }
 
                     if (activeProfile != null) {
@@ -763,15 +837,10 @@ private fun ActiveProfileBoardingCard(
                             }
                             val routeText = (vpnState as? VpnState.Connected)?.routeLabel
                                 ?: stats.activeRoute.ifBlank { edgeSummary }
-                            val hostDisplay = if (activeProfile.isMultiWorker) {
-                                "${activeProfile.workerHost}  (+${activeProfile.allWorkerHosts.size - 1})"
-                            } else {
-                                activeProfile.workerHost
-                            }
 
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = hostDisplay,
+                                    text = activeProfile.workerHost,
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontFamily = MonoFont,
                                         fontWeight = FontWeight.Medium

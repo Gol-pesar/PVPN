@@ -25,6 +25,9 @@ import com.example.model.LogLevel
 import com.example.model.PerAppMode
 import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
+import com.example.model.TlsFragmentConfig
+import com.example.model.TlsFragmentProbe
+import com.example.model.TlsFragmentScanState
 import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
@@ -36,6 +39,7 @@ import com.example.vpn.CloudflareDeployer
 import com.example.vpn.DeployPreset
 import com.example.vpn.DeployResult
 import com.example.vpn.DeployStage
+import com.example.vpn.TlsFragmentScanner
 import com.example.vpn.TunnelDiagnostics
 import com.example.vpn.VerifiedAccount
 import java.io.ByteArrayOutputStream
@@ -76,9 +80,6 @@ data class SignupUiState(
     val isVerifying: Boolean = false,
     val isDeploying: Boolean = false,
     val deployStage: DeployStage? = null,
-    val deployCompletedCount: Int = 0,
-    val deployTotalCount: Int = 1,
-    val deployCurrentWorker: String = "",
     val errorMessage: String? = null,
     val deployResult: DeployResult? = null,
     val savedSubscriptionId: String? = null,
@@ -129,6 +130,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _cleanIpScanState = MutableStateFlow(CleanIpScanState())
     val cleanIpScanState: StateFlow<CleanIpScanState> = _cleanIpScanState.asStateFlow()
     private var cleanIpScanJob: Job? = null
+
+    private val _tlsFragmentScanState = MutableStateFlow(TlsFragmentScanState())
+    val tlsFragmentScanState: StateFlow<TlsFragmentScanState> = _tlsFragmentScanState.asStateFlow()
+    private var tlsFragmentScanJob: Job? = null
 
     private val _geoLocation = MutableStateFlow<GeoLocationInfo?>(null)
     val geoLocation: StateFlow<GeoLocationInfo?> = _geoLocation.asStateFlow()
@@ -490,6 +495,120 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setTlsFragment(config: TlsFragmentConfig, onSaved: () -> Unit = {}) {
+        val norm = config.normalized()
+        viewModelScope.launch {
+            repo.setTlsFragment(norm)
+            VpnStateStore.log(
+                LogLevel.INFO,
+                "FRAGMENT",
+                if (norm.enabled) "TLS Fragment enabled: ${norm.summaryText}" else "TLS Fragment disabled"
+            )
+            onSaved()
+        }
+    }
+
+    fun setTlsFragmentEnabled(enabled: Boolean, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setTlsFragmentEnabled(enabled)
+            VpnStateStore.log(
+                LogLevel.INFO,
+                "FRAGMENT",
+                if (enabled) "TLS Fragment enabled" else "TLS Fragment disabled"
+            )
+            onSaved()
+        }
+    }
+
+    fun startTlsFragmentScan(
+        autoApplyFastest: Boolean = true,
+        onAutoApplied: (TlsFragmentProbe) -> Unit = {}
+    ) {
+        if (_tlsFragmentScanState.value.isScanning) return
+        val activeProfile = settings.value.activeProfile
+        val upstream = settings.value.upstreamProxy
+        val (dialHost, sniHost) = TlsFragmentScanner.resolveTarget(activeProfile)
+        val targetDisplay = if (dialHost.equals(sniHost, ignoreCase = true)) {
+            sniHost
+        } else {
+            "$dialHost ($sniHost)"
+        }
+        val total = TlsFragmentScanner.DEFAULT_CANDIDATES.size
+        tlsFragmentScanJob?.cancel()
+        tlsFragmentScanJob = viewModelScope.launch {
+            _tlsFragmentScanState.value = TlsFragmentScanState(
+                isScanning = true,
+                testedCount = 0,
+                totalTarget = total,
+                targetHost = targetDisplay,
+                results = emptyList(),
+                autoApplied = null,
+                error = null
+            )
+            try {
+                val results = TlsFragmentScanner.scanFragments(
+                    activeProfile = activeProfile,
+                    upstreamProxy = upstream,
+                    concurrency = 4,
+                    timeoutMs = 3_500
+                ) { tested, totalCount, found ->
+                    _tlsFragmentScanState.value = TlsFragmentScanState(
+                        isScanning = true,
+                        testedCount = tested,
+                        totalTarget = totalCount,
+                        targetHost = targetDisplay,
+                        results = found,
+                        autoApplied = null,
+                        error = null
+                    )
+                }
+                val fastest = results.firstOrNull()
+                if (autoApplyFastest && fastest != null) {
+                    val appliedConfig = fastest.config.copy(enabled = true).normalized()
+                    repo.setTlsFragment(appliedConfig)
+                    _tlsFragmentScanState.update {
+                        it.copy(
+                            isScanning = false,
+                            results = results,
+                            autoApplied = fastest
+                        )
+                    }
+                    VpnStateStore.log(
+                        LogLevel.SUCCESS,
+                        "FRAGMENT",
+                        "Auto-applied fastest TLS Fragment: ${appliedConfig.summaryText} (${fastest.latencyMs}ms)"
+                    )
+                    onAutoApplied(fastest)
+                } else {
+                    _tlsFragmentScanState.update {
+                        it.copy(
+                            isScanning = false,
+                            results = results
+                        )
+                    }
+                    VpnStateStore.log(
+                        LogLevel.SUCCESS,
+                        "FRAGMENT",
+                        "TLS Fragment scan finished: ${results.size} working" +
+                            (fastest?.let { " (best: ${it.label} @ ${it.latencyMs}ms)" }.orEmpty())
+                    )
+                }
+            } catch (_: CancellationException) {
+                _tlsFragmentScanState.update { it.copy(isScanning = false) }
+            } catch (e: Exception) {
+                _tlsFragmentScanState.update {
+                    it.copy(isScanning = false, error = e.message ?: "Scan failed")
+                }
+            }
+        }
+    }
+
+    fun stopTlsFragmentScan() {
+        tlsFragmentScanJob?.cancel()
+        tlsFragmentScanJob = null
+        _tlsFragmentScanState.update { it.copy(isScanning = false) }
+    }
+
     fun setPerAppProxy(mode: PerAppMode, packages: Set<String>, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             repo.setPerAppProxy(mode, packages)
@@ -628,12 +747,14 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             ?.substringAfterLast(':')
             ?.toIntOrNull()
         val upstream = settings.value.upstreamProxy
+        val tlsFrag = settings.value.tlsFragment
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
                     profile = profile,
                     connectedSocksPort = connectedSocksPort,
-                    upstreamProxy = upstream
+                    upstreamProxy = upstream,
+                    tlsFragment = tlsFrag
                 )
             }
             result.fold(
@@ -670,12 +791,14 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             null
         }
         val upstream = settings.value.upstreamProxy
+        val tlsFrag = settings.value.tlsFragment
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
                     profile = profile,
                     connectedSocksPort = connectedSocksPort,
-                    upstreamProxy = upstream
+                    upstreamProxy = upstream,
+                    tlsFragment = tlsFrag
                 )
             }
             result.fold(
@@ -711,6 +834,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             current + list.associate { it.id to ConfigLatencyState.Testing }
         }
         val upstream = settings.value.upstreamProxy
+        val tlsFrag = settings.value.tlsFragment
         viewModelScope.launch {
             val semaphore = Semaphore(4)
             coroutineScope {
@@ -720,7 +844,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                             val result = TunnelDiagnostics.measureRealDelay(
                                 profile = profile,
                                 connectedSocksPort = null,
-                                upstreamProxy = upstream
+                                upstreamProxy = upstream,
+                                tlsFragment = tlsFrag
                             )
                             result.fold(
                                 onSuccess = { res ->
@@ -814,6 +939,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             current + targetProfiles.associate { it.id to ConfigLatencyState.Testing }
         }
         val upstream = settings.value.upstreamProxy
+        val tlsFrag = settings.value.tlsFragment
         viewModelScope.launch {
             val semaphore = Semaphore(4)
             coroutineScope {
@@ -823,7 +949,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                             val result = TunnelDiagnostics.measureRealDelay(
                                 profile = profile,
                                 connectedSocksPort = null,
-                                upstreamProxy = upstream
+                                upstreamProxy = upstream,
+                                tlsFragment = tlsFrag
                             )
                             result.fold(
                                 onSuccess = { res ->
@@ -1089,9 +1216,6 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 isDeploying = true,
                 deployStage = DeployStage.VERIFYING_TOKEN,
-                deployCompletedCount = 0,
-                deployTotalCount = snap.preset.workerDeployCount,
-                deployCurrentWorker = "",
                 errorMessage = null
             )
         }
@@ -1110,23 +1234,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     nat64Prefix = if (snap.preset.supportsWorkerNat64) snap.nat64Prefix else "",
                     onStage = { stage ->
                         _signupState.update { it.copy(deployStage = stage) }
-                    },
-                    onWorkerProgress = { completed, total, currentName ->
-                        _signupState.update {
-                            it.copy(
-                                deployCompletedCount = completed,
-                                deployTotalCount = total,
-                                deployCurrentWorker = currentName
-                            )
-                        }
                     }
                 )
             }
             res.fold(
                 onSuccess = { deployRes ->
                     // Automatically add deployed config into a brand-new Subscription category and activate it
-                    val clusterTag = if (deployRes.isCluster) " (${deployRes.workerHosts.size}x)" else ""
-                    val newSubName = "Cloudflare • ${deployRes.workerName}$clusterTag"
+                    val newSubName = "Cloudflare • ${deployRes.workerName}"
                     val newSub = SubscriptionGroup(
                         id = UUID.randomUUID().toString(),
                         name = newSubName,
@@ -1151,9 +1265,6 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         current.copy(
                             isDeploying = false,
                             deployStage = null,
-                            deployCompletedCount = deployRes.workerHosts.size.coerceAtLeast(1),
-                            deployTotalCount = deployRes.workerHosts.size.coerceAtLeast(1),
-                            deployCurrentWorker = "",
                             verifiedAccount = verified,
                             selectedAccountId = deployRes.accountId,
                             workerName = deployRes.workerName,
@@ -1164,11 +1275,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                             savedSubscriptionName = if (decodedProfile != null) newSubName else null
                         )
                     }
-                    val countNote = if (deployRes.isCluster) " [${deployRes.workerHosts.size} Workers]" else ""
                     VpnStateStore.log(
                         LogLevel.SUCCESS,
                         "DEPLOY",
-                        "Worker '${deployRes.workerName}'$countNote deployed (${deployRes.preset.id}, ${deployRes.placement}) -> Subscription '$newSubName'"
+                        "Worker '${deployRes.workerName}' deployed (${deployRes.preset.id}, ${deployRes.placement}) -> Subscription '$newSubName'"
                     )
                 },
                 onFailure = { err ->
@@ -1177,8 +1287,6 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isDeploying = false,
                             deployStage = null,
-                            deployCompletedCount = 0,
-                            deployCurrentWorker = "",
                             errorMessage = msg
                         )
                     }
