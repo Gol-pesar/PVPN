@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -75,6 +76,7 @@ import com.example.model.TlsFragmentConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
+import com.example.model.WebCamouflageConfig
 import com.example.ui.components.BatteryGateCard
 import com.example.ui.components.ChronometerPowerDial
 import com.example.ui.components.PalangHairlineDivider
@@ -104,6 +106,7 @@ fun HomeScreen(
     stats: VpnStats,
     activeProfile: VpnProfile?,
     tlsFragment: TlsFragmentConfig,
+    webCamouflage: WebCamouflageConfig,
     localSocksPort: Int,
     isInternetAvailable: Boolean,
     isPinging: Boolean,
@@ -119,6 +122,8 @@ fun HomeScreen(
     onOpenCleanIpScanner: () -> Unit,
     onToggleTlsFragment: (Boolean) -> Unit,
     onOpenTlsFragmentScanner: () -> Unit,
+    onToggleWebCamouflage: (Boolean) -> Unit,
+    onOpenWebCamouflageSettings: () -> Unit,
     onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
     onTestGeoLocation: () -> Unit,
@@ -237,6 +242,14 @@ fun HomeScreen(
                                 accent = connectedAccent,
                                 isDark = isDark,
                                 mono = true
+                            )
+                        }
+                        if (webCamouflage.isActive) {
+                            PalangStatusPill(
+                                text = strings.webCamoHomeActivePill,
+                                accent = connectedAccent,
+                                isDark = isDark,
+                                mono = false
                             )
                         }
                     }
@@ -626,6 +639,90 @@ fun HomeScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = strings.tlsFragmentScannerAction,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // 4c. Web Browsing Simulation (Anti-Throttling / Cloudflare IPv4 Camouflage) Card
+            PalangPanel(
+                isDark = isDark,
+                accentBorder = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f) else null,
+                contentPadding = PaddingValues(15.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PalangIconBadge(
+                            icon = Icons.Filled.Public,
+                            tint = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            isDark = isDark,
+                            size = 40.dp,
+                            iconSize = 20.dp,
+                            contentDescription = strings.settingsWebCamoTitle
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = strings.settingsWebCamoTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (webCamouflage.enabled) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = webCamouflage.summaryBadgeText(),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = MonoFont,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = strings.webCamoHomeOffHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = webCamouflage.enabled,
+                            onCheckedChange = onToggleWebCamouflage,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                checkedTrackColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.testTag("home_web_camo_switch")
+                        )
+                    }
+
+                    FilledTonalButton(
+                        onClick = onOpenWebCamouflageSettings,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("home_web_camo_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = strings.webCamoHomeConfigureAction,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.webCamoHomeConfigureAction,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )

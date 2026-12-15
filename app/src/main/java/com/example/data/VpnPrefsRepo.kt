@@ -19,6 +19,8 @@ import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.UpstreamProxyType
 import com.example.model.VpnProfile
+import com.example.model.WebCamouflageConfig
+import com.example.model.WebCamouflageLevel
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -42,6 +44,7 @@ data class StoredSettings(
     val autoFailover: Boolean = false,
     val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
     val tlsFragment: TlsFragmentConfig = TlsFragmentConfig(),
+    val webCamouflage: WebCamouflageConfig = WebCamouflageConfig(),
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
     val themePref: ThemePref = ThemePref.SYSTEM,
@@ -82,6 +85,12 @@ class VpnPrefsRepo(private val context: Context) {
         val TLS_FRAGMENT_LEN_MAX = intPreferencesKey("tls_fragment_len_max")
         val TLS_FRAGMENT_INT_MIN = intPreferencesKey("tls_fragment_int_min")
         val TLS_FRAGMENT_INT_MAX = intPreferencesKey("tls_fragment_int_max")
+        val WEB_CAMO_ENABLED = booleanPreferencesKey("web_camo_enabled")
+        val WEB_CAMO_LEVEL = stringPreferencesKey("web_camo_level")
+        val WEB_CAMO_COVER_TRAFFIC = booleanPreferencesKey("web_camo_cover_traffic")
+        val WEB_CAMO_SHAPE_PACKETS = booleanPreferencesKey("web_camo_shape_packets")
+        val WEB_CAMO_RECYCLE_POOL = booleanPreferencesKey("web_camo_recycle_pool")
+        val WEB_CAMO_COVER_PATH = stringPreferencesKey("web_camo_cover_path")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -389,6 +398,13 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.TLS_FRAGMENT_LEN_MAX] = normFrag.lengthMax
             prefs[Keys.TLS_FRAGMENT_INT_MIN] = normFrag.intervalMinMs
             prefs[Keys.TLS_FRAGMENT_INT_MAX] = normFrag.intervalMaxMs
+            val camo = decoded.webCamouflage
+            prefs[Keys.WEB_CAMO_ENABLED] = camo.enabled
+            prefs[Keys.WEB_CAMO_LEVEL] = camo.level.id
+            prefs[Keys.WEB_CAMO_COVER_TRAFFIC] = camo.sendCoverTraffic
+            prefs[Keys.WEB_CAMO_SHAPE_PACKETS] = camo.shapePackets
+            prefs[Keys.WEB_CAMO_RECYCLE_POOL] = camo.recycleIdlePool
+            prefs[Keys.WEB_CAMO_COVER_PATH] = camo.normalizedCoverPath()
             prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
             prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
             prefs[Keys.THEME_PREF] = decoded.themePref.id
@@ -435,6 +451,23 @@ class VpnPrefsRepo(private val context: Context) {
     suspend fun setTlsFragmentEnabled(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
             prefs[Keys.TLS_FRAGMENT_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setWebCamouflage(config: WebCamouflageConfig) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.WEB_CAMO_ENABLED] = config.enabled
+            prefs[Keys.WEB_CAMO_LEVEL] = config.level.id
+            prefs[Keys.WEB_CAMO_COVER_TRAFFIC] = config.sendCoverTraffic
+            prefs[Keys.WEB_CAMO_SHAPE_PACKETS] = config.shapePackets
+            prefs[Keys.WEB_CAMO_RECYCLE_POOL] = config.recycleIdlePool
+            prefs[Keys.WEB_CAMO_COVER_PATH] = config.normalizedCoverPath()
+        }
+    }
+
+    suspend fun setWebCamouflageEnabled(enabled: Boolean) {
+        context.vpnPrefsDataStore.edit { prefs ->
+            prefs[Keys.WEB_CAMO_ENABLED] = enabled
         }
     }
 
@@ -598,6 +631,14 @@ class VpnPrefsRepo(private val context: Context) {
             intervalMinMs = prefs[Keys.TLS_FRAGMENT_INT_MIN] ?: TlsFragmentConfig.DEFAULT_INTERVAL_MIN_MS,
             intervalMaxMs = prefs[Keys.TLS_FRAGMENT_INT_MAX] ?: TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS
         ).normalized()
+        val webCamoConfig = WebCamouflageConfig(
+            enabled = prefs[Keys.WEB_CAMO_ENABLED] ?: false,
+            level = WebCamouflageLevel.fromId(prefs[Keys.WEB_CAMO_LEVEL]),
+            sendCoverTraffic = prefs[Keys.WEB_CAMO_COVER_TRAFFIC] ?: true,
+            shapePackets = prefs[Keys.WEB_CAMO_SHAPE_PACKETS] ?: true,
+            recycleIdlePool = prefs[Keys.WEB_CAMO_RECYCLE_POOL] ?: true,
+            customCoverPath = prefs[Keys.WEB_CAMO_COVER_PATH].orEmpty()
+        )
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
         val safeHttp = if (rawHttp == rawSocks) {
@@ -618,6 +659,7 @@ class VpnPrefsRepo(private val context: Context) {
             autoFailover = prefs[Keys.AUTO_FAILOVER] ?: false,
             upstreamProxy = upstreamConfig,
             tlsFragment = tlsFragmentConfig,
+            webCamouflage = webCamoConfig,
             perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
             perAppPackages = pkgSet,
             themePref = ThemePref.fromId(prefs[Keys.THEME_PREF]),
@@ -668,6 +710,17 @@ class VpnPrefsRepo(private val context: Context) {
                     put("lengthMax", normFrag.lengthMax)
                     put("intervalMinMs", normFrag.intervalMinMs)
                     put("intervalMaxMs", normFrag.intervalMaxMs)
+                }
+            )
+            root.put(
+                "webCamouflage",
+                JSONObject().apply {
+                    put("enabled", settings.webCamouflage.enabled)
+                    put("level", settings.webCamouflage.level.id)
+                    put("sendCoverTraffic", settings.webCamouflage.sendCoverTraffic)
+                    put("shapePackets", settings.webCamouflage.shapePackets)
+                    put("recycleIdlePool", settings.webCamouflage.recycleIdlePool)
+                    put("customCoverPath", settings.webCamouflage.normalizedCoverPath())
                 }
             )
             root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
@@ -727,6 +780,15 @@ class VpnPrefsRepo(private val context: Context) {
                 intervalMaxMs = fragObj?.optInt("intervalMaxMs", TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS)
                     ?: TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS
             ).normalized()
+            val camoObj = root.optJSONObject("webCamouflage")
+            val restoredCamo = WebCamouflageConfig(
+                enabled = camoObj?.optBoolean("enabled", false) ?: false,
+                level = WebCamouflageLevel.fromId(camoObj?.optString("level")),
+                sendCoverTraffic = camoObj?.optBoolean("sendCoverTraffic", true) ?: true,
+                shapePackets = camoObj?.optBoolean("shapePackets", true) ?: true,
+                recycleIdlePool = camoObj?.optBoolean("recycleIdlePool", true) ?: true,
+                customCoverPath = camoObj?.optString("customCoverPath").orEmpty()
+            )
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
             val restoredHttp = if (rawRestoredHttp == restoredSocks) {
@@ -747,6 +809,7 @@ class VpnPrefsRepo(private val context: Context) {
                 autoFailover = root.optBoolean("autoFailover", false),
                 upstreamProxy = upstream,
                 tlsFragment = restoredFrag,
+                webCamouflage = restoredCamo,
                 perAppMode = PerAppMode.fromId(root.optString("perAppMode")),
                 perAppPackages = pkgSet,
                 themePref = ThemePref.fromId(root.optString("themePref")),

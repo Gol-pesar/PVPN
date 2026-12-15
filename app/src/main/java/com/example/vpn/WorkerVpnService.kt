@@ -252,7 +252,7 @@ class WorkerVpnService : VpnService() {
             }
             publishState(VpnState.Connecting(candidate.name, mode))
 
-            val useRust = RustCoreBridge.isAvailable && !settings.bypassIran && !settings.tlsFragment.isUsable
+            val useRust = RustCoreBridge.isAvailable && !settings.bypassIran && !settings.tlsFragment.isUsable && !settings.webCamouflage.isActive
             val connected = if (useRust) {
                 tryStartNativeRustVpn(candidate, settings, mode)
             } else {
@@ -293,12 +293,14 @@ class WorkerVpnService : VpnService() {
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
         val bypassNote = if (settings.bypassIran) " [Bypass .ir]" else ""
         val fragNote = if (settings.tlsFragment.isUsable) " [TLS Fragment ${settings.tlsFragment.summaryText}]" else ""
-        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag)$fragNote -> ${profile.workerHost}$upstreamNote$bypassNote")
+        val camoNote = if (settings.webCamouflage.isActive) " [WebSim ${settings.webCamouflage.summaryBadgeText()}]" else ""
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag)$fragNote$camoNote -> ${profile.workerHost}$upstreamNote$bypassNote")
 
         val dialer = DirectAmirDialer(
             socketProtector = { sock -> protect(sock) },
             upstreamProxy = upstream,
-            tlsFragment = settings.tlsFragment
+            tlsFragment = settings.tlsFragment,
+            webCamouflage = settings.webCamouflage
         )
         activeDialer = dialer
 

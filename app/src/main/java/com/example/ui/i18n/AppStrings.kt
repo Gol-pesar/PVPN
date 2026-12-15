@@ -328,6 +328,25 @@ interface AppStrings {
     val settingsPlayStoreOpenErrorToast: String
     val settingsPlayStoreShareChooser: String
     val guideOpenPlayStoreChip: String
+    val settingsWebCamoTitle: String
+    val settingsWebCamoSubtitle: String
+    val settingsWebCamoLevelLabel: String
+    val settingsWebCamoLevelLight: String
+    val settingsWebCamoLevelBalanced: String
+    val settingsWebCamoLevelStrict: String
+    val settingsWebCamoCoverTrafficTitle: String
+    val settingsWebCamoCoverTrafficSubtitle: String
+    val settingsWebCamoPacketShapingTitle: String
+    val settingsWebCamoPacketShapingSubtitle: String
+    val settingsWebCamoPoolRecycleTitle: String
+    val settingsWebCamoPoolRecycleSubtitle: String
+    val settingsWebCamoCoverPathLabel: String
+    val settingsWebCamoCoverPathHint: String
+    val settingsWebCamoSaveApply: String
+    val settingsWebCamoSavedToast: String
+    val webCamoHomeOffHint: String
+    val webCamoHomeActivePill: String
+    val webCamoHomeConfigureAction: String
 
     fun colorThemeName(theme: AppColorTheme): String = when (theme) {
         AppColorTheme.PUMPKIN -> themePumpkinName
@@ -667,6 +686,25 @@ private object FaStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "امکان باز کردن صفحه گوگل پلی وجود ندارد"
     override val settingsPlayStoreShareChooser = "اشتراک‌گذاری لینک نصب PalaNG"
     override val guideOpenPlayStoreChip = "نصب از گوگل پلی"
+    override val settingsWebCamoTitle = "شبیه‌سازی مرور عادی وب"
+    override val settingsWebCamoSubtitle = "اتصال را دقیقاً شبیه مرورگر کروم روی سایت نشان می‌دهد تا اپراتور پکت‌های Cloudflare IPv4 را دراپ و محدود نکند"
+    override val settingsWebCamoLevelLabel = "شدت شبیه‌سازی ترافیک"
+    override val settingsWebCamoLevelLight = "سبک"
+    override val settingsWebCamoLevelBalanced = "متعادل"
+    override val settingsWebCamoLevelStrict = "سخت‌گیرانه"
+    override val settingsWebCamoCoverTrafficTitle = "ترافیک پوششی مرور سایت (HTTPS)"
+    override val settingsWebCamoCoverTrafficSubtitle = "ارسال درخواست‌های عادی مرورگر (صفحه اصلی، favicon و robots.txt) کنار تونل برای فریب سیستم فیلترینگ"
+    override val settingsWebCamoPacketShapingTitle = "شکل‌دهی پکت‌های مرورگر (Packet Shaping)"
+    override val settingsWebCamoPacketShapingSubtitle = "شکستن الگوی ثابت پکت‌های VPN به فریم‌های متغیر شبیه بارگذاری صفحه وب برای کاهش لاست پکت"
+    override val settingsWebCamoPoolRecycleTitle = "تازه‌سازی هوشمند اتصال‌های بیکار"
+    override val settingsWebCamoPoolRecycleSubtitle = "بستن و جایگزینی خودکار سوکت‌های قدیمی و پخش ترافیک روی آی‌پی‌های تمیز برای جلوگیری از افت سرعت IPv4"
+    override val settingsWebCamoCoverPathLabel = "مسیر صفحه پوششی دلخواه (اختیاری)"
+    override val settingsWebCamoCoverPathHint = "مثلاً /index.html یا خالی برای پیش‌فرض"
+    override val settingsWebCamoSaveApply = "ذخیره و اعمال"
+    override val settingsWebCamoSavedToast = "تنظیمات شبیه‌سازی وب ذخیره و اعمال شد"
+    override val webCamoHomeOffHint = "اتصال را شبیه مرور عادی سایت در کروم می‌کند تا لاست پکت و افت سرعت کلودفلر رفع شود"
+    override val webCamoHomeActivePill = "شبیه‌سازی وب"
+    override val webCamoHomeConfigureAction = "تنظیم شدت و گزینه‌های شبیه‌سازی"
 }
 
 @Immutable
@@ -993,4 +1031,23 @@ private object EnStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "Could not open Google Play"
     override val settingsPlayStoreShareChooser = "Share PalaNG install link"
     override val guideOpenPlayStoreChip = "Google Play"
+    override val settingsWebCamoTitle = "Web Browsing Simulation"
+    override val settingsWebCamoSubtitle = "Disguises the tunnel as normal Chrome mobile web browsing so ISPs stop dropping and throttling Cloudflare IPv4 packets"
+    override val settingsWebCamoLevelLabel = "Simulation Intensity"
+    override val settingsWebCamoLevelLight = "Light"
+    override val settingsWebCamoLevelBalanced = "Balanced"
+    override val settingsWebCamoLevelStrict = "Strict"
+    override val settingsWebCamoCoverTrafficTitle = "HTTPS Cover Browsing Traffic"
+    override val settingsWebCamoCoverTrafficSubtitle = "Sends normal browser GET requests (document, favicon, robots.txt) alongside the tunnel"
+    override val settingsWebCamoPacketShapingTitle = "Browser-Like Packet Shaping"
+    override val settingsWebCamoPacketShapingSubtitle = "Breaks uniform VPN burst sizes into variable web-like TLS/WS frames to prevent packet loss"
+    override val settingsWebCamoPoolRecycleTitle = "Smart Idle Socket Refresh"
+    override val settingsWebCamoPoolRecycleSubtitle = "Proactively rotates aging sockets and spreads traffic across Clean IPs to avoid IPv4 throttling"
+    override val settingsWebCamoCoverPathLabel = "Custom Cover Page Path (Optional)"
+    override val settingsWebCamoCoverPathHint = "e.g. /index.html or leave blank for default"
+    override val settingsWebCamoSaveApply = "Save & Apply"
+    override val settingsWebCamoSavedToast = "Web Browsing Simulation settings saved"
+    override val webCamoHomeOffHint = "Makes your connection look like ordinary Chrome browsing to stop Cloudflare IPv4 packet drops"
+    override val webCamoHomeActivePill = "Web Sim"
+    override val webCamoHomeConfigureAction = "Tune Simulation Options"
 }

@@ -1826,4 +1826,181 @@ class AmirEngineTest {
         }
     }
 
+    @Test
+    fun `webCamouflageConfig levels normalization and summary badges work correctly`() {
+        assertEquals(com.example.model.WebCamouflageLevel.BALANCED, com.example.model.WebCamouflageLevel.fromId(null))
+        assertEquals(com.example.model.WebCamouflageLevel.BALANCED, com.example.model.WebCamouflageLevel.fromId("unknown"))
+        assertEquals(com.example.model.WebCamouflageLevel.LIGHT, com.example.model.WebCamouflageLevel.fromId("light"))
+        assertEquals(com.example.model.WebCamouflageLevel.STRICT, com.example.model.WebCamouflageLevel.fromId("STRICT"))
+
+        val defaultCfg = com.example.model.WebCamouflageConfig()
+        assertFalse(defaultCfg.isActive)
+        assertEquals(com.example.model.WebCamouflageLevel.BALANCED, defaultCfg.level)
+        assertEquals("", defaultCfg.normalizedCoverPath())
+        assertTrue(defaultCfg.summaryBadgeText().contains("Balanced"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("HTTPS Cover"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Shaping"))
+
+        val custom = com.example.model.WebCamouflageConfig(
+            enabled = true,
+            level = com.example.model.WebCamouflageLevel.STRICT,
+            sendCoverTraffic = true,
+            shapePackets = true,
+            recycleIdlePool = true,
+            customCoverPath = "index.html"
+        )
+        assertTrue(custom.isActive)
+        assertEquals("/index.html", custom.normalizedCoverPath())
+        assertEquals(12_000L, custom.maxPoolAgeMs)
+        assertEquals(3, custom.preferredPoolSize)
+        assertTrue(custom.summaryBadgeText().contains("Strict"))
+        assertTrue(custom.summaryBadgeText().contains("TTL 12s"))
+    }
+
+    @Test
+    fun `webCamouflageEngine formats Chrome WS upgrade headers packet shaping and cover HTTP requests`() {
+        val offCfg = com.example.model.WebCamouflageConfig(enabled = false)
+        val plainReq = com.example.vpn.WebCamouflageEngine.buildWsUpgradeRequest(
+            pathAndQuery = "/ws",
+            hostHeader = "worker.example.workers.dev",
+            isTls = true,
+            wsKey = "dGhlIHNhbXBsZSBub25jZQ==",
+            subprotocol = "chat.v2",
+            camouflage = offCfg
+        )
+        assertTrue(plainReq.startsWith("GET /ws HTTP/1.1\r\n"))
+        assertFalse(plainReq.contains("User-Agent:"))
+        assertFalse(plainReq.contains("Origin:"))
+
+        val onCfg = com.example.model.WebCamouflageConfig(
+            enabled = true,
+            level = com.example.model.WebCamouflageLevel.BALANCED
+        )
+        val persona = com.example.vpn.WebCamouflageEngine.pickPersona(0)
+        val chromeReq = com.example.vpn.WebCamouflageEngine.buildWsUpgradeRequest(
+            pathAndQuery = "/stream?mode=1",
+            hostHeader = "site.example.com",
+            isTls = true,
+            wsKey = "dGhlIHNhbXBsZSBub25jZQ==",
+            subprotocol = "chat.v2",
+            camouflage = onCfg,
+            persona = persona
+        )
+        assertTrue(chromeReq.startsWith("GET /stream?mode=1&v="))
+        assertTrue(chromeReq.contains("User-Agent: ${persona.userAgent}\r\n"))
+        assertTrue(chromeReq.contains("Origin: https://site.example.com\r\n"))
+        assertTrue(chromeReq.contains("Pragma: no-cache\r\n"))
+        assertTrue(chromeReq.contains("Cache-Control: no-cache\r\n"))
+        assertTrue(chromeReq.contains("Sec-WebSocket-Protocol: chat.v2\r\n"))
+        // Must NOT request permessage-deflate since DirectAmirSession parses raw RFC 6455 frames
+        assertFalse(chromeReq.contains("permessage-deflate"))
+
+        // Packet shaping keeps sizes within level bounds and never exceeds remaining bytes
+        val rng = kotlin.random.Random(42)
+        repeat(30) {
+            val sz = com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(65_536, onCfg, rng)
+            assertTrue("Chunk $sz out of balanced range", sz in onCfg.minFrameBytes..onCfg.maxFrameBytes)
+        }
+        assertEquals(777, com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(777, onCfg, rng))
+        assertEquals(AmirProtocol.CHUNK_SIZE, com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(200_000, offCfg, rng))
+
+        // Inter-frame pacing: 0ms for Light or chunk 0, bounded for Balanced/Strict
+        assertEquals(0L, com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(0, onCfg, rng))
+        assertEquals(0L, com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(5, onCfg.copy(level = com.example.model.WebCamouflageLevel.LIGHT), rng))
+        val strictPace = com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(1, onCfg.copy(level = com.example.model.WebCamouflageLevel.STRICT), rng)
+        assertTrue("Strict pacing $strictPace out of range", strictPace in 1L..4L)
+
+        // Cover HTTP request headers for document vs. subresource
+        val docHttp = com.example.vpn.WebCamouflageEngine.buildBrowserCoverHttpRequest(
+            hostHeader = "site.example.com",
+            path = "/index.html",
+            isDocumentNavigation = true,
+            persona = persona,
+            keepAlive = true
+        )
+        assertTrue(docHttp.contains("Sec-Fetch-Dest: document\r\n"))
+        assertTrue(docHttp.contains("Sec-Fetch-Mode: navigate\r\n"))
+        assertTrue(docHttp.contains("Upgrade-Insecure-Requests: 1\r\n"))
+        assertTrue(docHttp.contains("Connection: keep-alive\r\n"))
+
+        val assetHttp = com.example.vpn.WebCamouflageEngine.buildBrowserCoverHttpRequest(
+            hostHeader = "site.example.com",
+            path = "/favicon.ico",
+            isDocumentNavigation = false,
+            persona = persona,
+            keepAlive = false
+        )
+        assertTrue(assetHttp.contains("Sec-Fetch-Site: same-origin\r\n"))
+        assertTrue(assetHttp.contains("Sec-Fetch-Dest: image\r\n"))
+        assertTrue(assetHttp.contains("Referer: https://site.example.com/\r\n"))
+        assertTrue(assetHttp.contains("Connection: close\r\n"))
+    }
+
+    @Test
+    fun `webCamouflageEngine performBrowserCoverSession executes document and keep-alive asset GETs`() {
+        val receivedRequests = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val serverThread = Thread {
+                try {
+                    srv.accept().use { sock ->
+                        sock.soTimeout = 5_000
+                        val reader = sock.getInputStream().bufferedReader(Charsets.US_ASCII)
+                        val out = sock.getOutputStream()
+                        for (reqIdx in 0 until 2) {
+                            val reqLine = reader.readLine() ?: break
+                            val headers = StringBuilder(reqLine).append('\n')
+                            while (true) {
+                                val line = reader.readLine() ?: break
+                                if (line.isEmpty()) break
+                                headers.append(line).append('\n')
+                            }
+                            receivedRequests.add(headers.toString())
+                            val body = if (reqIdx == 0) "<html><body>ok</body></html>" else "icon"
+                            val connHeader = if (reqIdx == 0) "keep-alive" else "close"
+                            val resp = "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: $connHeader\r\n\r\n$body"
+                            out.write(resp.toByteArray(Charsets.US_ASCII))
+                            out.flush()
+                        }
+                    }
+                } catch (t: Throwable) {
+                    serverErr.set(t)
+                }
+            }.apply { start() }
+
+            val profile = VpnProfile(
+                name = "Loopback Cover Test",
+                uuid = "test-uuid",
+                workerHost = "127.0.0.1",
+                workerUrl = "ws://127.0.0.1:${srv.localPort}/",
+                cleanIp = "",
+                useCleanIp = false
+            )
+            val camo = com.example.model.WebCamouflageConfig(
+                enabled = true,
+                level = com.example.model.WebCamouflageLevel.BALANCED,
+                sendCoverTraffic = true,
+                customCoverPath = "/home"
+            )
+            val sslCtx = javax.net.ssl.SSLContext.getDefault()
+            val status = com.example.vpn.WebCamouflageEngine.performBrowserCoverSession(
+                profile = profile,
+                camouflage = camo,
+                sslContext = sslCtx,
+                socketProtector = null
+            ).getOrThrow()
+
+            serverThread.join(5_000)
+            assertEquals(null, serverErr.get())
+            assertEquals(200, status)
+            assertEquals("Expected document GET + keep-alive asset GET", 2, receivedRequests.size)
+            assertTrue(receivedRequests[0].startsWith("GET /home HTTP/1.1"))
+            assertTrue(receivedRequests[0].contains("Sec-Fetch-Dest: document"))
+            assertTrue(receivedRequests[0].contains("Chrome/"))
+            assertTrue(receivedRequests[1].contains("Sec-Fetch-Site: same-origin"))
+            assertTrue(receivedRequests[1].contains("Referer: https://127.0.0.1:${srv.localPort}/"))
+        }
+    }
+
 }
+

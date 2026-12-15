@@ -480,6 +480,7 @@ private fun PalangApp(
                                 stats = stats,
                                 activeProfile = settings.activeProfile,
                                 tlsFragment = settings.tlsFragment,
+                                webCamouflage = settings.webCamouflage,
                                 localSocksPort = settings.localSocksPort,
                                 isInternetAvailable = isInternetAvailable,
                                 isPinging = isPinging,
@@ -503,6 +504,15 @@ private fun PalangApp(
                                     }
                                 },
                                 onOpenTlsFragmentScanner = { showTlsFragmentScanner = true },
+                                onToggleWebCamouflage = { enabled ->
+                                    vm.setWebCamouflageEnabled(enabled) {
+                                        restartVpnIfActive(null)
+                                    }
+                                },
+                                onOpenWebCamouflageSettings = {
+                                    showSettingsLogs = false
+                                    selectedTab = 3
+                                },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
                                 onTestPing = { vm.testActiveProfileLatency() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
@@ -703,6 +713,7 @@ private fun PalangApp(
                                     autoFailover = settings.autoFailover,
                                     upstreamProxy = settings.upstreamProxy,
                                     tlsFragment = settings.tlsFragment,
+                                    webCamouflage = settings.webCamouflage,
                                     activeProfile = settings.activeProfile,
                                     perAppMode = settings.perAppMode,
                                     perAppCount = settings.perAppPackages.size,
@@ -814,6 +825,19 @@ private fun PalangApp(
                                         }
                                     },
                                     onOpenTlsFragmentScanner = { showTlsFragmentScanner = true },
+                                    onToggleWebCamouflage = { enabled ->
+                                        vm.setWebCamouflageEnabled(enabled) {
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onSaveWebCamouflage = { config ->
+                                        vm.setWebCamouflage(config) {
+                                            uiScope.launch {
+                                                snackbar.showSnackbar(strings.settingsWebCamoSavedToast)
+                                            }
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
                                     onOpenPerAppDialog = { showPerAppDialog = true },
                                     onOpenLogs = { showSettingsLogs = true },
                                     onExportBackup = {

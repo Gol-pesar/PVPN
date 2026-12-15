@@ -64,6 +64,7 @@ import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
+import com.example.model.WebCamouflageConfig
 import com.example.ui.components.PalangHairlineDivider
 import com.example.ui.components.PalangIconBadge
 import com.example.ui.components.PalangPanel
@@ -91,6 +92,7 @@ fun SettingsScreen(
     autoFailover: Boolean,
     upstreamProxy: UpstreamProxyConfig,
     tlsFragment: TlsFragmentConfig,
+    webCamouflage: WebCamouflageConfig,
     activeProfile: VpnProfile?,
     perAppMode: PerAppMode,
     perAppCount: Int,
@@ -111,6 +113,8 @@ fun SettingsScreen(
     onSaveTlsFragment: (TlsFragmentConfig) -> Unit,
     onInvalidTlsFragment: () -> Unit,
     onOpenTlsFragmentScanner: () -> Unit,
+    onToggleWebCamouflage: (Boolean) -> Unit,
+    onSaveWebCamouflage: (WebCamouflageConfig) -> Unit,
     onOpenPerAppDialog: () -> Unit,
     onOpenLogs: () -> Unit,
     onExportBackup: () -> Unit,
@@ -385,6 +389,16 @@ fun SettingsScreen(
                     onSave = onSaveTlsFragment,
                     onInvalid = onInvalidTlsFragment,
                     onOpenScanner = onOpenTlsFragmentScanner
+                )
+            }
+
+            item {
+                WebCamouflageSettingsCard(
+                    isDark = isDark,
+                    strings = strings,
+                    webCamouflage = webCamouflage,
+                    onToggleEnabled = onToggleWebCamouflage,
+                    onSave = onSaveWebCamouflage
                 )
             }
 

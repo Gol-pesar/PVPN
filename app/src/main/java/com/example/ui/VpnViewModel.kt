@@ -33,6 +33,7 @@ import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
+import com.example.model.WebCamouflageConfig
 import com.example.util.UpdateChecker
 import com.example.vpn.CleanIpScanner
 import com.example.vpn.CloudflareDeployer
@@ -520,6 +521,31 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setWebCamouflage(config: WebCamouflageConfig, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setWebCamouflage(config)
+            VpnStateStore.log(
+                LogLevel.INFO,
+                "WEBSIM",
+                if (config.enabled) "Web Browsing Simulation enabled: ${config.summaryBadgeText()}"
+                else "Web Browsing Simulation disabled"
+            )
+            onSaved()
+        }
+    }
+
+    fun setWebCamouflageEnabled(enabled: Boolean, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            repo.setWebCamouflageEnabled(enabled)
+            VpnStateStore.log(
+                LogLevel.INFO,
+                "WEBSIM",
+                if (enabled) "Web Browsing Simulation enabled" else "Web Browsing Simulation disabled"
+            )
+            onSaved()
+        }
+    }
+
     fun startTlsFragmentScan(
         autoApplyFastest: Boolean = true,
         onAutoApplied: (TlsFragmentProbe) -> Unit = {}
@@ -759,13 +785,15 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             ?.toIntOrNull()
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
+        val webCamo = settings.value.webCamouflage
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
                     profile = profile,
                     connectedSocksPort = connectedSocksPort,
                     upstreamProxy = upstream,
-                    tlsFragment = tlsFrag
+                    tlsFragment = tlsFrag,
+                    webCamouflage = webCamo
                 )
             }
             result.fold(
@@ -803,13 +831,15 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
+        val webCamo = settings.value.webCamouflage
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
                     profile = profile,
                     connectedSocksPort = connectedSocksPort,
                     upstreamProxy = upstream,
-                    tlsFragment = tlsFrag
+                    tlsFragment = tlsFrag,
+                    webCamouflage = webCamo
                 )
             }
             result.fold(
@@ -846,6 +876,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
+        val webCamo = settings.value.webCamouflage
         viewModelScope.launch {
             val semaphore = Semaphore(4)
             coroutineScope {
@@ -856,7 +887,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                                 profile = profile,
                                 connectedSocksPort = null,
                                 upstreamProxy = upstream,
-                                tlsFragment = tlsFrag
+                                tlsFragment = tlsFrag,
+                                webCamouflage = webCamo
                             )
                             result.fold(
                                 onSuccess = { res ->
@@ -951,6 +983,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
+        val webCamo = settings.value.webCamouflage
         viewModelScope.launch {
             val semaphore = Semaphore(4)
             coroutineScope {
@@ -961,7 +994,8 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                                 profile = profile,
                                 connectedSocksPort = null,
                                 upstreamProxy = upstream,
-                                tlsFragment = tlsFrag
+                                tlsFragment = tlsFrag,
+                                webCamouflage = webCamo
                             )
                             result.fold(
                                 onSuccess = { res ->

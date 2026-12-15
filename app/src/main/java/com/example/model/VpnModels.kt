@@ -401,4 +401,92 @@ data class TlsFragmentScanState(
     val error: String? = null
 )
 
+enum class WebCamouflageLevel(val id: String) {
+    LIGHT("light"),
+    BALANCED("balanced"),
+    STRICT("strict");
 
+    companion object {
+        fun fromId(id: String?): WebCamouflageLevel =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: BALANCED
+    }
+}
+
+/**
+ * Configures Web Browsing Simulation (anti-DPI / Cloudflare IPv4 throttling camouflage):
+ * makes WebSocket + TLS traffic match a real Chrome Android web browser visiting the site.
+ */
+data class WebCamouflageConfig(
+    val enabled: Boolean = false,
+    val level: WebCamouflageLevel = WebCamouflageLevel.BALANCED,
+    val sendCoverTraffic: Boolean = true,
+    val shapePackets: Boolean = true,
+    val recycleIdlePool: Boolean = true,
+    val customCoverPath: String = ""
+) {
+    val isActive: Boolean
+        get() = enabled
+
+    val maxPoolAgeMs: Long
+        get() = when (level) {
+            WebCamouflageLevel.LIGHT -> 28_000L
+            WebCamouflageLevel.BALANCED -> 18_000L
+            WebCamouflageLevel.STRICT -> 12_000L
+        }
+
+    val preferredPoolSize: Int
+        get() = when (level) {
+            WebCamouflageLevel.LIGHT -> 4
+            WebCamouflageLevel.BALANCED -> 4
+            WebCamouflageLevel.STRICT -> 3
+        }
+
+    val minFrameBytes: Int
+        get() = when (level) {
+            WebCamouflageLevel.LIGHT -> 16_384
+            WebCamouflageLevel.BALANCED -> 4_096
+            WebCamouflageLevel.STRICT -> 2_048
+        }
+
+    val maxFrameBytes: Int
+        get() = when (level) {
+            WebCamouflageLevel.LIGHT -> 32_768
+            WebCamouflageLevel.BALANCED -> 15_360
+            WebCamouflageLevel.STRICT -> 10_240
+        }
+
+    val coverIntervalMinMs: Long
+        get() = when (level) {
+            WebCamouflageLevel.LIGHT -> 30_000L
+            WebCamouflageLevel.BALANCED -> 18_000L
+            WebCamouflageLevel.STRICT -> 10_000L
+        }
+
+    val coverIntervalMaxMs: Long
+        get() = when (level) {
+            WebCamouflageLevel.LIGHT -> 50_000L
+            WebCamouflageLevel.BALANCED -> 34_000L
+            WebCamouflageLevel.STRICT -> 22_000L
+        }
+
+    fun normalizedCoverPath(): String {
+        val raw = customCoverPath.trim()
+        if (raw.isEmpty()) return ""
+        return if (raw.startsWith("/")) raw else "/$raw"
+    }
+
+    fun summaryBadgeText(): String {
+        val lvl = when (level) {
+            WebCamouflageLevel.LIGHT -> "Light"
+            WebCamouflageLevel.BALANCED -> "Balanced"
+            WebCamouflageLevel.STRICT -> "Strict"
+        }
+        val flags = buildList {
+            add("Chrome")
+            if (sendCoverTraffic) add("HTTPS Cover")
+            if (shapePackets) add("Shaping")
+            if (recycleIdlePool) add("TTL ${maxPoolAgeMs / 1000}s")
+        }
+        return "$lvl • ${flags.joinToString(" · ")}"
+    }
+}

@@ -9,6 +9,7 @@ import com.example.model.PingResult
 import com.example.model.TlsFragmentConfig
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
+import com.example.model.WebCamouflageConfig
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
@@ -45,7 +46,8 @@ class DirectAmirSession(
     private val rawOutput: OutputStream,
     val key: ByteArray,
     val viaCleanIp: Boolean,
-    val routeLabel: String
+    val routeLabel: String,
+    private val webCamouflage: WebCamouflageConfig = WebCamouflageConfig()
 ) {
     private val closed = AtomicBoolean(false)
     private val countedAsTunnel = AtomicBoolean(false)
@@ -71,16 +73,31 @@ class DirectAmirSession(
         if (closed.get() || length <= 0) return false
         var pos = offset
         val end = offset + length
+        val shaping = webCamouflage.isActive && webCamouflage.shapePackets
+        var chunkIndex = 0
         while (pos < end) {
             if (closed.get()) return false
-            val chunkLen = minOf(AmirProtocol.CHUNK_SIZE, end - pos)
+            val remaining = end - pos
+            val chunkLen = WebCamouflageEngine.pickFrameChunkSize(remaining, webCamouflage)
+            if (shaping && chunkIndex > 0) {
+                val pacingMs = WebCamouflageEngine.pickInterFramePacingMs(chunkIndex, webCamouflage)
+                if (pacingMs > 0L) {
+                    try {
+                        Thread.sleep(pacingMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return false
+                    }
+                }
+            }
             try {
                 writeFrameLocked(
                     opcode = 0x2,
                     src = data,
                     srcOff = pos,
                     length = chunkLen,
-                    amirKey = key
+                    amirKey = key,
+                    flushAfterWrite = shaping
                 )
                 VpnStateStore.addTx(chunkLen.toLong())
             } catch (_: IOException) {
@@ -88,6 +105,7 @@ class DirectAmirSession(
                 return false
             }
             pos += chunkLen
+            chunkIndex++
         }
         return true
     }
@@ -111,7 +129,8 @@ class DirectAmirSession(
         src: ByteArray,
         srcOff: Int,
         length: Int,
-        amirKey: ByteArray?
+        amirKey: ByteArray?,
+        flushAfterWrite: Boolean = false
     ) {
         synchronized(writeLock) {
             if (closed.get()) throw IOException("WebSocket closed")
@@ -170,6 +189,9 @@ class DirectAmirSession(
                 )
             }
             rawOutput.write(buf, 0, totalLen)
+            if (flushAfterWrite) {
+                rawOutput.flush()
+            }
         }
     }
 
@@ -283,17 +305,19 @@ private data class PreWarmedWs(
     val input: BufferedInputStream,
     val rawOutput: OutputStream,
     val viaCleanIp: Boolean,
-    val routeLabel: String
+    val routeLabel: String,
+    val createdAtMs: Long = System.currentTimeMillis()
 )
 
 /**
- * Direct BoringSSL AMIR dialer with pre-warmed WebSocket connection pool
- * and optional TLS ClientHello / TCP fragmentation for DPI bypass.
+ * Direct BoringSSL AMIR dialer with pre-warmed WebSocket connection pool,
+ * optional TLS ClientHello / TCP fragmentation, and Web Browsing Simulation camouflage.
  */
 class DirectAmirDialer(
     private val socketProtector: ((Socket) -> Boolean)? = { WorkerVpnService.protectSocket(it) },
     private val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
-    private val tlsFragment: TlsFragmentConfig = TlsFragmentConfig()
+    private val tlsFragment: TlsFragmentConfig = TlsFragmentConfig(),
+    private val webCamouflage: WebCamouflageConfig = WebCamouflageConfig()
 ) {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
@@ -327,12 +351,16 @@ class DirectAmirDialer(
             }
         )
 
-        private fun orderCleanIps(cleanIps: List<String>): List<String> {
+        private fun orderCleanIps(cleanIps: List<String>, spreadLoad: Boolean = false): List<String> {
             if (cleanIps.size <= 1) return cleanIps
             val sorted = cleanIps.sortedBy { cleanIpRttMs[it] ?: 200L }.toMutableList()
-            // 80% stick to fastest Clean IP; 20% probe another candidate to adapt to network shifts
-            if (ThreadLocalRandom.current().nextInt(5) == 0 && sorted.size > 1) {
-                val pick = ThreadLocalRandom.current().nextInt(1, sorted.size)
+            // Normally 80% fastest / 20% probe; in Web Browsing Simulation spread 40% across top
+            // healthy Clean IPs to avoid triggering per-IPv4 Cloudflare flow rate-limiters.
+            val rotateRoll = if (spreadLoad) 5 else 5
+            val rotateHit = if (spreadLoad) ThreadLocalRandom.current().nextInt(rotateRoll) < 2 else ThreadLocalRandom.current().nextInt(rotateRoll) == 0
+            if (rotateHit && sorted.size > 1) {
+                val topBound = minOf(sorted.size, if (spreadLoad) 4 else sorted.size)
+                val pick = ThreadLocalRandom.current().nextInt(1, topBound)
                 val tmp = sorted[0]
                 sorted[0] = sorted[pick]
                 sorted[pick] = tmp
@@ -443,10 +471,14 @@ class DirectAmirDialer(
     private val poolThreads = CopyOnWriteArrayList<Thread>()
     @Volatile
     private var poolProfileKey: String? = null
+    @Volatile
+    private var coverScheduler: WebCamouflageCoverScheduler? = null
 
     fun startPool(
         profile: VpnProfile,
-        poolSize: Int = if (profile.protocol.isV2Family) {
+        poolSize: Int = if (webCamouflage.isActive) {
+            webCamouflage.preferredPoolSize
+        } else if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_WS_POOL_SIZE
         } else {
             AmirProtocol.WS_POOL_SIZE
@@ -459,6 +491,17 @@ class DirectAmirDialer(
         poolProfileKey = profilePoolKey(profile)
         poolRunning.set(true)
 
+        if (webCamouflage.isActive && webCamouflage.sendCoverTraffic) {
+            coverScheduler = WebCamouflageCoverScheduler(
+                profile = profile,
+                camouflage = webCamouflage,
+                sslContext = sharedSslContext,
+                tlsFragment = tlsFragment,
+                upstreamProxy = upstreamProxy,
+                socketProtector = socketProtector
+            ).also { it.start() }
+        }
+
         val retryBackoffMs = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_POOL_RETRY_MS
         } else {
@@ -467,6 +510,14 @@ class DirectAmirDialer(
 
         for (idx in 1..count) {
             val t = Thread({
+                val initialStagger = WebCamouflageEngine.poolStaggerDelayMs(idx, webCamouflage)
+                if (initialStagger > 0L) {
+                    try {
+                        Thread.sleep(initialStagger)
+                    } catch (_: InterruptedException) {
+                        return@Thread
+                    }
+                }
                 while (poolRunning.get()) {
                     try {
                         val ws = connectRawWs(profile)
@@ -476,6 +527,9 @@ class DirectAmirDialer(
                         }
                         var enqueued = false
                         while (poolRunning.get() && !enqueued) {
+                            if (isPoolSocketExpired(ws)) {
+                                break
+                            }
                             enqueued = queue.offer(ws, 400L, TimeUnit.MILLISECONDS)
                         }
                         if (!enqueued) {
@@ -503,6 +557,8 @@ class DirectAmirDialer(
     fun stopPool() {
         poolRunning.set(false)
         poolProfileKey = null
+        coverScheduler?.stop()
+        coverScheduler = null
         for (t in poolThreads) {
             t.interrupt()
         }
@@ -517,9 +573,15 @@ class DirectAmirDialer(
         }
     }
 
+    private fun isPoolSocketExpired(ws: PreWarmedWs): Boolean {
+        if (!webCamouflage.isActive || !webCamouflage.recycleIdlePool) return false
+        return (System.currentTimeMillis() - ws.createdAtMs) > webCamouflage.maxPoolAgeMs
+    }
+
     private fun profilePoolKey(profile: VpnProfile): String {
         val frag = tlsFragment.normalized()
-        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}"
+        val camo = webCamouflage
+        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}|${camo.enabled}|${camo.level.id}|${camo.sendCoverTraffic}|${camo.shapePackets}|${camo.recycleIdlePool}|${camo.normalizedCoverPath()}"
     }
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
@@ -530,13 +592,20 @@ class DirectAmirDialer(
         }
         val queue = wsPool
         if (usePool && poolRunning.get() && queue != null && poolProfileKey == profilePoolKey(profile)) {
-            queue.poll()?.let { ws ->
-                if (!ws.socket.isClosed) return ws to true
+            while (true) {
+                val ws = queue.poll() ?: break
+                if (!ws.socket.isClosed && !isPoolSocketExpired(ws)) {
+                    return ws to true
+                }
+                runCatching { ws.socket.close() }
             }
             runCatching { queue.poll(waitMs, TimeUnit.MILLISECONDS) }
                 .getOrNull()
                 ?.let { ws ->
-                    if (!ws.socket.isClosed) return ws to true
+                    if (!ws.socket.isClosed && !isPoolSocketExpired(ws)) {
+                        return ws to true
+                    }
+                    runCatching { ws.socket.close() }
                 }
         }
         return connectRawWs(profile) to false
@@ -639,7 +708,7 @@ class DirectAmirDialer(
 
         var cleanError: Exception? = null
         if (profile.useCleanIp && cleanIps.isNotEmpty()) {
-            val ordered = orderCleanIps(cleanIps)
+            val ordered = orderCleanIps(cleanIps, spreadLoad = webCamouflage.isActive)
             for (cleanIp in ordered.take(2)) {
                 val startNs = System.nanoTime()
                 try {
@@ -710,10 +779,15 @@ class DirectAmirDialer(
             } else {
                 routeLabel
             }
-            val effectiveRouteLabel = if (isTls && tlsFragment.isUsable) {
+            val withFragLabel = if (isTls && tlsFragment.isUsable) {
                 "$baseRoute • Frag"
             } else {
                 baseRoute
+            }
+            val effectiveRouteLabel = if (webCamouflage.isActive) {
+                "$withFragLabel • WebSim"
+            } else {
+                withFragLabel
             }
 
             if (upstreamProxy.isUsable) {
@@ -773,16 +847,14 @@ class DirectAmirDialer(
             val wsKeyBytes = ByteArray(16).also { ThreadLocalRandom.current().nextBytes(it) }
             val wsKey = Base64.encodeToString(wsKeyBytes, Base64.NO_WRAP)
             val hostHeader = if ((isTls && port == 443) || (!isTls && port == 80)) sniHost else "$sniHost:$port"
-            val req = buildString(256) {
-                append("GET ").append(pathAndQuery).append(" HTTP/1.1\r\n")
-                append("Host: ").append(hostHeader).append("\r\n")
-                append("Upgrade: websocket\r\n")
-                append("Connection: Upgrade\r\n")
-                append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
-                append("Sec-WebSocket-Version: 13\r\n")
-                append("Sec-WebSocket-Protocol: ").append(subprotocol).append("\r\n")
-                append("\r\n")
-            }
+            val req = WebCamouflageEngine.buildWsUpgradeRequest(
+                pathAndQuery = pathAndQuery,
+                hostHeader = hostHeader,
+                isTls = isTls,
+                wsKey = wsKey,
+                subprotocol = subprotocol,
+                camouflage = webCamouflage
+            )
             rawOutput.write(req.toByteArray(Charsets.US_ASCII))
             rawOutput.flush()
 
@@ -857,7 +929,8 @@ class DirectAmirDialer(
             rawOutput = rawWs.rawOutput,
             key = initFrame.key,
             viaCleanIp = rawWs.viaCleanIp,
-            routeLabel = effectiveRoute
+            routeLabel = effectiveRoute,
+            webCamouflage = webCamouflage
         )
         rawWs.socket.soTimeout = if (isAmir2) AmirProtocol.AMIR2_ACK_TIMEOUT_MS else ACK_TIMEOUT_MS
         session.sendRawBinary(initFrame.payload)

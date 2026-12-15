@@ -7,6 +7,7 @@ import com.example.model.GeoLookupOutcome
 import com.example.model.TlsFragmentConfig
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
+import com.example.model.WebCamouflageConfig
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
@@ -266,7 +267,8 @@ object TunnelDiagnostics {
         connectedSocksPort: Int? = null,
         timeoutMs: Int = 8_000,
         upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
-        tlsFragment: TlsFragmentConfig = TlsFragmentConfig()
+        tlsFragment: TlsFragmentConfig = TlsFragmentConfig(),
+        webCamouflage: WebCamouflageConfig = WebCamouflageConfig()
     ): Result<com.example.model.PingResult> {
         return runCatching {
             if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
@@ -290,8 +292,12 @@ object TunnelDiagnostics {
                     endpoint = routeLabel
                 )
             } else {
-                val dialer = if (upstreamProxy.isUsable || tlsFragment.isUsable) {
-                    DirectAmirDialer(upstreamProxy = upstreamProxy, tlsFragment = tlsFragment)
+                val dialer = if (upstreamProxy.isUsable || tlsFragment.isUsable || webCamouflage.isActive) {
+                    DirectAmirDialer(
+                        upstreamProxy = upstreamProxy,
+                        tlsFragment = tlsFragment,
+                        webCamouflage = webCamouflage
+                    )
                 } else {
                     probeDialer
                 }
