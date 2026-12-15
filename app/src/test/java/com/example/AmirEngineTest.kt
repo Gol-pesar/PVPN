@@ -1832,14 +1832,18 @@ class AmirEngineTest {
         assertEquals(com.example.model.WebCamouflageLevel.BALANCED, com.example.model.WebCamouflageLevel.fromId("unknown"))
         assertEquals(com.example.model.WebCamouflageLevel.LIGHT, com.example.model.WebCamouflageLevel.fromId("light"))
         assertEquals(com.example.model.WebCamouflageLevel.STRICT, com.example.model.WebCamouflageLevel.fromId("STRICT"))
+        assertEquals(com.example.model.WebCamouflageLevel.WARFARE, com.example.model.WebCamouflageLevel.fromId("warfare"))
 
         val defaultCfg = com.example.model.WebCamouflageConfig()
         assertFalse(defaultCfg.isActive)
-        assertEquals(com.example.model.WebCamouflageLevel.BALANCED, defaultCfg.level)
+        assertEquals(com.example.model.WebCamouflageLevel.WARFARE, defaultCfg.level)
         assertEquals("", defaultCfg.normalizedCoverPath())
-        assertTrue(defaultCfg.summaryBadgeText().contains("Balanced"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("HTTPS Cover"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("Shaping"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("WARFARE"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("SNI-Split"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Anti-TLS2"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("IPv4-Guard"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Cover"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Shape"))
 
         val custom = com.example.model.WebCamouflageConfig(
             enabled = true,
@@ -1850,11 +1854,19 @@ class AmirEngineTest {
             customCoverPath = "index.html"
         )
         assertTrue(custom.isActive)
+        assertTrue(custom.effectiveSurgicalSni)
+        assertTrue(custom.effectiveSameSocketWarmup)
+        assertTrue(custom.effectiveAntiTlsInTls)
+        assertTrue(custom.effectiveAdaptiveQuarantine)
         assertEquals("/index.html", custom.normalizedCoverPath())
-        assertEquals(12_000L, custom.maxPoolAgeMs)
+        assertEquals(13_000L, custom.maxPoolAgeMs)
         assertEquals(3, custom.preferredPoolSize)
         assertTrue(custom.summaryBadgeText().contains("Strict"))
-        assertTrue(custom.summaryBadgeText().contains("TTL 12s"))
+        assertTrue(custom.summaryBadgeText().contains("HTTP-Warmup"))
+
+        val lightCfg = custom.copy(level = com.example.model.WebCamouflageLevel.LIGHT)
+        assertFalse(lightCfg.effectiveSameSocketWarmup)
+        assertEquals(28_000L, lightCfg.maxPoolAgeMs)
     }
 
     @Test
@@ -1904,7 +1916,19 @@ class AmirEngineTest {
         assertEquals(777, com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(777, onCfg, rng))
         assertEquals(AmirProtocol.CHUNK_SIZE, com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(200_000, offCfg, rng))
 
-        // Inter-frame pacing: 0ms for Light or chunk 0, bounded for Balanced/Strict
+        // Multimodal shaping in WARFARE spans small/medium/burst modes cleanly
+        val warfareCfg = com.example.model.WebCamouflageConfig(
+            enabled = true,
+            level = com.example.model.WebCamouflageLevel.WARFARE
+        )
+        val warfareSizes = (0 until 80).map {
+            com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(65_536, warfareCfg, rng)
+        }
+        assertTrue("Warfare must emit small interactive chunks", warfareSizes.any { it <= 1_420 })
+        assertTrue("Warfare must emit medium JS/CSS chunks", warfareSizes.any { it in 2_400..7_900 })
+        assertTrue("Warfare must emit media burst chunks", warfareSizes.any { it >= 9_200 })
+
+        // Inter-frame pacing: 0ms for Light or chunk 0, bounded for Balanced/Strict/Warfare
         assertEquals(0L, com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(0, onCfg, rng))
         assertEquals(0L, com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(5, onCfg.copy(level = com.example.model.WebCamouflageLevel.LIGHT), rng))
         val strictPace = com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(1, onCfg.copy(level = com.example.model.WebCamouflageLevel.STRICT), rng)
@@ -2002,5 +2026,457 @@ class AmirEngineTest {
         }
     }
 
+    @Test
+    fun `surgical sni split slices clientHello hostname cleanly and chrome tls profile removes legacy suites`() {
+        val hostname = "my-worker.example.workers.dev"
+        val hostBytes = hostname.toByteArray(Charsets.US_ASCII)
+
+        // Build a valid TLS 1.2/1.3 ClientHello record containing the SNI extension (0x0000)
+        val sniExtBody = java.io.ByteArrayOutputStream().apply {
+            val listLen = 3 + hostBytes.size
+            write((listLen ushr 8) and 0xFF); write(listLen and 0xFF)
+            write(0x00) // host_name
+            write((hostBytes.size ushr 8) and 0xFF); write(hostBytes.size and 0xFF)
+            write(hostBytes)
+        }.toByteArray()
+
+        val extensions = java.io.ByteArrayOutputStream().apply {
+            // dummy extension first (0x0017 extended_master_secret, len 0)
+            write(0x00); write(0x17); write(0x00); write(0x00)
+            // SNI extension (0x0000)
+            write(0x00); write(0x00)
+            write((sniExtBody.size ushr 8) and 0xFF); write(sniExtBody.size and 0xFF)
+            write(sniExtBody)
+        }.toByteArray()
+
+        val clientHelloBody = java.io.ByteArrayOutputStream().apply {
+            write(0x03); write(0x03) // client_version TLS 1.2
+            write(ByteArray(32) { it.toByte() }) // random
+            write(0x00) // session_id_len = 0
+            write(0x00); write(0x04); write(0x13); write(0x01); write(0x13); write(0x02) // 2 cipher suites
+            write(0x01); write(0x00) // compression methods: null
+            write((extensions.size ushr 8) and 0xFF); write(extensions.size and 0xFF)
+            write(extensions)
+        }.toByteArray()
+
+        val handshakePayload = java.io.ByteArrayOutputStream().apply {
+            write(0x01) // ClientHello
+            write((clientHelloBody.size ushr 16) and 0xFF)
+            write((clientHelloBody.size ushr 8) and 0xFF)
+            write(clientHelloBody.size and 0xFF)
+            write(clientHelloBody)
+        }.toByteArray()
+
+        val tlsRecord = java.io.ByteArrayOutputStream().apply {
+            write(0x16); write(0x03); write(0x01)
+            write((handshakePayload.size ushr 8) and 0xFF); write(handshakePayload.size and 0xFF)
+            write(handshakePayload)
+        }.toByteArray()
+
+        // 1. Verify exact SNI hostname range detection
+        val sniRange = com.example.vpn.TlsFragmentOutputStream.findSniHostnameRange(
+            buf = tlsRecord,
+            payloadStart = 5,
+            recordLen = handshakePayload.size
+        )
+        assertTrue("SNI range must be found", sniRange != null)
+        val extracted = String(handshakePayload, sniRange!!.first, sniRange.last - sniRange.first + 1, Charsets.US_ASCII)
+        assertEquals(hostname, extracted)
+
+        // 2. Verify surgical 3-record split emits 3 valid 0x16 0x03 TLS records with NO unbroken SNI in any single record
+        val wireOut = java.io.ByteArrayOutputStream()
+        val sleeps = mutableListOf<Long>()
+        val fragOut = com.example.vpn.TlsFragmentOutputStream(
+            delegate = wireOut,
+            config = com.example.model.TlsFragmentConfig(enabled = false),
+            surgicalSniSplit = true,
+            surgicalRecordCount = 3,
+            random = kotlin.random.Random(7),
+            sleepFn = { sleeps.add(it) }
+        )
+        fragOut.write(tlsRecord)
+        fragOut.flush()
+
+        val wire = wireOut.toByteArray()
+        val records = mutableListOf<ByteArray>()
+        var pos = 0
+        while (pos < wire.size) {
+            assertEquals("Expected TLS Handshake content type 0x16", 0x16, wire[pos].toInt() and 0xFF)
+            assertEquals("Expected TLS major version 0x03", 0x03, wire[pos + 1].toInt() and 0xFF)
+            val recLen = ((wire[pos + 3].toInt() and 0xFF) shl 8) or (wire[pos + 4].toInt() and 0xFF)
+            val payload = wire.copyOfRange(pos + 5, pos + 5 + recLen)
+            records.add(payload)
+            pos += 5 + recLen
+        }
+        assertEquals("Expected exactly 3 surgical TLS Handshake records", 3, records.size)
+        assertEquals("Expected 2 jitter pauses between 3 records", 2, sleeps.size)
+        for (rec in records) {
+            assertFalse(
+                "No single surgical record should contain the unbroken SNI hostname",
+                String(rec, Charsets.ISO_8859_1).contains(hostname)
+            )
+        }
+        val reassembled = java.io.ByteArrayOutputStream().apply {
+            records.forEach { write(it) }
+        }.toByteArray()
+        assertArrayEquals("Reassembled handshake payload must match original byte-for-byte", handshakePayload, reassembled)
+
+        // 3. Verify ChromeTlsProfile strips legacy RSA/CBC/3DES suites & preserves Chrome order
+        val supported = arrayOf(
+            "TLS_RSA_WITH_AES_128_CBC_SHA",
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+            "TLS_AES_256_GCM_SHA384",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+            "TLS_AES_128_GCM_SHA256",
+            "TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+        )
+        val picked = com.example.vpn.ChromeTlsProfile.selectCipherSuites(supported)
+        assertArrayEquals(
+            arrayOf(
+                "TLS_AES_128_GCM_SHA256",
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384"
+            ),
+            picked
+        )
+        assertArrayEquals(
+            arrayOf("TLSv1.3", "TLSv1.2"),
+            com.example.vpn.ChromeTlsProfile.selectProtocols(arrayOf("TLSv1", "TLSv1.1", "TLSv1.2", "TLSv1.3"))
+        )
+    }
+
+    @Test
+    fun `stealth init bundle wraps AMIR init with RFC 6455 control chaff and splinters inner TLS ClientHello`() {
+        val initPayload = AmirProtocol.buildInitFrame("test-uuid-123", "example.com", 443).payload
+        val warfareCfg = com.example.model.WebCamouflageConfig(
+            enabled = true,
+            level = com.example.model.WebCamouflageLevel.WARFARE,
+            antiTlsInTlsChaff = true
+        )
+        val bundle = com.example.vpn.WebCamouflageEngine.buildStealthInitBundle(
+            initPayload = initPayload,
+            camouflage = warfareCfg,
+            rng = kotlin.random.Random(99)
+        )
+        assertEquals("Warfare init bundle should emit 3 RFC 6455 control decoys (PONG + PING + PONG)", 3, bundle.decoyFrameCount)
+
+        // Parse every RFC 6455 frame out of bundle.wireBytes
+        val parsedOpcodes = mutableListOf<Int>()
+        var recoveredBinary: ByteArray? = null
+        val bytes = bundle.wireBytes
+        var p = 0
+        while (p < bytes.size) {
+            val b0 = bytes[p++].toInt() and 0xFF
+            val b1 = bytes[p++].toInt() and 0xFF
+            assertTrue("FIN bit must be set", (b0 and 0x80) != 0)
+            assertTrue("Client frames must be masked per RFC 6455", (b1 and 0x80) != 0)
+            val opcode = b0 and 0x0F
+            var len = b1 and 0x7F
+            if (len == 126) {
+                len = ((bytes[p++].toInt() and 0xFF) shl 8) or (bytes[p++].toInt() and 0xFF)
+            }
+            val mask = bytes.copyOfRange(p, p + 4)
+            p += 4
+            val unmasked = ByteArray(len) { idx ->
+                (bytes[p + idx].toInt() xor mask[idx and 3].toInt()).toByte()
+            }
+            p += len
+            parsedOpcodes.add(opcode)
+            if (opcode == 0x2) recoveredBinary = unmasked
+        }
+        assertEquals(listOf(0xA, 0x9, 0x2, 0xA), parsedOpcodes)
+        assertArrayEquals("Unmasked binary frame must equal exact AMIR init payload", initPayload, recoveredBinary)
+
+        // Inner TLS-in-TLS ClientHello detection & 3-way splintering
+        val fakeInnerClientHello = ByteArray(517).apply {
+            this[0] = 0x16; this[1] = 0x03; this[2] = 0x01
+        }
+        assertTrue(com.example.vpn.WebCamouflageEngine.isInnerTlsClientHello(fakeInnerClientHello, 0, fakeInnerClientHello.size))
+        assertFalse(com.example.vpn.WebCamouflageEngine.isInnerTlsClientHello("GET / HTTP/1.1\r\n".toByteArray(), 0, 16))
+
+        val splits = com.example.vpn.WebCamouflageEngine.planInnerClientHelloSplits(517, warfareCfg, kotlin.random.Random(11))
+        assertEquals("Warfare must splinter 517B inner ClientHello into 3 irregular chunks", 3, splits.size)
+        assertEquals(517, splits.sum())
+        assertTrue(splits.all { it >= 28 })
+    }
+
+    @Test
+    fun `antiDpiFlowGuard quarantines mid-stream blackholed IPv4 endpoints and caches warmup capability`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+        val ipBad = "104.16.132.229"
+        val ipGood = "172.67.70.244"
+        val now = 1_000_000L
+
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now))
+        com.example.vpn.AntiDpiFlowGuard.recordSuccess(ipGood, 45L)
+        com.example.vpn.AntiDpiFlowGuard.recordSuccess(ipBad, 40L)
+
+        // First premature mid-stream blackhole drop records a warning without immediate quarantine
+        assertFalse(
+            com.example.vpn.AntiDpiFlowGuard.recordMidStreamDrop(
+                ip = ipBad,
+                sessionAgeMs = 4_500L,
+                bytesTransferred = 18_000L,
+                adaptiveGuard = true,
+                nowMs = now
+            )
+        )
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now))
+
+        // Second premature drop triggers exponential quarantine (25s)
+        assertTrue(
+            com.example.vpn.AntiDpiFlowGuard.recordMidStreamDrop(
+                ip = ipBad,
+                sessionAgeMs = 5_200L,
+                bytesTransferred = 24_000L,
+                adaptiveGuard = true,
+                nowMs = now
+            )
+        )
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now + 10_000L))
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now + 26_000L))
+
+        // Healthy IP must always rank ahead of quarantined IP
+        val ordered = com.example.vpn.AntiDpiFlowGuard.orderEndpoints(
+            cleanIps = listOf(ipBad, ipGood),
+            adaptiveGuard = true,
+            spreadLoad = false,
+            nowMs = now + 1_000L
+        )
+        assertEquals(listOf(ipGood, ipBad), ordered)
+
+        // Warmup capability cache respects TTL
+        val hostKey = "worker.example.workers.dev:443"
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isSameSocketWarmupAllowed(hostKey, now))
+        com.example.vpn.AntiDpiFlowGuard.markSameSocketWarmupResult(hostKey, supported = false, nowMs = now)
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isSameSocketWarmupAllowed(hostKey, now + 60_000L))
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isSameSocketWarmupAllowed(hostKey, now + 6 * 60_000L))
+
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+    }
+
+    @Test
+    fun `warfare end-to-end loopback same-socket HTTP warmup upgrades to WS with stealth chaff and valid AMIR ACK`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+        val secret = "warfare-e2e-uuid-987654"
+        val acceptedSockets = java.util.concurrent.atomic.AtomicInteger(0)
+        val sawWarmupGet = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sawWsUpgrade = java.util.concurrent.atomic.AtomicBoolean(false)
+        val receivedClientOpcodes = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+
+        fun b64NoWrap(data: ByteArray): String {
+            val alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            val sb = StringBuilder()
+            var i = 0
+            while (i < data.size) {
+                val b0 = data[i++].toInt() and 0xFF
+                val has1 = i < data.size
+                val b1 = if (has1) data[i++].toInt() and 0xFF else 0
+                val has2 = i < data.size
+                val b2 = if (has2) data[i++].toInt() and 0xFF else 0
+                sb.append(alpha[b0 ushr 2])
+                sb.append(alpha[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+                sb.append(if (has1) alpha[((b1 and 0x0F) shl 2) or (b2 ushr 6)] else '=')
+                sb.append(if (has2) alpha[b2 and 0x3F] else '=')
+            }
+            return sb.toString()
+        }
+
+        fun readHttpHeaders(inp: java.io.BufferedInputStream): Pair<String, Map<String, String>> {
+            fun readLine(): String {
+                val sb = StringBuilder()
+                while (true) {
+                    val c = inp.read()
+                    if (c == -1) break
+                    if (c == '\n'.code) {
+                        if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
+                        break
+                    }
+                    sb.append(c.toChar())
+                }
+                return sb.toString()
+            }
+            val reqLine = readLine()
+            val hdrs = mutableMapOf<String, String>()
+            while (true) {
+                val line = readLine()
+                if (line.isEmpty()) break
+                val idx = line.indexOf(':')
+                if (idx > 0) hdrs[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
+            }
+            return reqLine to hdrs
+        }
+
+        fun readWsFrame(inp: java.io.BufferedInputStream): Pair<Int, ByteArray> {
+            fun readByte(): Int {
+                val v = inp.read()
+                if (v == -1) throw java.io.EOFException()
+                return v
+            }
+            val b0 = readByte()
+            val b1 = readByte()
+            val opcode = b0 and 0x0F
+            var len = b1 and 0x7F
+            if (len == 126) {
+                len = (readByte() shl 8) or readByte()
+            }
+            val masked = (b1 and 0x80) != 0
+            val mask = if (masked) ByteArray(4) { readByte().toByte() } else null
+            val payload = ByteArray(len)
+            var off = 0
+            while (off < len) {
+                val n = inp.read(payload, off, len - off)
+                if (n <= 0) throw java.io.EOFException()
+                off += n
+            }
+            if (mask != null) {
+                for (i in 0 until len) payload[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
+            }
+            return opcode to payload
+        }
+
+        fun writeServerWsFrame(out: java.io.OutputStream, opcode: Int, payload: ByteArray) {
+            out.write(0x80 or (opcode and 0x0F))
+            if (payload.size < 126) {
+                out.write(payload.size)
+            } else {
+                out.write(126)
+                out.write((payload.size ushr 8) and 0xFF)
+                out.write(payload.size and 0xFF)
+            }
+            out.write(payload)
+            out.flush()
+        }
+
+        java.net.ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val serverThread = Thread {
+                try {
+                    srv.accept().use { sock ->
+                        acceptedSockets.incrementAndGet()
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+
+                        // 1. First HTTP request on socket: Same-Socket Keep-Alive Webpage Warmup
+                        val (warmupLine, warmupHdrs) = readHttpHeaders(inp)
+                        assertTrue("Expected warmup GET /home, got $warmupLine", warmupLine.startsWith("GET /home HTTP/1.1"))
+                        assertEquals("keep-alive", warmupHdrs["connection"]?.lowercase())
+                        sawWarmupGet.set(true)
+                        val html = "<html><body>Normal Website</body></html>"
+                        val warmupResp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${html.length}\r\nConnection: keep-alive\r\n\r\n$html"
+                        out.write(warmupResp.toByteArray(Charsets.US_ASCII))
+                        out.flush()
+
+                        // 2. Second HTTP request on the EXACT SAME TCP socket: WebSocket Upgrade
+                        val (wsLine, wsHdrs) = readHttpHeaders(inp)
+                        assertTrue("Expected WS upgrade GET /ws, got $wsLine", wsLine.startsWith("GET /ws"))
+                        assertEquals("websocket", wsHdrs["upgrade"]?.lowercase())
+                        val wsKey = wsHdrs["sec-websocket-key"] ?: error("Missing Sec-WebSocket-Key")
+                        val accept = b64NoWrap(
+                            java.security.MessageDigest.getInstance("SHA-1")
+                                .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
+                        )
+                        val subproto = wsHdrs["sec-websocket-protocol"] ?: "chat.v2"
+                        sawWsUpgrade.set(true)
+                        val upgradeResp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: $subproto\r\n\r\n"
+                        out.write(upgradeResp.toByteArray(Charsets.US_ASCII))
+                        out.flush()
+
+                        // 3. Receive Warfare stealth init bundle: PONG + PING (echo PONG!) + Binary AMIR Init + trailing PONG
+                        var sessionKey: ByteArray? = null
+                        while (sessionKey == null) {
+                            val (op, payload) = readWsFrame(inp)
+                            receivedClientOpcodes.add(op)
+                            when (op) {
+                                0x9 -> writeServerWsFrame(out, 0xA, payload) // Cloudflare Edge echoes PING -> PONG!
+                                0xA -> { /* Unsolicited PONG ignored by server per RFC 6455 §5.5.3 */ }
+                                0x2 -> {
+                                    // Derive AMIR session key from nonce (first 16 bytes of Init frame)
+                                    val nonce = payload.copyOfRange(0, AmirProtocol.NONCE_SIZE)
+                                    val key = AmirProtocol.deriveKey(secret, nonce)
+                                    sessionKey = key
+                                    val ackPlain = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8))
+                                        .copyOfRange(0, AmirProtocol.ACK_TAG_SIZE)
+                                    val ackEnc = AmirProtocol.xorCopy(ackPlain, 0, ackPlain.size, key)
+                                    writeServerWsFrame(out, 0x2, ackEnc)
+                                }
+                            }
+                        }
+
+                        // 4. Read trailing PONG + splintered inner TLS ClientHello chunks and echo decrypted payload back
+                        val key = sessionKey!!
+                        val reassembledClientHello = java.io.ByteArrayOutputStream()
+                        var binaryChunks = 0
+                        while (reassembledClientHello.size() < 240) {
+                            val (op, payload) = readWsFrame(inp)
+                            receivedClientOpcodes.add(op)
+                            if (op == 0x2) {
+                                binaryChunks++
+                                reassembledClientHello.write(AmirProtocol.xorCopy(payload, 0, payload.size, key))
+                            }
+                        }
+                        assertTrue("Inner TLS ClientHello must be splintered into >=2 frames, got $binaryChunks", binaryChunks >= 2)
+                        val echoPlain = "WARFARE-OK".toByteArray(Charsets.US_ASCII)
+                        val echoEnc = AmirProtocol.xorCopy(echoPlain, 0, echoPlain.size, key)
+                        writeServerWsFrame(out, 0x2, echoEnc)
+                    }
+                } catch (t: Throwable) {
+                    serverErr.set(t)
+                }
+            }.apply { start() }
+
+            val profile = VpnProfile(
+                name = "Warfare Loopback E2E",
+                uuid = secret,
+                workerHost = "127.0.0.1",
+                workerUrl = "ws://127.0.0.1:${srv.localPort}/ws",
+                cleanIp = "",
+                useCleanIp = false,
+                protocol = com.example.model.AmirProtocolType.AMIR
+            )
+            val warfareCamo = com.example.model.WebCamouflageConfig(
+                enabled = true,
+                level = com.example.model.WebCamouflageLevel.WARFARE,
+                customCoverPath = "/home",
+                sendCoverTraffic = false
+            )
+            val dialer = com.example.vpn.DirectAmirDialer(
+                socketProtector = null,
+                webCamouflage = warfareCamo
+            )
+
+            val session = dialer.openTunnel(
+                profile = profile,
+                targetHost = "example.com",
+                targetPort = 443,
+                countAsActiveTunnel = false,
+                usePool = false
+            )
+            try {
+                // Send a 240-byte inner TLS ClientHello and verify DirectAmirSession splinters it & receives echo
+                val innerClientHello = ByteArray(240) { (it and 0xFF).toByte() }.apply {
+                    this[0] = 0x16; this[1] = 0x03; this[2] = 0x03
+                }
+                session.sendPlaintext(innerClientHello, 0, innerClientHello.size)
+                val reply = session.readPlaintext()
+                assertEquals("WARFARE-OK", reply?.toString(Charsets.US_ASCII))
+            } finally {
+                session.close()
+            }
+
+            serverThread.join(5_000)
+            assertEquals("Loopback server error", null, serverErr.get())
+            assertEquals("Entire warmup + WS upgrade + tunnel must happen on ONE single TCP socket", 1, acceptedSockets.get())
+            assertTrue("Must have executed Same-Socket HTTP Warmup GET first", sawWarmupGet.get())
+            assertTrue("Must have upgraded the same socket to WebSocket", sawWsUpgrade.get())
+            assertTrue("Must have sent RFC 6455 unsolicited PONG chaff (0xA)", receivedClientOpcodes.contains(0xA))
+            assertTrue("Must have sent RFC 6455 bidirectional PING decoy (0x9)", receivedClientOpcodes.contains(0x9))
+        }
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+    }
+
 }
+
 

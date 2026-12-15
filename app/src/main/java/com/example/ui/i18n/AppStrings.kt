@@ -334,6 +334,15 @@ interface AppStrings {
     val settingsWebCamoLevelLight: String
     val settingsWebCamoLevelBalanced: String
     val settingsWebCamoLevelStrict: String
+    val settingsWebCamoLevelWarfare: String
+    val settingsWebCamoSniSplitTitle: String
+    val settingsWebCamoSniSplitSubtitle: String
+    val settingsWebCamoWarmupTitle: String
+    val settingsWebCamoWarmupSubtitle: String
+    val settingsWebCamoAntiTlsInTlsTitle: String
+    val settingsWebCamoAntiTlsInTlsSubtitle: String
+    val settingsWebCamoIpQuarantineTitle: String
+    val settingsWebCamoIpQuarantineSubtitle: String
     val settingsWebCamoCoverTrafficTitle: String
     val settingsWebCamoCoverTrafficSubtitle: String
     val settingsWebCamoPacketShapingTitle: String
@@ -346,7 +355,9 @@ interface AppStrings {
     val settingsWebCamoSavedToast: String
     val webCamoHomeOffHint: String
     val webCamoHomeActivePill: String
+    val webCamoHomeWarfarePill: String
     val webCamoHomeConfigureAction: String
+    val webCamoLiveTelemetryLabel: String
 
     fun colorThemeName(theme: AppColorTheme): String = when (theme) {
         AppColorTheme.PUMPKIN -> themePumpkinName
@@ -686,25 +697,36 @@ private object FaStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "امکان باز کردن صفحه گوگل پلی وجود ندارد"
     override val settingsPlayStoreShareChooser = "اشتراک‌گذاری لینک نصب PalaNG"
     override val guideOpenPlayStoreChip = "نصب از گوگل پلی"
-    override val settingsWebCamoTitle = "شبیه‌سازی مرور عادی وب"
-    override val settingsWebCamoSubtitle = "اتصال را دقیقاً شبیه مرورگر کروم روی سایت نشان می‌دهد تا اپراتور پکت‌های Cloudflare IPv4 را دراپ و محدود نکند"
-    override val settingsWebCamoLevelLabel = "شدت شبیه‌سازی ترافیک"
-    override val settingsWebCamoLevelLight = "سبک"
+    override val settingsWebCamoTitle = "حالت جنگی ضد DPI و شبیه‌سازی وب"
+    override val settingsWebCamoSubtitle = "مقابله چندلایه با DPI هوشمند: برش جراحی SNI، بارگذاری صفحه روی همان سوکت قبل از تونل، شکستن اثر TLS-in-TLS و قرنطینه خودکار IPv4های محدودشده"
+    override val settingsWebCamoLevelLabel = "سطح تهاجم ضد DPI"
+    override val settingsWebCamoLevelLight = "سبک (سرعت بالا)"
     override val settingsWebCamoLevelBalanced = "متعادل"
     override val settingsWebCamoLevelStrict = "سخت‌گیرانه"
-    override val settingsWebCamoCoverTrafficTitle = "ترافیک پوششی مرور سایت (HTTPS)"
-    override val settingsWebCamoCoverTrafficSubtitle = "ارسال درخواست‌های عادی مرورگر (صفحه اصلی، favicon و robots.txt) کنار تونل برای فریب سیستم فیلترینگ"
-    override val settingsWebCamoPacketShapingTitle = "شکل‌دهی پکت‌های مرورگر (Packet Shaping)"
-    override val settingsWebCamoPacketShapingSubtitle = "شکستن الگوی ثابت پکت‌های VPN به فریم‌های متغیر شبیه بارگذاری صفحه وب برای کاهش لاست پکت"
+    override val settingsWebCamoLevelWarfare = "جنگی (تمام‌عیار)"
+    override val settingsWebCamoSniSplitTitle = "برش جراحی SNI + هم‌ترازی TLS کروم"
+    override val settingsWebCamoSniSplitSubtitle = "تکه‌کردن دقیق نام دامنه در ClientHello به ۲ یا ۳ رکورد استاندارد همراه با ترتیب سایفرهای واقعی Chrome 135 (ضد JA3/JA4)"
+    override val settingsWebCamoWarmupTitle = "پیش‌بارگذاری صفحه وب روی همان سوکت (Trojan Flow)"
+    override val settingsWebCamoWarmupSubtitle = "ابتدا یک صفحه واقعی HTTPS روی همان اتصال TLS دریافت می‌کند و سپس همان سوکت را به تونل تبدیل می‌کند تا DPI جریان را وب‌گردی تشخیص دهد"
+    override val settingsWebCamoAntiTlsInTlsTitle = "ضد تشخیص TLS-in-TLS و فریم‌های فریب دوطرفه"
+    override val settingsWebCamoAntiTlsInTlsSubtitle = "تکه‌تکه‌کردن ClientHello داخلی و تزریق فریم‌های کنترلی تصادفی RFC 6455 (PING/PONG) برای نابودی الگوی ثابت هندشیک و ACK"
+    override val settingsWebCamoIpQuarantineTitle = "قرنطینه خودکار آی‌پی‌های افت‌سرعت‌خورده (IPv4 Guard)"
+    override val settingsWebCamoIpQuarantineSubtitle = "تشخیص دراپ و لاست پکت میانه اتصال، قرنطینه موقت آی‌پی تمیز محدودشده و پخش اتصال‌ها روی آی‌پی‌های سالم"
+    override val settingsWebCamoCoverTrafficTitle = "ترافیک پوششی مرور سایت (HTTPS Cover)"
+    override val settingsWebCamoCoverTrafficSubtitle = "ارسال دوره‌ای درخواست‌های واقعی مرورگر (صفحه اصلی، favicon و robots.txt) کنار تونل"
+    override val settingsWebCamoPacketShapingTitle = "شکل‌دهی چندالگویی پکت‌ها (Browser Shaping)"
+    override val settingsWebCamoPacketShapingSubtitle = "تطبیق اندازه پکت‌ها با توزیع واقعی بارگذاری صفحه وب (درخواست‌های کوچک، فایل‌های JS/CSS و مدیا)"
     override val settingsWebCamoPoolRecycleTitle = "تازه‌سازی هوشمند اتصال‌های بیکار"
-    override val settingsWebCamoPoolRecycleSubtitle = "بستن و جایگزینی خودکار سوکت‌های قدیمی و پخش ترافیک روی آی‌پی‌های تمیز برای جلوگیری از افت سرعت IPv4"
+    override val settingsWebCamoPoolRecycleSubtitle = "بستن و جایگزینی خودکار سوکت‌های قدیمی پیش از فعال‌شدن محدودیت جریان طولانی اپراتور"
     override val settingsWebCamoCoverPathLabel = "مسیر صفحه پوششی دلخواه (اختیاری)"
     override val settingsWebCamoCoverPathHint = "مثلاً /index.html یا خالی برای پیش‌فرض"
-    override val settingsWebCamoSaveApply = "ذخیره و اعمال"
-    override val settingsWebCamoSavedToast = "تنظیمات شبیه‌سازی وب ذخیره و اعمال شد"
-    override val webCamoHomeOffHint = "اتصال را شبیه مرور عادی سایت در کروم می‌کند تا لاست پکت و افت سرعت کلودفلر رفع شود"
-    override val webCamoHomeActivePill = "شبیه‌سازی وب"
-    override val webCamoHomeConfigureAction = "تنظیم شدت و گزینه‌های شبیه‌سازی"
+    override val settingsWebCamoSaveApply = "ذخیره و فعال‌سازی"
+    override val settingsWebCamoSavedToast = "تنظیمات ضد DPI و شبیه‌سازی وب ذخیره و اعمال شد"
+    override val webCamoHomeOffHint = "برش جراحی SNI، پیش‌بارگذاری HTTPS روی همان سوکت، ضد TLS-in-TLS و قرنطینه آی‌پی‌های دراپ‌شده"
+    override val webCamoHomeActivePill = "ضد DPI"
+    override val webCamoHomeWarfarePill = "جنگ ضد DPI"
+    override val webCamoHomeConfigureAction = "تنظیم سلاح‌ها و سطح ضد DPI"
+    override val webCamoLiveTelemetryLabel = "آمار زنده عملیات ضد DPI"
 }
 
 @Immutable
@@ -1031,23 +1053,34 @@ private object EnStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "Could not open Google Play"
     override val settingsPlayStoreShareChooser = "Share PalaNG install link"
     override val guideOpenPlayStoreChip = "Google Play"
-    override val settingsWebCamoTitle = "Web Browsing Simulation"
-    override val settingsWebCamoSubtitle = "Disguises the tunnel as normal Chrome mobile web browsing so ISPs stop dropping and throttling Cloudflare IPv4 packets"
-    override val settingsWebCamoLevelLabel = "Simulation Intensity"
-    override val settingsWebCamoLevelLight = "Light"
+    override val settingsWebCamoTitle = "Anti-DPI Warfare & Web Simulation"
+    override val settingsWebCamoSubtitle = "Multi-layer countermeasures against smart stateful DPI: surgical SNI splitting, same-socket HTTP warmup, anti-TLS-in-TLS chaff, and adaptive IPv4 blackhole quarantine"
+    override val settingsWebCamoLevelLabel = "Anti-DPI Aggression Level"
+    override val settingsWebCamoLevelLight = "Light (Fast)"
     override val settingsWebCamoLevelBalanced = "Balanced"
     override val settingsWebCamoLevelStrict = "Strict"
-    override val settingsWebCamoCoverTrafficTitle = "HTTPS Cover Browsing Traffic"
-    override val settingsWebCamoCoverTrafficSubtitle = "Sends normal browser GET requests (document, favicon, robots.txt) alongside the tunnel"
-    override val settingsWebCamoPacketShapingTitle = "Browser-Like Packet Shaping"
-    override val settingsWebCamoPacketShapingSubtitle = "Breaks uniform VPN burst sizes into variable web-like TLS/WS frames to prevent packet loss"
+    override val settingsWebCamoLevelWarfare = "Warfare (Full)"
+    override val settingsWebCamoSniSplitTitle = "Surgical SNI Split + Chrome TLS Alignment"
+    override val settingsWebCamoSniSplitSubtitle = "Slices the exact SNI hostname across 2-3 clean TLS records and aligns cipher order to Chrome 135 Android (anti-JA3/JA4)"
+    override val settingsWebCamoWarmupTitle = "Same-Socket HTTPS Warmup (Trojan Flow)"
+    override val settingsWebCamoWarmupSubtitle = "Loads a real webpage over HTTP/1.1 Keep-Alive on the same TLS socket before upgrading to WebSocket"
+    override val settingsWebCamoAntiTlsInTlsTitle = "Anti-TLS-in-TLS & Bidirectional Stealth Chaff"
+    override val settingsWebCamoAntiTlsInTlsSubtitle = "Splinters nested TLS ClientHello and injects RFC 6455 random PING/PONG frames to destroy fixed handshake/ACK sizes"
+    override val settingsWebCamoIpQuarantineTitle = "Adaptive IPv4 Blackhole Quarantine"
+    override val settingsWebCamoIpQuarantineSubtitle = "Detects mid-stream packet drops, temporarily quarantines throttled Clean IPs, and stripes flows across healthy IPv4 edges"
+    override val settingsWebCamoCoverTrafficTitle = "Background HTTPS Cover Browsing"
+    override val settingsWebCamoCoverTrafficSubtitle = "Periodically fetches real browser resources (HTML, favicon, robots.txt) alongside active tunnels"
+    override val settingsWebCamoPacketShapingTitle = "Multimodal Browser Packet Shaping"
+    override val settingsWebCamoPacketShapingSubtitle = "Matches real web-page packet distributions (API calls, JS/CSS assets, and media bursts) to break ML flow classifiers"
     override val settingsWebCamoPoolRecycleTitle = "Smart Idle Socket Refresh"
-    override val settingsWebCamoPoolRecycleSubtitle = "Proactively rotates aging sockets and spreads traffic across Clean IPs to avoid IPv4 throttling"
+    override val settingsWebCamoPoolRecycleSubtitle = "Proactively replaces aging pooled sockets before ISP long-flow IPv4 shapers kick in"
     override val settingsWebCamoCoverPathLabel = "Custom Cover Page Path (Optional)"
     override val settingsWebCamoCoverPathHint = "e.g. /index.html or leave blank for default"
-    override val settingsWebCamoSaveApply = "Save & Apply"
-    override val settingsWebCamoSavedToast = "Web Browsing Simulation settings saved"
-    override val webCamoHomeOffHint = "Makes your connection look like ordinary Chrome browsing to stop Cloudflare IPv4 packet drops"
-    override val webCamoHomeActivePill = "Web Sim"
-    override val webCamoHomeConfigureAction = "Tune Simulation Options"
+    override val settingsWebCamoSaveApply = "Save & Engage"
+    override val settingsWebCamoSavedToast = "Anti-DPI Warfare settings saved and applied"
+    override val webCamoHomeOffHint = "Surgical SNI split, same-socket HTTPS warmup, anti-TLS-in-TLS chaff, and auto-quarantine for throttled IPv4 edges"
+    override val webCamoHomeActivePill = "Anti-DPI"
+    override val webCamoHomeWarfarePill = "WARFARE"
+    override val webCamoHomeConfigureAction = "Configure Anti-DPI Arsenal"
+    override val webCamoLiveTelemetryLabel = "Live Anti-DPI Countermeasures"
 }

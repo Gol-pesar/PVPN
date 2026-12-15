@@ -279,6 +279,17 @@ data class GeoLookupOutcome(
     val fromCache: Boolean
 )
 
+data class AntiDpiStats(
+    val sniSplits: Long = 0L,
+    val sameSocketWarmups: Long = 0L,
+    val stealthDecoyFrames: Long = 0L,
+    val quarantinedIps: Long = 0L,
+    val coverSessions: Long = 0L
+) {
+    val totalActions: Long
+        get() = sniSplits + sameSocketWarmups + stealthDecoyFrames + quarantinedIps + coverSessions
+}
+
 data class VpnStats(
     val rxBytes: Long = 0L,
     val txBytes: Long = 0L,
@@ -288,7 +299,8 @@ data class VpnStats(
     val totalTunnels: Long = 0L,
     val connectedSinceMs: Long? = null,
     val lastPingMs: Long? = null,
-    val activeRoute: String = ""
+    val activeRoute: String = "",
+    val antiDpi: AntiDpiStats = AntiDpiStats()
 )
 
 data class AppUpdateInfo(
@@ -404,7 +416,8 @@ data class TlsFragmentScanState(
 enum class WebCamouflageLevel(val id: String) {
     LIGHT("light"),
     BALANCED("balanced"),
-    STRICT("strict");
+    STRICT("strict"),
+    WARFARE("warfare");
 
     companion object {
         fun fromId(id: String?): WebCamouflageLevel =
@@ -413,25 +426,46 @@ enum class WebCamouflageLevel(val id: String) {
 }
 
 /**
- * Configures Web Browsing Simulation (anti-DPI / Cloudflare IPv4 throttling camouflage):
- * makes WebSocket + TLS traffic match a real Chrome Android web browser visiting the site.
+ * Configures Active Anti-DPI Warfare & Web Browsing Simulation:
+ * combines Chrome TLS cipher alignment, surgical 2-3 record SNI ClientHello splitting,
+ * same-socket HTTP/1.1 Keep-Alive webpage warmup before WebSocket upgrade,
+ * RFC 6455 bidirectional stealth chaff & inner TLS-in-TLS ClientHello splintering,
+ * multimodal browser packet-size shaping, adaptive IPv4 blackhole quarantine,
+ * and background HTTPS cover browsing.
  */
 data class WebCamouflageConfig(
     val enabled: Boolean = false,
-    val level: WebCamouflageLevel = WebCamouflageLevel.BALANCED,
+    val level: WebCamouflageLevel = WebCamouflageLevel.WARFARE,
     val sendCoverTraffic: Boolean = true,
     val shapePackets: Boolean = true,
     val recycleIdlePool: Boolean = true,
-    val customCoverPath: String = ""
+    val customCoverPath: String = "",
+    val sniSurgicalSplit: Boolean = true,
+    val sameSocketWarmup: Boolean = true,
+    val antiTlsInTlsChaff: Boolean = true,
+    val adaptiveIpQuarantine: Boolean = true
 ) {
     val isActive: Boolean
         get() = enabled
+
+    val effectiveSurgicalSni: Boolean
+        get() = enabled && sniSurgicalSplit
+
+    val effectiveSameSocketWarmup: Boolean
+        get() = enabled && sameSocketWarmup && level != WebCamouflageLevel.LIGHT
+
+    val effectiveAntiTlsInTls: Boolean
+        get() = enabled && antiTlsInTlsChaff
+
+    val effectiveAdaptiveQuarantine: Boolean
+        get() = enabled && adaptiveIpQuarantine
 
     val maxPoolAgeMs: Long
         get() = when (level) {
             WebCamouflageLevel.LIGHT -> 28_000L
             WebCamouflageLevel.BALANCED -> 18_000L
-            WebCamouflageLevel.STRICT -> 12_000L
+            WebCamouflageLevel.STRICT -> 13_000L
+            WebCamouflageLevel.WARFARE -> 11_000L
         }
 
     val preferredPoolSize: Int
@@ -439,34 +473,39 @@ data class WebCamouflageConfig(
             WebCamouflageLevel.LIGHT -> 4
             WebCamouflageLevel.BALANCED -> 4
             WebCamouflageLevel.STRICT -> 3
+            WebCamouflageLevel.WARFARE -> 3
         }
 
     val minFrameBytes: Int
         get() = when (level) {
-            WebCamouflageLevel.LIGHT -> 16_384
-            WebCamouflageLevel.BALANCED -> 4_096
-            WebCamouflageLevel.STRICT -> 2_048
+            WebCamouflageLevel.LIGHT -> 14_336
+            WebCamouflageLevel.BALANCED -> 3_072
+            WebCamouflageLevel.STRICT -> 1_400
+            WebCamouflageLevel.WARFARE -> 960
         }
 
     val maxFrameBytes: Int
         get() = when (level) {
             WebCamouflageLevel.LIGHT -> 32_768
             WebCamouflageLevel.BALANCED -> 15_360
-            WebCamouflageLevel.STRICT -> 10_240
+            WebCamouflageLevel.STRICT -> 11_264
+            WebCamouflageLevel.WARFARE -> 14_336
         }
 
     val coverIntervalMinMs: Long
         get() = when (level) {
             WebCamouflageLevel.LIGHT -> 30_000L
             WebCamouflageLevel.BALANCED -> 18_000L
-            WebCamouflageLevel.STRICT -> 10_000L
+            WebCamouflageLevel.STRICT -> 12_000L
+            WebCamouflageLevel.WARFARE -> 9_000L
         }
 
     val coverIntervalMaxMs: Long
         get() = when (level) {
             WebCamouflageLevel.LIGHT -> 50_000L
             WebCamouflageLevel.BALANCED -> 34_000L
-            WebCamouflageLevel.STRICT -> 22_000L
+            WebCamouflageLevel.STRICT -> 24_000L
+            WebCamouflageLevel.WARFARE -> 19_000L
         }
 
     fun normalizedCoverPath(): String {
@@ -480,13 +519,16 @@ data class WebCamouflageConfig(
             WebCamouflageLevel.LIGHT -> "Light"
             WebCamouflageLevel.BALANCED -> "Balanced"
             WebCamouflageLevel.STRICT -> "Strict"
+            WebCamouflageLevel.WARFARE -> "WARFARE"
         }
         val flags = buildList {
-            add("Chrome")
-            if (sendCoverTraffic) add("HTTPS Cover")
-            if (shapePackets) add("Shaping")
-            if (recycleIdlePool) add("TTL ${maxPoolAgeMs / 1000}s")
+            if (sniSurgicalSplit) add("SNI-Split")
+            if (effectiveSameSocketWarmup) add("HTTP-Warmup")
+            if (antiTlsInTlsChaff) add("Anti-TLS2")
+            if (adaptiveIpQuarantine) add("IPv4-Guard")
+            if (sendCoverTraffic) add("Cover")
+            if (shapePackets) add("Shape")
         }
-        return "$lvl • ${flags.joinToString(" · ")}"
+        return if (flags.isEmpty()) "$lvl • Chrome" else "$lvl • ${flags.joinToString(" · ")}"
     }
 }

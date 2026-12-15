@@ -37,8 +37,10 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +79,7 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.model.WebCamouflageConfig
+import com.example.model.WebCamouflageLevel
 import com.example.ui.components.BatteryGateCard
 import com.example.ui.components.ChronometerPowerDial
 import com.example.ui.components.PalangHairlineDivider
@@ -246,7 +249,11 @@ fun HomeScreen(
                         }
                         if (webCamouflage.isActive) {
                             PalangStatusPill(
-                                text = strings.webCamoHomeActivePill,
+                                text = if (webCamouflage.level == WebCamouflageLevel.WARFARE) {
+                                    strings.webCamoHomeWarfarePill
+                                } else {
+                                    strings.webCamoHomeActivePill
+                                },
                                 accent = connectedAccent,
                                 isDark = isDark,
                                 mono = false
@@ -646,10 +653,10 @@ fun HomeScreen(
                 }
             }
 
-            // 4c. Web Browsing Simulation (Anti-Throttling / Cloudflare IPv4 Camouflage) Card
+            // 4c. Anti-DPI Warfare & Web Browsing Simulation Card
             PalangPanel(
                 isDark = isDark,
-                accentBorder = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f) else null,
+                accentBorder = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f) else null,
                 contentPadding = PaddingValues(15.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -659,7 +666,11 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         PalangIconBadge(
-                            icon = Icons.Filled.Public,
+                            icon = if (webCamouflage.enabled && webCamouflage.level == WebCamouflageLevel.WARFARE) {
+                                Icons.Filled.LocalFireDepartment
+                            } else {
+                                Icons.Filled.Shield
+                            },
                             tint = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             isDark = isDark,
                             size = 40.dp,
@@ -704,6 +715,78 @@ fun HomeScreen(
                             ),
                             modifier = Modifier.testTag("home_web_camo_switch")
                         )
+                    }
+
+                    // Live Anti-DPI Countermeasures Telemetry Strip when active & connected
+                    if (webCamouflage.enabled && isConnected && stats.antiDpi.totalActions > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.72f else 0.88f),
+                            border = BorderStroke(0.8.dp, connectedAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_anti_dpi_telemetry")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = strings.webCamoLiveTelemetryLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = connectedAccent
+                                )
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        val d = stats.antiDpi
+                                        if (d.sniSplits > 0L) {
+                                            PalangStatusPill(
+                                                text = "SNI Split ${d.sniSplits}",
+                                                accent = connectedAccent,
+                                                isDark = isDark,
+                                                mono = true
+                                            )
+                                        }
+                                        if (d.sameSocketWarmups > 0L) {
+                                            PalangStatusPill(
+                                                text = "HTTP Warmup ${d.sameSocketWarmups}",
+                                                accent = MaterialTheme.colorScheme.secondary,
+                                                isDark = isDark,
+                                                mono = true
+                                            )
+                                        }
+                                        if (d.stealthDecoyFrames > 0L) {
+                                            PalangStatusPill(
+                                                text = "Decoys ${d.stealthDecoyFrames}",
+                                                accent = MaterialTheme.colorScheme.secondary,
+                                                isDark = isDark,
+                                                mono = true
+                                            )
+                                        }
+                                        if (d.coverSessions > 0L) {
+                                            PalangStatusPill(
+                                                text = "Cover ${d.coverSessions}",
+                                                accent = connectedAccent,
+                                                isDark = isDark,
+                                                mono = true
+                                            )
+                                        }
+                                        if (d.quarantinedIps > 0L) {
+                                            PalangStatusPill(
+                                                text = "Quarantined ${d.quarantinedIps}",
+                                                accent = errorAccent,
+                                                isDark = isDark,
+                                                mono = true
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     FilledTonalButton(

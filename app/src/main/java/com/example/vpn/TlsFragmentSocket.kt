@@ -15,11 +15,56 @@ import java.net.SocketImpl
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 import java.util.concurrent.atomic.AtomicBoolean
+import com.example.data.VpnStateStore
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
+import javax.net.ssl.SSLSocket
 import kotlin.random.Random
+
+/**
+ * Aligns Android BoringSSL / JSSE TLS protocol and cipher suite lists to Chrome Mobile (Android)
+ * to eliminate legacy Java/Android RSA/CBC/3DES cipher suites that stand out in JA3/JA4 fingerprints.
+ */
+object ChromeTlsProfile {
+    private val PREFERRED_PROTOCOLS = listOf("TLSv1.3", "TLSv1.2")
+
+    // Exact Chrome 132-135 Android cipher suite priority order (TLS 1.3 + modern AEAD TLS 1.2)
+    private val CHROME_CIPHER_SUITES = listOf(
+        "TLS_AES_128_GCM_SHA256",
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+        "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+        "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
+    )
+
+    fun selectProtocols(supported: Array<String>): Array<String> {
+        val supSet = supported.toHashSet()
+        val picked = PREFERRED_PROTOCOLS.filter { it in supSet }
+        return if (picked.isNotEmpty()) picked.toTypedArray() else supported
+    }
+
+    fun selectCipherSuites(supported: Array<String>): Array<String> {
+        val supSet = supported.toHashSet()
+        val picked = CHROME_CIPHER_SUITES.filter { it in supSet }
+        return if (picked.isNotEmpty()) picked.toTypedArray() else supported
+    }
+
+    fun applyTo(engine: SSLEngine) {
+        runCatching { engine.enabledProtocols = selectProtocols(engine.supportedProtocols) }
+        runCatching { engine.enabledCipherSuites = selectCipherSuites(engine.supportedCipherSuites) }
+    }
+
+    fun applyTo(socket: SSLSocket) {
+        runCatching { socket.enabledProtocols = selectProtocols(socket.supportedProtocols) }
+        runCatching { socket.enabledCipherSuites = selectCipherSuites(socket.supportedCipherSuites) }
+    }
+}
 
 /**
  * OutputStream wrapper that fragments the initial TLS ClientHello (or initial TCP writes)
@@ -37,12 +82,14 @@ import kotlin.random.Random
 class TlsFragmentOutputStream(
     delegate: OutputStream,
     config: TlsFragmentConfig,
+    private val surgicalSniSplit: Boolean = false,
+    private val surgicalRecordCount: Int = 2,
     private val random: Random = Random.Default,
     private val sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) },
 ) : FilterOutputStream(delegate) {
 
     private val cfg: TlsFragmentConfig = config.normalized()
-    private var passthrough: Boolean = !cfg.isUsable
+    private var passthrough: Boolean = !cfg.isUsable && !surgicalSniSplit
     private var tcpWritesFragmented: Int = 0
 
     override fun write(b: Int) {
@@ -60,10 +107,84 @@ class TlsFragmentOutputStream(
             return
         }
 
+        if (surgicalSniSplit && !cfg.isUsable) {
+            writeSurgicalSniFragmented(b, off, len)
+            return
+        }
+
         when (cfg.mode) {
             TlsFragmentMode.TLS_HELLO -> writeTlsHelloFragmented(b, off, len)
             TlsFragmentMode.TCP_SEGMENT -> writeTcpSegmentFragmented(b, off, len)
         }
+    }
+
+    /**
+     * Surgical Anti-DPI SNI Split: locates the exact SNI hostname byte range inside the TLS
+     * ClientHello handshake payload and emits just 2 or 3 clean, valid TLS Handshake records
+     * sliced right through the middle of the domain name (defeating SNI DPI without triggering
+     * anomaly rules for 25+ tiny fragments).
+     */
+    private fun writeSurgicalSniFragmented(b: ByteArray, off: Int, len: Int) {
+        val isTlsHandshake = len >= 5 &&
+            (b[off].toInt() and 0xFF) == TLS_CONTENT_TYPE_HANDSHAKE &&
+            (b[off + 1].toInt() and 0xFF) == TLS_MAJOR_VERSION_3
+
+        if (!isTlsHandshake) {
+            out.write(b, off, len)
+            return
+        }
+
+        val versionMajor = b[off + 1]
+        val versionMinor = b[off + 2]
+        val recordLen = ((b[off + 3].toInt() and 0xFF) shl 8) or (b[off + 4].toInt() and 0xFF)
+        if (recordLen <= 8 || 5 + recordLen > len) {
+            out.write(b, off, len)
+            out.flush()
+            passthrough = true
+            return
+        }
+
+        val payloadStart = off + 5
+        val cuts = computeSurgicalSplitPoints(
+            buf = b,
+            payloadStart = payloadStart,
+            recordLen = recordLen,
+            targetRecords = surgicalRecordCount,
+            random = random
+        )
+
+        val header = ByteArray(5)
+        header[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
+        header[1] = versionMajor
+        header[2] = versionMinor
+
+        var cursor = 0
+        for (idx in 0..cuts.size) {
+            val segEnd = if (idx < cuts.size) cuts[idx] else recordLen
+            val chunkSize = segEnd - cursor
+            if (chunkSize <= 0) continue
+
+            header[3] = ((chunkSize ushr 8) and 0xFF).toByte()
+            header[4] = (chunkSize and 0xFF).toByte()
+            out.write(header, 0, 5)
+            out.write(b, payloadStart + cursor, chunkSize)
+            out.flush()
+
+            cursor = segEnd
+            if (cursor < recordLen) {
+                val jitterMs = random.nextInt(3, 13).toLong()
+                sleepFn(jitterMs)
+            }
+        }
+
+        val consumed = 5 + recordLen
+        if (consumed < len) {
+            out.write(b, off + consumed, len - consumed)
+            out.flush()
+        }
+
+        VpnStateStore.recordSniSplit()
+        passthrough = true
     }
 
     private fun writeTlsHelloFragmented(b: ByteArray, off: Int, len: Int) {
@@ -170,7 +291,100 @@ class TlsFragmentOutputStream(
     companion object {
         private const val TLS_CONTENT_TYPE_HANDSHAKE = 0x16
         private const val TLS_MAJOR_VERSION_3 = 0x03
+        private const val TLS_HANDSHAKE_CLIENT_HELLO = 0x01
+        private const val TLS_EXT_SERVER_NAME = 0x0000
         private const val MAX_TCP_FRAGMENT_WRITES = 3
+
+        /**
+         * Parses a TLS ClientHello handshake payload and returns the `[start, end)` byte offset
+         * range of the SNI hostname relative to [payloadStart], or `null` if not found.
+         */
+        fun findSniHostnameRange(buf: ByteArray, payloadStart: Int, recordLen: Int): IntRange? {
+            if (recordLen < 42 || payloadStart + recordLen > buf.size) return null
+            if ((buf[payloadStart].toInt() and 0xFF) != TLS_HANDSHAKE_CLIENT_HELLO) return null
+
+            val limit = payloadStart + recordLen
+            var p = payloadStart + 4 // skip type(1) + length(3)
+            p += 2 + 32 // skip client_version(2) + random(32)
+            if (p >= limit) return null
+
+            val sessionIdLen = buf[p++].toInt() and 0xFF
+            p += sessionIdLen
+            if (p + 2 > limit) return null
+
+            val cipherSuitesLen = ((buf[p].toInt() and 0xFF) shl 8) or (buf[p + 1].toInt() and 0xFF)
+            p += 2 + cipherSuitesLen
+            if (p + 1 > limit) return null
+
+            val compLen = buf[p++].toInt() and 0xFF
+            p += compLen
+            if (p + 2 > limit) return null
+
+            val extTotalLen = ((buf[p].toInt() and 0xFF) shl 8) or (buf[p + 1].toInt() and 0xFF)
+            p += 2
+            val extEnd = minOf(p + extTotalLen, limit)
+
+            while (p + 4 <= extEnd) {
+                val extType = ((buf[p].toInt() and 0xFF) shl 8) or (buf[p + 1].toInt() and 0xFF)
+                val extLen = ((buf[p + 2].toInt() and 0xFF) shl 8) or (buf[p + 3].toInt() and 0xFF)
+                p += 4
+                val nextExt = p + extLen
+                if (nextExt > extEnd) break
+
+                if (extType == TLS_EXT_SERVER_NAME && extLen >= 5) {
+                    val listLen = ((buf[p].toInt() and 0xFF) shl 8) or (buf[p + 1].toInt() and 0xFF)
+                    var sp = p + 2
+                    val listEnd = minOf(sp + listLen, nextExt)
+                    while (sp + 3 <= listEnd) {
+                        val nameType = buf[sp].toInt() and 0xFF
+                        val nameLen = ((buf[sp + 1].toInt() and 0xFF) shl 8) or (buf[sp + 2].toInt() and 0xFF)
+                        sp += 3
+                        if (sp + nameLen > listEnd) break
+                        if (nameType == 0 && nameLen > 0) {
+                            val relStart = sp - payloadStart
+                            return relStart until (relStart + nameLen)
+                        }
+                        sp += nameLen
+                    }
+                }
+                p = nextExt
+            }
+            return null
+        }
+
+        /**
+         * Computes 1 or 2 sorted split offsets inside a TLS ClientHello payload such that the
+         * SNI hostname is sliced right down the middle across distinct TLS Handshake records.
+         */
+        fun computeSurgicalSplitPoints(
+            buf: ByteArray,
+            payloadStart: Int,
+            recordLen: Int,
+            targetRecords: Int = 2,
+            random: Random = Random.Default
+        ): List<Int> {
+            val sniRange = findSniHostnameRange(buf, payloadStart, recordLen)
+            if (sniRange == null) {
+                val fallbackCut = (recordLen / 3).coerceIn(16, (recordLen - 8).coerceAtLeast(16))
+                return if (fallbackCut in 1 until recordLen) listOf(fallbackCut) else emptyList()
+            }
+            val start = sniRange.first
+            val end = sniRange.last + 1 // exclusive
+            val sniLen = end - start
+            if (sniLen < 2) {
+                return if (start in 1 until recordLen) listOf(start) else emptyList()
+            }
+            if (targetRecords >= 3 && sniLen >= 6) {
+                val third = (sniLen / 3).coerceAtLeast(2)
+                val c1 = (start + random.nextInt(1, third + 1)).coerceIn(start + 1, end - 2)
+                val c2 = (c1 + random.nextInt(2, maxOf(3, (end - c1) - 1))).coerceIn(c1 + 1, end - 1)
+                return listOf(c1, c2)
+            }
+            val lo = (start + maxOf(1, sniLen / 4)).coerceIn(start + 1, end - 1)
+            val hi = (end - maxOf(1, sniLen / 4)).coerceIn(lo, end - 1)
+            val cut = if (lo == hi) lo else random.nextInt(lo, hi + 1)
+            return listOf(cut)
+        }
     }
 }
 
@@ -195,6 +409,9 @@ class TlsFragmentEngineSocket(
     port: Int,
     fragmentConfig: TlsFragmentConfig,
     verifyHostname: Boolean = true,
+    surgicalSniSplit: Boolean = false,
+    surgicalRecordCount: Int = 2,
+    chromeTlsAlignment: Boolean = false,
     random: Random = Random.Default,
     sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) }
 ) : Socket(null as SocketImpl?) {
@@ -204,6 +421,8 @@ class TlsFragmentEngineSocket(
     private val fragOut: TlsFragmentOutputStream = TlsFragmentOutputStream(
         delegate = rawOut,
         config = fragmentConfig,
+        surgicalSniSplit = surgicalSniSplit,
+        surgicalRecordCount = surgicalRecordCount,
         random = random,
         sleepFn = sleepFn
     )
@@ -235,6 +454,9 @@ class TlsFragmentEngineSocket(
         val cleanSni = sniHost.trim().trimEnd('.')
         engine = sslContext.createSSLEngine(cleanSni.ifEmpty { null }, port).apply {
             useClientMode = true
+            if (chromeTlsAlignment) {
+                ChromeTlsProfile.applyTo(this)
+            }
             val params = sslParameters
             if (cleanSni.isNotEmpty() &&
                 AmirProtocol.parseIpv4Literal(cleanSni) == null &&
