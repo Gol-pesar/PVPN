@@ -60,6 +60,7 @@ import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.ui.VpnViewModel
 import com.example.ui.components.Amir2ProxyPickerDialog
+import com.example.ui.components.AntiDpiAutoDetectDialog
 import com.example.ui.components.CleanIpScannerDialog
 import com.example.ui.components.FloatingCapsuleDock
 import com.example.ui.components.PerAppProxyDialog
@@ -149,6 +150,7 @@ private fun PalangApp(
     val isFindingFastest by vm.isFindingFastest.collectAsState()
     val cleanIpScanState by vm.cleanIpScanState.collectAsState()
     val tlsFragmentScanState by vm.tlsFragmentScanState.collectAsState()
+    val autoDetectScanState by vm.autoDetectScanState.collectAsState()
     val geoLocation by vm.geoLocation.collectAsState()
     val isTestingGeo by vm.isTestingGeo.collectAsState()
     val geoError by vm.geoError.collectAsState()
@@ -191,6 +193,7 @@ private fun PalangApp(
     var showHomeAmir2Picker by remember { mutableStateOf(false) }
     var showCleanIpScanner by remember { mutableStateOf(false) }
     var showTlsFragmentScanner by remember { mutableStateOf(false) }
+    var showAutoDetectDialog by remember { mutableStateOf(false) }
     var showSettingsLogs by remember { mutableStateOf(false) }
     var pendingPortConflict by remember { mutableStateOf<PortConflictPrompt?>(null) }
 
@@ -513,6 +516,7 @@ private fun PalangApp(
                                     showSettingsLogs = false
                                     selectedTab = 3
                                 },
+                                onOpenAutoDetect = { showAutoDetectDialog = true },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
                                 onTestPing = { vm.testActiveProfileLatency() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
@@ -702,6 +706,7 @@ private fun PalangApp(
                             } else {
                                 SettingsScreen(
                                     isDark = isDark,
+                                    lang = settings.lang,
                                     strings = strings,
                                     vpnState = vpnState,
                                     tunnelMode = settings.tunnelMode,
@@ -714,6 +719,7 @@ private fun PalangApp(
                                     upstreamProxy = settings.upstreamProxy,
                                     tlsFragment = settings.tlsFragment,
                                     webCamouflage = settings.webCamouflage,
+                                    autoDetectScanState = autoDetectScanState,
                                     activeProfile = settings.activeProfile,
                                     perAppMode = settings.perAppMode,
                                     perAppCount = settings.perAppPackages.size,
@@ -834,6 +840,28 @@ private fun PalangApp(
                                         vm.setWebCamouflage(config) {
                                             uiScope.launch {
                                                 snackbar.showSnackbar(strings.settingsWebCamoSavedToast)
+                                            }
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onStartAutoDetect = {
+                                        vm.startAntiDpiAutoDetect(autoApply = true) { winner ->
+                                            uiScope.launch {
+                                                snackbar.showSnackbar(
+                                                    "${strings.autoDetectAppliedToast}: ${winner.displayLabel(settings.lang)} (${winner.latencyMs}ms)"
+                                                )
+                                            }
+                                            restartVpnIfActive(null)
+                                        }
+                                    },
+                                    onStopAutoDetect = { vm.stopAntiDpiAutoDetect() },
+                                    onApplyAutoDetectResult = { result ->
+                                        vm.stopAntiDpiAutoDetect()
+                                        vm.applyAutoDetectResult(result) {
+                                            uiScope.launch {
+                                                snackbar.showSnackbar(
+                                                    "${strings.autoDetectAppliedToast}: ${result.displayLabel(settings.lang)} (${result.latencyMs}ms)"
+                                                )
                                             }
                                             restartVpnIfActive(null)
                                         }
@@ -982,6 +1010,39 @@ private fun PalangApp(
                         }
                     },
                     onDismiss = { showTlsFragmentScanner = false }
+                )
+            }
+
+            if (showAutoDetectDialog) {
+                AntiDpiAutoDetectDialog(
+                    isDark = isDark,
+                    lang = settings.lang,
+                    strings = strings,
+                    scanState = autoDetectScanState,
+                    onStartScan = { autoApply ->
+                        vm.startAntiDpiAutoDetect(autoApply = autoApply) { winner ->
+                            uiScope.launch {
+                                snackbar.showSnackbar(
+                                    "${strings.autoDetectAppliedToast}: ${winner.displayLabel(settings.lang)} (${winner.latencyMs}ms)"
+                                )
+                            }
+                            restartVpnIfActive(null)
+                        }
+                    },
+                    onStopScan = { vm.stopAntiDpiAutoDetect() },
+                    onApplyResult = { result ->
+                        vm.stopAntiDpiAutoDetect()
+                        showAutoDetectDialog = false
+                        vm.applyAutoDetectResult(result) {
+                            uiScope.launch {
+                                snackbar.showSnackbar(
+                                    "${strings.autoDetectAppliedToast}: ${result.displayLabel(settings.lang)} (${result.latencyMs}ms)"
+                                )
+                            }
+                            restartVpnIfActive(null)
+                        }
+                    },
+                    onDismiss = { showAutoDetectDialog = false }
                 )
             }
 

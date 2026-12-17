@@ -92,8 +92,10 @@ class VpnPrefsRepo(private val context: Context) {
         val WEB_CAMO_RECYCLE_POOL = booleanPreferencesKey("web_camo_recycle_pool")
         val WEB_CAMO_COVER_PATH = stringPreferencesKey("web_camo_cover_path")
         val WEB_CAMO_SNI_SPLIT = booleanPreferencesKey("web_camo_sni_split")
-        val WEB_CAMO_SAME_SOCKET_WARMUP = booleanPreferencesKey("web_camo_same_socket_warmup")
-        val WEB_CAMO_ANTI_TLS_IN_TLS = booleanPreferencesKey("web_camo_anti_tls_in_tls")
+        val WEB_CAMO_HEDGED_RACE = booleanPreferencesKey("web_camo_hedged_race")
+        val WEB_CAMO_SUBNET_DIVERSITY = booleanPreferencesKey("web_camo_subnet_diversity")
+        val WEB_CAMO_IPV6_ESCAPE = booleanPreferencesKey("web_camo_ipv6_escape")
+        val WEB_CAMO_FORCE_SNI_SPLIT = booleanPreferencesKey("web_camo_force_sni_split")
         val WEB_CAMO_ADAPTIVE_QUARANTINE = booleanPreferencesKey("web_camo_adaptive_quarantine")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
@@ -410,8 +412,10 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_RECYCLE_POOL] = camo.recycleIdlePool
             prefs[Keys.WEB_CAMO_COVER_PATH] = camo.normalizedCoverPath()
             prefs[Keys.WEB_CAMO_SNI_SPLIT] = camo.sniSurgicalSplit
-            prefs[Keys.WEB_CAMO_SAME_SOCKET_WARMUP] = camo.sameSocketWarmup
-            prefs[Keys.WEB_CAMO_ANTI_TLS_IN_TLS] = camo.antiTlsInTlsChaff
+            prefs[Keys.WEB_CAMO_HEDGED_RACE] = camo.hedgedRace
+            prefs[Keys.WEB_CAMO_SUBNET_DIVERSITY] = camo.subnetDiversity
+            prefs[Keys.WEB_CAMO_IPV6_ESCAPE] = camo.ipv6Escape
+            prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] = camo.forceSniSplit
             prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = camo.adaptiveIpQuarantine
             prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
             prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
@@ -471,8 +475,10 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_RECYCLE_POOL] = config.recycleIdlePool
             prefs[Keys.WEB_CAMO_COVER_PATH] = config.normalizedCoverPath()
             prefs[Keys.WEB_CAMO_SNI_SPLIT] = config.sniSurgicalSplit
-            prefs[Keys.WEB_CAMO_SAME_SOCKET_WARMUP] = config.sameSocketWarmup
-            prefs[Keys.WEB_CAMO_ANTI_TLS_IN_TLS] = config.antiTlsInTlsChaff
+            prefs[Keys.WEB_CAMO_HEDGED_RACE] = config.hedgedRace
+            prefs[Keys.WEB_CAMO_SUBNET_DIVERSITY] = config.subnetDiversity
+            prefs[Keys.WEB_CAMO_IPV6_ESCAPE] = config.ipv6Escape
+            prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] = config.forceSniSplit
             prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = config.adaptiveIpQuarantine
         }
     }
@@ -645,15 +651,17 @@ class VpnPrefsRepo(private val context: Context) {
         ).normalized()
         val webCamoConfig = WebCamouflageConfig(
             enabled = prefs[Keys.WEB_CAMO_ENABLED] ?: false,
-            level = prefs[Keys.WEB_CAMO_LEVEL]?.let { WebCamouflageLevel.fromId(it) } ?: WebCamouflageLevel.WARFARE,
-            sendCoverTraffic = prefs[Keys.WEB_CAMO_COVER_TRAFFIC] ?: true,
+            level = prefs[Keys.WEB_CAMO_LEVEL]?.let { WebCamouflageLevel.fromId(it) } ?: WebCamouflageLevel.AUTO,
+            sendCoverTraffic = prefs[Keys.WEB_CAMO_COVER_TRAFFIC] ?: false,
             shapePackets = prefs[Keys.WEB_CAMO_SHAPE_PACKETS] ?: true,
             recycleIdlePool = prefs[Keys.WEB_CAMO_RECYCLE_POOL] ?: true,
             customCoverPath = prefs[Keys.WEB_CAMO_COVER_PATH].orEmpty(),
             sniSurgicalSplit = prefs[Keys.WEB_CAMO_SNI_SPLIT] ?: true,
-            sameSocketWarmup = prefs[Keys.WEB_CAMO_SAME_SOCKET_WARMUP] ?: true,
-            antiTlsInTlsChaff = prefs[Keys.WEB_CAMO_ANTI_TLS_IN_TLS] ?: true,
-            adaptiveIpQuarantine = prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] ?: true
+            hedgedRace = prefs[Keys.WEB_CAMO_HEDGED_RACE] ?: true,
+            subnetDiversity = prefs[Keys.WEB_CAMO_SUBNET_DIVERSITY] ?: true,
+            ipv6Escape = prefs[Keys.WEB_CAMO_IPV6_ESCAPE] ?: true,
+            adaptiveIpQuarantine = prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] ?: true,
+            forceSniSplit = prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] ?: false
         )
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
@@ -738,8 +746,10 @@ class VpnPrefsRepo(private val context: Context) {
                     put("recycleIdlePool", settings.webCamouflage.recycleIdlePool)
                     put("customCoverPath", settings.webCamouflage.normalizedCoverPath())
                     put("sniSurgicalSplit", settings.webCamouflage.sniSurgicalSplit)
-                    put("sameSocketWarmup", settings.webCamouflage.sameSocketWarmup)
-                    put("antiTlsInTlsChaff", settings.webCamouflage.antiTlsInTlsChaff)
+                    put("hedgedRace", settings.webCamouflage.hedgedRace)
+                    put("subnetDiversity", settings.webCamouflage.subnetDiversity)
+                    put("ipv6Escape", settings.webCamouflage.ipv6Escape)
+                    put("forceSniSplit", settings.webCamouflage.forceSniSplit)
                     put("adaptiveIpQuarantine", settings.webCamouflage.adaptiveIpQuarantine)
                 }
             )
@@ -805,15 +815,17 @@ class VpnPrefsRepo(private val context: Context) {
                 enabled = camoObj?.optBoolean("enabled", false) ?: false,
                 level = camoObj?.optString("level")?.takeIf { it.isNotBlank() }
                     ?.let { WebCamouflageLevel.fromId(it) }
-                    ?: WebCamouflageLevel.WARFARE,
-                sendCoverTraffic = camoObj?.optBoolean("sendCoverTraffic", true) ?: true,
+                    ?: WebCamouflageLevel.AUTO,
+                sendCoverTraffic = camoObj?.optBoolean("sendCoverTraffic", false) ?: false,
                 shapePackets = camoObj?.optBoolean("shapePackets", true) ?: true,
                 recycleIdlePool = camoObj?.optBoolean("recycleIdlePool", true) ?: true,
                 customCoverPath = camoObj?.optString("customCoverPath").orEmpty(),
                 sniSurgicalSplit = camoObj?.optBoolean("sniSurgicalSplit", true) ?: true,
-                sameSocketWarmup = camoObj?.optBoolean("sameSocketWarmup", true) ?: true,
-                antiTlsInTlsChaff = camoObj?.optBoolean("antiTlsInTlsChaff", true) ?: true,
-                adaptiveIpQuarantine = camoObj?.optBoolean("adaptiveIpQuarantine", true) ?: true
+                hedgedRace = camoObj?.optBoolean("hedgedRace", true) ?: true,
+                subnetDiversity = camoObj?.optBoolean("subnetDiversity", true) ?: true,
+                ipv6Escape = camoObj?.optBoolean("ipv6Escape", true) ?: true,
+                adaptiveIpQuarantine = camoObj?.optBoolean("adaptiveIpQuarantine", true) ?: true,
+                forceSniSplit = camoObj?.optBoolean("forceSniSplit", false) ?: false
             )
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)

@@ -1828,49 +1828,58 @@ class AmirEngineTest {
 
     @Test
     fun `webCamouflageConfig levels normalization and summary badges work correctly`() {
-        assertEquals(com.example.model.WebCamouflageLevel.BALANCED, com.example.model.WebCamouflageLevel.fromId(null))
-        assertEquals(com.example.model.WebCamouflageLevel.BALANCED, com.example.model.WebCamouflageLevel.fromId("unknown"))
+        assertEquals(com.example.model.WebCamouflageLevel.AUTO, com.example.model.WebCamouflageLevel.fromId(null))
+        assertEquals(com.example.model.WebCamouflageLevel.AUTO, com.example.model.WebCamouflageLevel.fromId("unknown"))
+        assertEquals(com.example.model.WebCamouflageLevel.AUTO, com.example.model.WebCamouflageLevel.fromId("auto"))
         assertEquals(com.example.model.WebCamouflageLevel.LIGHT, com.example.model.WebCamouflageLevel.fromId("light"))
+        assertEquals(com.example.model.WebCamouflageLevel.BALANCED, com.example.model.WebCamouflageLevel.fromId("balanced"))
         assertEquals(com.example.model.WebCamouflageLevel.STRICT, com.example.model.WebCamouflageLevel.fromId("STRICT"))
         assertEquals(com.example.model.WebCamouflageLevel.WARFARE, com.example.model.WebCamouflageLevel.fromId("warfare"))
 
         val defaultCfg = com.example.model.WebCamouflageConfig()
         assertFalse(defaultCfg.isActive)
-        assertEquals(com.example.model.WebCamouflageLevel.WARFARE, defaultCfg.level)
+        assertEquals(com.example.model.WebCamouflageLevel.AUTO, defaultCfg.level)
+        assertFalse(defaultCfg.sendCoverTraffic)
+        assertFalse(defaultCfg.forceSniSplit)
         assertEquals("", defaultCfg.normalizedCoverPath())
-        assertTrue(defaultCfg.summaryBadgeText().contains("WARFARE"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("SNI-Split"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("Anti-TLS2"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("IPv4-Guard"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("Cover"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("Shape"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("AUTO"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Race"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("IPv6"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("SNI-Auto"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Guard"))
 
-        val custom = com.example.model.WebCamouflageConfig(
+        val autoOn = defaultCfg.copy(enabled = true)
+        assertTrue(autoOn.isActive)
+        assertTrue(autoOn.effectiveAutoDetect)
+        assertTrue(autoOn.effectiveHedgedRace)
+        assertTrue(autoOn.effectiveSubnetDiversity)
+        assertTrue(autoOn.effectiveIpv6Escape)
+        assertTrue(autoOn.effectiveAutoSniSplit)
+        assertFalse(autoOn.effectiveForceSniSplit)
+        assertEquals(2, autoOn.raceConcurrency)
+
+        val strictCfg = com.example.model.WebCamouflageConfig(
             enabled = true,
             level = com.example.model.WebCamouflageLevel.STRICT,
-            sendCoverTraffic = true,
-            shapePackets = true,
-            recycleIdlePool = true,
             customCoverPath = "index.html"
         )
-        assertTrue(custom.isActive)
-        assertTrue(custom.effectiveSurgicalSni)
-        assertTrue(custom.effectiveSameSocketWarmup)
-        assertTrue(custom.effectiveAntiTlsInTls)
-        assertTrue(custom.effectiveAdaptiveQuarantine)
-        assertEquals("/index.html", custom.normalizedCoverPath())
-        assertEquals(13_000L, custom.maxPoolAgeMs)
-        assertEquals(3, custom.preferredPoolSize)
-        assertTrue(custom.summaryBadgeText().contains("Strict"))
-        assertTrue(custom.summaryBadgeText().contains("HTTP-Warmup"))
+        assertFalse(strictCfg.effectiveAutoDetect)
+        assertTrue(strictCfg.effectiveForceSniSplit)
+        assertTrue(strictCfg.effectiveAdaptiveQuarantine)
+        assertEquals("/index.html", strictCfg.normalizedCoverPath())
+        assertEquals(3, strictCfg.raceConcurrency)
+        assertEquals(35_000L, strictCfg.maxPoolAgeMs)
+        assertTrue(strictCfg.summaryBadgeText().contains("Strict"))
+        assertTrue(strictCfg.summaryBadgeText().contains("SNI-Force"))
 
-        val lightCfg = custom.copy(level = com.example.model.WebCamouflageLevel.LIGHT)
-        assertFalse(lightCfg.effectiveSameSocketWarmup)
-        assertEquals(28_000L, lightCfg.maxPoolAgeMs)
+        val lightCfg = strictCfg.copy(level = com.example.model.WebCamouflageLevel.LIGHT)
+        assertFalse(lightCfg.effectiveSubnetDiversity)
+        assertFalse(lightCfg.effectiveForceSniSplit)
+        assertEquals(50_000L, lightCfg.maxPoolAgeMs)
     }
 
     @Test
-    fun `webCamouflageEngine formats Chrome WS upgrade headers packet shaping and cover HTTP requests`() {
+    fun `webCamouflageEngine formats Chrome WS upgrade headers zero-sleep framing and cover HTTP requests`() {
         val offCfg = com.example.model.WebCamouflageConfig(enabled = false)
         val plainReq = com.example.vpn.WebCamouflageEngine.buildWsUpgradeRequest(
             pathAndQuery = "/ws",
@@ -1907,7 +1916,7 @@ class AmirEngineTest {
         // Must NOT request permessage-deflate since DirectAmirSession parses raw RFC 6455 frames
         assertFalse(chromeReq.contains("permessage-deflate"))
 
-        // Packet shaping keeps sizes within level bounds and never exceeds remaining bytes
+        // Zero-sleep randomized large burst framing stays in high-throughput 12-56 KB range
         val rng = kotlin.random.Random(42)
         repeat(30) {
             val sz = com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(65_536, onCfg, rng)
@@ -1916,23 +1925,11 @@ class AmirEngineTest {
         assertEquals(777, com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(777, onCfg, rng))
         assertEquals(AmirProtocol.CHUNK_SIZE, com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(200_000, offCfg, rng))
 
-        // Multimodal shaping in WARFARE spans small/medium/burst modes cleanly
-        val warfareCfg = com.example.model.WebCamouflageConfig(
-            enabled = true,
-            level = com.example.model.WebCamouflageLevel.WARFARE
-        )
-        val warfareSizes = (0 until 80).map {
-            com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(65_536, warfareCfg, rng)
-        }
-        assertTrue("Warfare must emit small interactive chunks", warfareSizes.any { it <= 1_420 })
-        assertTrue("Warfare must emit medium JS/CSS chunks", warfareSizes.any { it in 2_400..7_900 })
-        assertTrue("Warfare must emit media burst chunks", warfareSizes.any { it >= 9_200 })
-
-        // Inter-frame pacing: 0ms for Light or chunk 0, bounded for Balanced/Strict/Warfare
-        assertEquals(0L, com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(0, onCfg, rng))
-        assertEquals(0L, com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(5, onCfg.copy(level = com.example.model.WebCamouflageLevel.LIGHT), rng))
-        val strictPace = com.example.vpn.WebCamouflageEngine.pickInterFramePacingMs(1, onCfg.copy(level = com.example.model.WebCamouflageLevel.STRICT), rng)
-        assertTrue("Strict pacing $strictPace out of range", strictPace in 1L..4L)
+        // RFC 6455 masked control frame helper produces valid FIN + MASKED frame
+        val pingFrame = com.example.vpn.WebCamouflageEngine.buildMaskedControlFrame(0x9, 4, rng)
+        assertEquals(0x89, pingFrame[0].toInt() and 0xFF)
+        assertEquals(0x84, pingFrame[1].toInt() and 0xFF)
+        assertEquals(2 + 4 + 4, pingFrame.size)
 
         // Cover HTTP request headers for document vs. subresource
         val docHttp = com.example.vpn.WebCamouflageEngine.buildBrowserCoverHttpRequest(
@@ -2031,36 +2028,33 @@ class AmirEngineTest {
         val hostname = "my-worker.example.workers.dev"
         val hostBytes = hostname.toByteArray(Charsets.US_ASCII)
 
-        // Build a valid TLS 1.2/1.3 ClientHello record containing the SNI extension (0x0000)
         val sniExtBody = java.io.ByteArrayOutputStream().apply {
             val listLen = 3 + hostBytes.size
             write((listLen ushr 8) and 0xFF); write(listLen and 0xFF)
-            write(0x00) // host_name
+            write(0x00)
             write((hostBytes.size ushr 8) and 0xFF); write(hostBytes.size and 0xFF)
             write(hostBytes)
         }.toByteArray()
 
         val extensions = java.io.ByteArrayOutputStream().apply {
-            // dummy extension first (0x0017 extended_master_secret, len 0)
             write(0x00); write(0x17); write(0x00); write(0x00)
-            // SNI extension (0x0000)
             write(0x00); write(0x00)
             write((sniExtBody.size ushr 8) and 0xFF); write(sniExtBody.size and 0xFF)
             write(sniExtBody)
         }.toByteArray()
 
         val clientHelloBody = java.io.ByteArrayOutputStream().apply {
-            write(0x03); write(0x03) // client_version TLS 1.2
-            write(ByteArray(32) { it.toByte() }) // random
-            write(0x00) // session_id_len = 0
-            write(0x00); write(0x04); write(0x13); write(0x01); write(0x13); write(0x02) // 2 cipher suites
-            write(0x01); write(0x00) // compression methods: null
+            write(0x03); write(0x03)
+            write(ByteArray(32) { it.toByte() })
+            write(0x00)
+            write(0x00); write(0x04); write(0x13); write(0x01); write(0x13); write(0x02)
+            write(0x01); write(0x00)
             write((extensions.size ushr 8) and 0xFF); write(extensions.size and 0xFF)
             write(extensions)
         }.toByteArray()
 
         val handshakePayload = java.io.ByteArrayOutputStream().apply {
-            write(0x01) // ClientHello
+            write(0x01)
             write((clientHelloBody.size ushr 16) and 0xFF)
             write((clientHelloBody.size ushr 8) and 0xFF)
             write(clientHelloBody.size and 0xFF)
@@ -2073,7 +2067,6 @@ class AmirEngineTest {
             write(handshakePayload)
         }.toByteArray()
 
-        // 1. Verify exact SNI hostname range detection
         val sniRange = com.example.vpn.TlsFragmentOutputStream.findSniHostnameRange(
             buf = tlsRecord,
             payloadStart = 5,
@@ -2083,7 +2076,6 @@ class AmirEngineTest {
         val extracted = String(handshakePayload, sniRange!!.first, sniRange.last - sniRange.first + 1, Charsets.US_ASCII)
         assertEquals(hostname, extracted)
 
-        // 2. Verify surgical 3-record split emits 3 valid 0x16 0x03 TLS records with NO unbroken SNI in any single record
         val wireOut = java.io.ByteArrayOutputStream()
         val sleeps = mutableListOf<Long>()
         val fragOut = com.example.vpn.TlsFragmentOutputStream(
@@ -2121,7 +2113,6 @@ class AmirEngineTest {
         }.toByteArray()
         assertArrayEquals("Reassembled handshake payload must match original byte-for-byte", handshakePayload, reassembled)
 
-        // 3. Verify ChromeTlsProfile strips legacy RSA/CBC/3DES suites & preserves Chrome order
         val supported = arrayOf(
             "TLS_RSA_WITH_AES_128_CBC_SHA",
             "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
@@ -2147,122 +2138,93 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `stealth init bundle wraps AMIR init with RFC 6455 control chaff and splinters inner TLS ClientHello`() {
-        val initPayload = AmirProtocol.buildInitFrame("test-uuid-123", "example.com", 443).payload
-        val warfareCfg = com.example.model.WebCamouflageConfig(
-            enabled = true,
-            level = com.example.model.WebCamouflageLevel.WARFARE,
-            antiTlsInTlsChaff = true
-        )
-        val bundle = com.example.vpn.WebCamouflageEngine.buildStealthInitBundle(
-            initPayload = initPayload,
-            camouflage = warfareCfg,
-            rng = kotlin.random.Random(99)
-        )
-        assertEquals("Warfare init bundle should emit 3 RFC 6455 control decoys (PONG + PING + PONG)", 3, bundle.decoyFrameCount)
-
-        // Parse every RFC 6455 frame out of bundle.wireBytes
-        val parsedOpcodes = mutableListOf<Int>()
-        var recoveredBinary: ByteArray? = null
-        val bytes = bundle.wireBytes
-        var p = 0
-        while (p < bytes.size) {
-            val b0 = bytes[p++].toInt() and 0xFF
-            val b1 = bytes[p++].toInt() and 0xFF
-            assertTrue("FIN bit must be set", (b0 and 0x80) != 0)
-            assertTrue("Client frames must be masked per RFC 6455", (b1 and 0x80) != 0)
-            val opcode = b0 and 0x0F
-            var len = b1 and 0x7F
-            if (len == 126) {
-                len = ((bytes[p++].toInt() and 0xFF) shl 8) or (bytes[p++].toInt() and 0xFF)
-            }
-            val mask = bytes.copyOfRange(p, p + 4)
-            p += 4
-            val unmasked = ByteArray(len) { idx ->
-                (bytes[p + idx].toInt() xor mask[idx and 3].toInt()).toByte()
-            }
-            p += len
-            parsedOpcodes.add(opcode)
-            if (opcode == 0x2) recoveredBinary = unmasked
-        }
-        assertEquals(listOf(0xA, 0x9, 0x2, 0xA), parsedOpcodes)
-        assertArrayEquals("Unmasked binary frame must equal exact AMIR init payload", initPayload, recoveredBinary)
-
-        // Inner TLS-in-TLS ClientHello detection & 3-way splintering
-        val fakeInnerClientHello = ByteArray(517).apply {
-            this[0] = 0x16; this[1] = 0x03; this[2] = 0x01
-        }
-        assertTrue(com.example.vpn.WebCamouflageEngine.isInnerTlsClientHello(fakeInnerClientHello, 0, fakeInnerClientHello.size))
-        assertFalse(com.example.vpn.WebCamouflageEngine.isInnerTlsClientHello("GET / HTTP/1.1\r\n".toByteArray(), 0, 16))
-
-        val splits = com.example.vpn.WebCamouflageEngine.planInnerClientHelloSplits(517, warfareCfg, kotlin.random.Random(11))
-        assertEquals("Warfare must splinter 517B inner ClientHello into 3 irregular chunks", 3, splits.size)
-        assertEquals(517, splits.sum())
-        assertTrue(splits.all { it >= 28 })
-    }
-
-    @Test
-    fun `antiDpiFlowGuard quarantines mid-stream blackholed IPv4 endpoints and caches warmup capability`() {
+    fun `antiDpiFlowGuard tracks slash24 subnets throttled throughput diverse race prefixes and SNI split cache`() {
         com.example.vpn.AntiDpiFlowGuard.resetForTest()
-        val ipBad = "104.16.132.229"
+        assertEquals("104.16.132", com.example.vpn.AntiDpiFlowGuard.subnetKey("104.16.132.229"))
+        assertEquals("2606:4700:3030", com.example.vpn.AntiDpiFlowGuard.subnetKey("2606:4700:3030::6815:1001"))
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isIpv6Literal("2606:4700:3030::6815:1001"))
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isIpv6Literal("104.16.132.229"))
+
+        val ipBad1 = "104.16.132.229"
+        val ipBadSibling = "104.16.132.55" // same /24 subnet!
         val ipGood = "172.67.70.244"
         val now = 1_000_000L
 
-        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now))
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad1, now))
         com.example.vpn.AntiDpiFlowGuard.recordSuccess(ipGood, 45L)
-        com.example.vpn.AntiDpiFlowGuard.recordSuccess(ipBad, 40L)
+        com.example.vpn.AntiDpiFlowGuard.recordSuccess(ipBad1, 40L)
 
-        // First premature mid-stream blackhole drop records a warning without immediate quarantine
+        // First premature drop warns; second drop quarantines the ENTIRE /24 subnet for 30s
         assertFalse(
             com.example.vpn.AntiDpiFlowGuard.recordMidStreamDrop(
-                ip = ipBad,
+                ip = ipBad1,
                 sessionAgeMs = 4_500L,
                 bytesTransferred = 18_000L,
                 adaptiveGuard = true,
                 nowMs = now
             )
         )
-        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now))
-
-        // Second premature drop triggers exponential quarantine (25s)
         assertTrue(
             com.example.vpn.AntiDpiFlowGuard.recordMidStreamDrop(
-                ip = ipBad,
+                ip = ipBad1,
                 sessionAgeMs = 5_200L,
                 bytesTransferred = 24_000L,
                 adaptiveGuard = true,
                 nowMs = now
             )
         )
-        assertTrue(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now + 10_000L))
-        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad, now + 26_000L))
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad1, now + 10_000L))
+        assertTrue(
+            "Sibling IP in the same /24 must also be quarantined",
+            com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBadSibling, now + 10_000L)
+        )
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad1, now + 31_000L))
 
-        // Healthy IP must always rank ahead of quarantined IP
+        // Real-throughput throttling detector: 3 slow samples (<30 KB/s over >=4s) quarantine the /24 subnet
+        val ipSlow = "162.159.135.42"
+        repeat(2) {
+            com.example.vpn.AntiDpiFlowGuard.recordThroughputSample(ipSlow, bytesTransferred = 25_000L, durationMs = 4_500L, adaptiveGuard = true, nowMs = now)
+        }
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipSlow, now + 1_000L))
+        com.example.vpn.AntiDpiFlowGuard.recordThroughputSample(ipSlow, bytesTransferred = 20_000L, durationMs = 4_500L, adaptiveGuard = true, nowMs = now)
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipSlow, now + 5_000L))
+
+        // Healthy /24 ranks ahead of quarantined /24
         val ordered = com.example.vpn.AntiDpiFlowGuard.orderEndpoints(
-            cleanIps = listOf(ipBad, ipGood),
+            cleanIps = listOf(ipBad1, ipGood),
             adaptiveGuard = true,
             spreadLoad = false,
             nowMs = now + 1_000L
         )
-        assertEquals(listOf(ipGood, ipBad), ordered)
+        assertEquals(listOf(ipGood, ipBad1), ordered)
 
-        // Warmup capability cache respects TTL
-        val hostKey = "worker.example.workers.dev:443"
-        assertTrue(com.example.vpn.AntiDpiFlowGuard.isSameSocketWarmupAllowed(hostKey, now))
-        com.example.vpn.AntiDpiFlowGuard.markSameSocketWarmupResult(hostKey, supported = false, nowMs = now)
-        assertFalse(com.example.vpn.AntiDpiFlowGuard.isSameSocketWarmupAllowed(hostKey, now + 60_000L))
-        assertTrue(com.example.vpn.AntiDpiFlowGuard.isSameSocketWarmupAllowed(hostKey, now + 6 * 60_000L))
+        // Diverse race builder picks distinct /24 prefixes (never two IPs from the same /24)
+        val raceList = com.example.vpn.AntiDpiFlowGuard.buildDiverseRaceCandidates(
+            userCleanIps = listOf("104.16.132.10", "104.16.132.20", "104.16.132.30"),
+            includeDiverseCfPool = true,
+            includeIpv6 = false,
+            adaptiveGuard = true,
+            maxCount = 3,
+            nowMs = now + 40_000L
+        )
+        assertEquals(3, raceList.size)
+        val distinctSubnets = raceList.map { com.example.vpn.AntiDpiFlowGuard.subnetKey(it) }.toSet()
+        assertEquals("Every racer must come from a distinct /24 subnet", 3, distinctSubnets.size)
+
+        // Auto-sensing SNI split cache respects 15-minute TTL
+        val sniHost = "my.worker.dev"
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isSniSplitRequired(sniHost, now))
+        com.example.vpn.AntiDpiFlowGuard.markSniSplitRequired(sniHost, required = true, nowMs = now)
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isSniSplitRequired(sniHost, now + 60_000L))
+        assertFalse(com.example.vpn.AntiDpiFlowGuard.isSniSplitRequired(sniHost, now + 16 * 60_000L))
 
         com.example.vpn.AntiDpiFlowGuard.resetForTest()
     }
 
     @Test
-    fun `warfare end-to-end loopback same-socket HTTP warmup upgrades to WS with stealth chaff and valid AMIR ACK`() {
+    fun `baseline OFF mode and Phantom Race loopback complete clean AMIR handshake and data echo`() {
         com.example.vpn.AntiDpiFlowGuard.resetForTest()
-        val secret = "warfare-e2e-uuid-987654"
-        val acceptedSockets = java.util.concurrent.atomic.AtomicInteger(0)
-        val sawWarmupGet = java.util.concurrent.atomic.AtomicBoolean(false)
-        val sawWsUpgrade = java.util.concurrent.atomic.AtomicBoolean(false)
+        val secret = "phantom-e2e-uuid-987654"
         val receivedClientOpcodes = java.util.Collections.synchronizedList(mutableListOf<Int>())
         val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
 
@@ -2319,9 +2281,7 @@ class AmirEngineTest {
             val b1 = readByte()
             val opcode = b0 and 0x0F
             var len = b1 and 0x7F
-            if (len == 126) {
-                len = (readByte() shl 8) or readByte()
-            }
+            if (len == 126) len = (readByte() shl 8) or readByte()
             val masked = (b1 and 0x80) != 0
             val mask = if (masked) ByteArray(4) { readByte().toByte() } else null
             val payload = ByteArray(len)
@@ -2350,77 +2310,45 @@ class AmirEngineTest {
             out.flush()
         }
 
-        java.net.ServerSocket(0, 2, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
             val serverThread = Thread {
                 try {
-                    srv.accept().use { sock ->
-                        acceptedSockets.incrementAndGet()
-                        sock.soTimeout = 5_000
-                        val inp = java.io.BufferedInputStream(sock.getInputStream())
-                        val out = sock.getOutputStream()
+                    // Handle 2 consecutive client connections: (1) Baseline OFF, (2) Phantom ON
+                    repeat(2) {
+                        srv.accept().use { sock ->
+                            sock.soTimeout = 5_000
+                            val inp = java.io.BufferedInputStream(sock.getInputStream())
+                            val out = sock.getOutputStream()
 
-                        // 1. First HTTP request on socket: Same-Socket Keep-Alive Webpage Warmup
-                        val (warmupLine, warmupHdrs) = readHttpHeaders(inp)
-                        assertTrue("Expected warmup GET /home, got $warmupLine", warmupLine.startsWith("GET /home HTTP/1.1"))
-                        assertEquals("keep-alive", warmupHdrs["connection"]?.lowercase())
-                        sawWarmupGet.set(true)
-                        val html = "<html><body>Normal Website</body></html>"
-                        val warmupResp = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${html.length}\r\nConnection: keep-alive\r\n\r\n$html"
-                        out.write(warmupResp.toByteArray(Charsets.US_ASCII))
-                        out.flush()
+                            val (wsLine, wsHdrs) = readHttpHeaders(inp)
+                            assertTrue("Expected direct WS upgrade GET /ws, got $wsLine", wsLine.startsWith("GET /ws"))
+                            val wsKey = wsHdrs["sec-websocket-key"] ?: error("Missing Sec-WebSocket-Key")
+                            val accept = b64NoWrap(
+                                java.security.MessageDigest.getInstance("SHA-1")
+                                    .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
+                            )
+                            val subproto = wsHdrs["sec-websocket-protocol"] ?: "chat.v2"
+                            val upgradeResp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: $subproto\r\n\r\n"
+                            out.write(upgradeResp.toByteArray(Charsets.US_ASCII))
+                            out.flush()
 
-                        // 2. Second HTTP request on the EXACT SAME TCP socket: WebSocket Upgrade
-                        val (wsLine, wsHdrs) = readHttpHeaders(inp)
-                        assertTrue("Expected WS upgrade GET /ws, got $wsLine", wsLine.startsWith("GET /ws"))
-                        assertEquals("websocket", wsHdrs["upgrade"]?.lowercase())
-                        val wsKey = wsHdrs["sec-websocket-key"] ?: error("Missing Sec-WebSocket-Key")
-                        val accept = b64NoWrap(
-                            java.security.MessageDigest.getInstance("SHA-1")
-                                .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
-                        )
-                        val subproto = wsHdrs["sec-websocket-protocol"] ?: "chat.v2"
-                        sawWsUpgrade.set(true)
-                        val upgradeResp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: $subproto\r\n\r\n"
-                        out.write(upgradeResp.toByteArray(Charsets.US_ASCII))
-                        out.flush()
+                            // First frame MUST be clean Binary AMIR Init (0x2) with zero pre-Init decoy noise
+                            val (initOp, initPayload) = readWsFrame(inp)
+                            receivedClientOpcodes.add(initOp)
+                            assertEquals("First WS frame must be clean Binary AMIR Init", 0x2, initOp)
+                            val nonce = initPayload.copyOfRange(0, AmirProtocol.NONCE_SIZE)
+                            val key = AmirProtocol.deriveKey(secret, nonce)
+                            val ackPlain = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8))
+                                .copyOfRange(0, AmirProtocol.ACK_TAG_SIZE)
+                            writeServerWsFrame(out, 0x2, AmirProtocol.xorCopy(ackPlain, 0, ackPlain.size, key))
 
-                        // 3. Receive Warfare stealth init bundle: PONG + PING (echo PONG!) + Binary AMIR Init + trailing PONG
-                        var sessionKey: ByteArray? = null
-                        while (sessionKey == null) {
-                            val (op, payload) = readWsFrame(inp)
-                            receivedClientOpcodes.add(op)
-                            when (op) {
-                                0x9 -> writeServerWsFrame(out, 0xA, payload) // Cloudflare Edge echoes PING -> PONG!
-                                0xA -> { /* Unsolicited PONG ignored by server per RFC 6455 §5.5.3 */ }
-                                0x2 -> {
-                                    // Derive AMIR session key from nonce (first 16 bytes of Init frame)
-                                    val nonce = payload.copyOfRange(0, AmirProtocol.NONCE_SIZE)
-                                    val key = AmirProtocol.deriveKey(secret, nonce)
-                                    sessionKey = key
-                                    val ackPlain = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8))
-                                        .copyOfRange(0, AmirProtocol.ACK_TAG_SIZE)
-                                    val ackEnc = AmirProtocol.xorCopy(ackPlain, 0, ackPlain.size, key)
-                                    writeServerWsFrame(out, 0x2, ackEnc)
-                                }
-                            }
+                            // Read client encrypted payload (proving flush works when OFF & ON!) and echo back
+                            val (dataOp, dataEnc) = readWsFrame(inp)
+                            assertEquals(0x2, dataOp)
+                            val dataPlain = AmirProtocol.xorCopy(dataEnc, 0, dataEnc.size, key)
+                            val replyPlain = ("ECHO:" + dataPlain.toString(Charsets.US_ASCII)).toByteArray(Charsets.US_ASCII)
+                            writeServerWsFrame(out, 0x2, AmirProtocol.xorCopy(replyPlain, 0, replyPlain.size, key))
                         }
-
-                        // 4. Read trailing PONG + splintered inner TLS ClientHello chunks and echo decrypted payload back
-                        val key = sessionKey!!
-                        val reassembledClientHello = java.io.ByteArrayOutputStream()
-                        var binaryChunks = 0
-                        while (reassembledClientHello.size() < 240) {
-                            val (op, payload) = readWsFrame(inp)
-                            receivedClientOpcodes.add(op)
-                            if (op == 0x2) {
-                                binaryChunks++
-                                reassembledClientHello.write(AmirProtocol.xorCopy(payload, 0, payload.size, key))
-                            }
-                        }
-                        assertTrue("Inner TLS ClientHello must be splintered into >=2 frames, got $binaryChunks", binaryChunks >= 2)
-                        val echoPlain = "WARFARE-OK".toByteArray(Charsets.US_ASCII)
-                        val echoEnc = AmirProtocol.xorCopy(echoPlain, 0, echoPlain.size, key)
-                        writeServerWsFrame(out, 0x2, echoEnc)
                     }
                 } catch (t: Throwable) {
                     serverErr.set(t)
@@ -2428,7 +2356,7 @@ class AmirEngineTest {
             }.apply { start() }
 
             val profile = VpnProfile(
-                name = "Warfare Loopback E2E",
+                name = "Loopback E2E",
                 uuid = secret,
                 workerHost = "127.0.0.1",
                 workerUrl = "ws://127.0.0.1:${srv.localPort}/ws",
@@ -2436,47 +2364,111 @@ class AmirEngineTest {
                 useCleanIp = false,
                 protocol = com.example.model.AmirProtocolType.AMIR
             )
-            val warfareCamo = com.example.model.WebCamouflageConfig(
-                enabled = true,
-                level = com.example.model.WebCamouflageLevel.WARFARE,
-                customCoverPath = "/home",
-                sendCoverTraffic = false
-            )
-            val dialer = com.example.vpn.DirectAmirDialer(
-                socketProtector = null,
-                webCamouflage = warfareCamo
-            )
 
-            val session = dialer.openTunnel(
-                profile = profile,
-                targetHost = "example.com",
-                targetPort = 443,
-                countAsActiveTunnel = false,
-                usePool = false
+            // 1. Baseline OFF mode: pure direct connection with guaranteed flush
+            val offDialer = com.example.vpn.DirectAmirDialer(
+                socketProtector = null,
+                webCamouflage = com.example.model.WebCamouflageConfig(enabled = false)
             )
+            val offSession = offDialer.openTunnel(profile, "example.com", 443, countAsActiveTunnel = false, usePool = false)
             try {
-                // Send a 240-byte inner TLS ClientHello and verify DirectAmirSession splinters it & receives echo
-                val innerClientHello = ByteArray(240) { (it and 0xFF).toByte() }.apply {
-                    this[0] = 0x16; this[1] = 0x03; this[2] = 0x03
-                }
-                session.sendPlaintext(innerClientHello, 0, innerClientHello.size)
-                val reply = session.readPlaintext()
-                assertEquals("WARFARE-OK", reply?.toString(Charsets.US_ASCII))
+                val msg = "BASELINE-OFF".toByteArray(Charsets.US_ASCII)
+                offSession.sendPlaintext(msg, 0, msg.size)
+                assertEquals("ECHO:BASELINE-OFF", offSession.readPlaintext()?.toString(Charsets.US_ASCII))
             } finally {
-                session.close()
+                offSession.close()
+            }
+
+            // 2. Phantom ON mode: Chrome WS headers + zero-sleep framing + clean AMIR handshake
+            val phantomDialer = com.example.vpn.DirectAmirDialer(
+                socketProtector = null,
+                webCamouflage = com.example.model.WebCamouflageConfig(
+                    enabled = true,
+                    level = com.example.model.WebCamouflageLevel.BALANCED,
+                    hedgedRace = true,
+                    subnetDiversity = false,
+                    ipv6Escape = false,
+                    sendCoverTraffic = false
+                )
+            )
+            val phantomSession = phantomDialer.openTunnel(profile, "example.com", 443, countAsActiveTunnel = false, usePool = false)
+            try {
+                val msg = "PHANTOM-ON".toByteArray(Charsets.US_ASCII)
+                phantomSession.sendPlaintext(msg, 0, msg.size)
+                assertEquals("ECHO:PHANTOM-ON", phantomSession.readPlaintext()?.toString(Charsets.US_ASCII))
+            } finally {
+                phantomSession.close()
             }
 
             serverThread.join(5_000)
             assertEquals("Loopback server error", null, serverErr.get())
-            assertEquals("Entire warmup + WS upgrade + tunnel must happen on ONE single TCP socket", 1, acceptedSockets.get())
-            assertTrue("Must have executed Same-Socket HTTP Warmup GET first", sawWarmupGet.get())
-            assertTrue("Must have upgraded the same socket to WebSocket", sawWsUpgrade.get())
-            assertTrue("Must have sent RFC 6455 unsolicited PONG chaff (0xA)", receivedClientOpcodes.contains(0xA))
-            assertTrue("Must have sent RFC 6455 bidirectional PING decoy (0x9)", receivedClientOpcodes.contains(0x9))
+            assertEquals(listOf(0x2, 0x2), receivedClientOpcodes)
         }
         com.example.vpn.AntiDpiFlowGuard.resetForTest()
     }
 
+    @Test
+    fun `antiDpiAutoDetector benchmarks all 5 modes prefers native fast path within 45ms and caches winner`() {
+        com.example.vpn.AntiDpiAutoDetector.clearCache()
+        val profile = VpnProfile(
+            id = "auto-test-profile",
+            name = "Auto Test",
+            uuid = "test-uuid",
+            workerHost = "worker.example.workers.dev",
+            workerUrl = "wss://worker.example.workers.dev/",
+            cleanIp = "104.16.132.229",
+            useCleanIp = true
+        )
+
+        // Scenario A: sni_split is 95ms, phantom_race (native BoringSSL) is 120ms (<=45ms delta) -> phantom_race wins!
+        val progressStates = mutableListOf<com.example.model.AutoDetectScanState>()
+        val winnerA = com.example.vpn.AntiDpiAutoDetector.detectBestStrategy(
+            profile = profile,
+            onProgress = { progressStates.add(it) },
+            customProbeFn = { spec ->
+                when (spec.id) {
+                    "sni_split" -> Result.success(com.example.model.PingResult(95L, true, "104.16.132.229"))
+                    "phantom_race" -> Result.success(com.example.model.PingResult(120L, true, "172.67.70.244"))
+                    "direct_native" -> Result.success(com.example.model.PingResult(175L, true, "104.16.132.229"))
+                    "tls_hello_frag" -> Result.success(com.example.model.PingResult(190L, true, "104.16.132.229"))
+                    else -> Result.failure(java.io.IOException("Timeout"))
+                }
+            }
+        )
+        assertTrue("Winner must be found", winnerA != null)
+        assertEquals("Native fast path within 45ms should win for higher throughput", "phantom_race", winnerA!!.id)
+        assertEquals(120L, winnerA.latencyMs)
+        assertEquals(5, progressStates.last().results.size)
+        assertFalse(progressStates.last().isScanning)
+
+        // Cached winner must be retrievable for instant reconnect
+        val cached = com.example.vpn.AntiDpiAutoDetector.getCachedWinner(profile.id)
+        assertEquals("phantom_race", cached?.id)
+
+        // Scenario B: Direct & Phantom Race are blocked (SNI DPI reset), SNI Split & TLS Frag work -> sni_split wins!
+        com.example.vpn.AntiDpiAutoDetector.invalidateWinner(profile.id)
+        assertEquals(null, com.example.vpn.AntiDpiAutoDetector.getCachedWinner(profile.id))
+
+        val winnerB = com.example.vpn.AntiDpiAutoDetector.detectBestStrategy(
+            profile = profile,
+            customProbeFn = { spec ->
+                when (spec.id) {
+                    "direct_native", "phantom_race" -> Result.failure(java.io.IOException("Connection reset by peer"))
+                    "sni_split" -> Result.success(com.example.model.PingResult(142L, true, "104.16.132.229"))
+                    "tls_hello_frag" -> Result.success(com.example.model.PingResult(215L, true, "104.16.132.229"))
+                    else -> Result.failure(java.io.IOException("Timeout"))
+                }
+            }
+        )
+        assertTrue("Fallback winner must be found when native modes fail", winnerB != null)
+        assertEquals("sni_split", winnerB!!.id)
+        assertTrue(winnerB.webCamouflage.effectiveForceSniSplit)
+        assertFalse(winnerB.tlsFragment.enabled)
+
+        com.example.vpn.AntiDpiAutoDetector.clearCache()
+    }
+
 }
+
 
 

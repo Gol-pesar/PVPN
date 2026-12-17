@@ -172,7 +172,7 @@ class TlsFragmentOutputStream(
 
             cursor = segEnd
             if (cursor < recordLen) {
-                val jitterMs = random.nextInt(3, 13).toLong()
+                val jitterMs = random.nextInt(1, 4).toLong()
                 sleepFn(jitterMs)
             }
         }
@@ -439,10 +439,10 @@ class TlsFragmentEngineSocket(
     private var netInBuf: ByteBuffer
     private var netOutBuf: ByteBuffer
     private var appInBuf: ByteBuffer
-    private val readScratch = ByteArray(16_384)
+    private val readScratch = ByteArray(65_536)
 
     // Plaintext staging buffer for InputStream.read()
-    private var decrypted = ByteArray(16_384)
+    private var decrypted = ByteArray(65_536)
     private var decryptedPos = 0
     private var decryptedLimit = 0
 
@@ -472,8 +472,8 @@ class TlsFragmentEngineSocket(
             }
             sslParameters = params
         }
-        val packetSize = maxOf(engine.session.packetBufferSize, 16_640)
-        val appSize = maxOf(engine.session.applicationBufferSize, 16_384)
+        val packetSize = maxOf(engine.session.packetBufferSize, 32_768)
+        val appSize = maxOf(engine.session.applicationBufferSize, 32_768)
         netInBuf = ByteBuffer.allocate(packetSize * 2)
         netOutBuf = ByteBuffer.allocate(packetSize)
         appInBuf = ByteBuffer.allocate(appSize)

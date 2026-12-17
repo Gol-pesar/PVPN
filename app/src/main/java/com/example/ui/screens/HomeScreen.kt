@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Language
@@ -43,10 +44,13 @@ import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -127,6 +131,7 @@ fun HomeScreen(
     onOpenTlsFragmentScanner: () -> Unit,
     onToggleWebCamouflage: (Boolean) -> Unit,
     onOpenWebCamouflageSettings: () -> Unit,
+    onOpenAutoDetect: () -> Unit,
     onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
     onTestGeoLocation: () -> Unit,
@@ -249,10 +254,10 @@ fun HomeScreen(
                         }
                         if (webCamouflage.isActive) {
                             PalangStatusPill(
-                                text = if (webCamouflage.level == WebCamouflageLevel.WARFARE) {
-                                    strings.webCamoHomeWarfarePill
-                                } else {
-                                    strings.webCamoHomeActivePill
+                                text = when (webCamouflage.level) {
+                                    WebCamouflageLevel.AUTO -> strings.webCamoHomeAutoPill
+                                    WebCamouflageLevel.WARFARE -> strings.webCamoHomeWarfarePill
+                                    else -> strings.webCamoHomeActivePill
                                 },
                                 accent = connectedAccent,
                                 isDark = isDark,
@@ -653,7 +658,7 @@ fun HomeScreen(
                 }
             }
 
-            // 4c. Anti-DPI Warfare & Web Browsing Simulation Card
+            // 4c. Phantom Anti-DPI & Real-Ping Auto-Detect Card
             PalangPanel(
                 isDark = isDark,
                 accentBorder = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f) else null,
@@ -666,10 +671,10 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         PalangIconBadge(
-                            icon = if (webCamouflage.enabled && webCamouflage.level == WebCamouflageLevel.WARFARE) {
-                                Icons.Filled.LocalFireDepartment
-                            } else {
-                                Icons.Filled.Shield
+                            icon = when {
+                                webCamouflage.enabled && webCamouflage.level == WebCamouflageLevel.AUTO -> Icons.Filled.AutoAwesome
+                                webCamouflage.enabled && webCamouflage.level == WebCamouflageLevel.WARFARE -> Icons.Filled.LocalFireDepartment
+                                else -> Icons.Filled.Shield
                             },
                             tint = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             isDark = isDark,
@@ -698,6 +703,16 @@ fun HomeScreen(
                                         color = MaterialTheme.colorScheme.secondary
                                     )
                                 }
+                                val detected = stats.antiDpi.detectedModeLabel
+                                if (detected.isNotBlank()) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Text(
+                                            text = "Active: $detected",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                            color = connectedAccent
+                                        )
+                                    }
+                                }
                             } else {
                                 Text(
                                     text = strings.webCamoHomeOffHint,
@@ -717,7 +732,7 @@ fun HomeScreen(
                         )
                     }
 
-                    // Live Anti-DPI Countermeasures Telemetry Strip when active & connected
+                    // Live Phantom Engine Telemetry Strip when active & connected
                     if (webCamouflage.enabled && isConnected && stats.antiDpi.totalActions > 0L) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -743,26 +758,34 @@ fun HomeScreen(
                                         verticalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         val d = stats.antiDpi
-                                        if (d.sniSplits > 0L) {
+                                        if (d.hedgedWins > 0L) {
                                             PalangStatusPill(
-                                                text = "SNI Split ${d.sniSplits}",
+                                                text = "Race Wins ${d.hedgedWins}",
                                                 accent = connectedAccent,
                                                 isDark = isDark,
                                                 mono = true
                                             )
                                         }
-                                        if (d.sameSocketWarmups > 0L) {
+                                        if (d.ipv6Escapes > 0L) {
                                             PalangStatusPill(
-                                                text = "HTTP Warmup ${d.sameSocketWarmups}",
+                                                text = "IPv6 ${d.ipv6Escapes}",
                                                 accent = MaterialTheme.colorScheme.secondary,
                                                 isDark = isDark,
                                                 mono = true
                                             )
                                         }
-                                        if (d.stealthDecoyFrames > 0L) {
+                                        if (d.sniSplits > 0L) {
                                             PalangStatusPill(
-                                                text = "Decoys ${d.stealthDecoyFrames}",
+                                                text = "SNI Split ${d.sniSplits}",
                                                 accent = MaterialTheme.colorScheme.secondary,
+                                                isDark = isDark,
+                                                mono = true
+                                            )
+                                        }
+                                        if (d.quarantinedIps > 0L) {
+                                            PalangStatusPill(
+                                                text = "/24 Guard ${d.quarantinedIps}",
+                                                accent = errorAccent,
                                                 isDark = isDark,
                                                 mono = true
                                             )
@@ -775,40 +798,65 @@ fun HomeScreen(
                                                 mono = true
                                             )
                                         }
-                                        if (d.quarantinedIps > 0L) {
-                                            PalangStatusPill(
-                                                text = "Quarantined ${d.quarantinedIps}",
-                                                accent = errorAccent,
-                                                isDark = isDark,
-                                                mono = true
-                                            )
-                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    FilledTonalButton(
-                        onClick = onOpenWebCamouflageSettings,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("home_web_camo_settings_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = strings.webCamoHomeConfigureAction,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = strings.webCamoHomeConfigureAction,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Button(
+                            onClick = onOpenAutoDetect,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_auto_detect_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = strings.autoDetectAction,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = strings.autoDetectAction,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenWebCamouflageSettings,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("home_web_camo_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = strings.webCamoHomeConfigureAction,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = strings.webCamoHomeConfigureAction,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }

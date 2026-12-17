@@ -33,19 +33,22 @@ object VpnStateStore {
     private val prevTx = AtomicLong(0L)
     private val activeTunnels = AtomicInteger(0)
     private val totalTunnels = AtomicLong(0L)
+    private val hedgedWins = AtomicLong(0L)
     private val sniSplits = AtomicLong(0L)
-    private val sameSocketWarmups = AtomicLong(0L)
-    private val stealthDecoyFrames = AtomicLong(0L)
+    private val ipv6Escapes = AtomicLong(0L)
     private val quarantinedIps = AtomicLong(0L)
     private val coverSessions = AtomicLong(0L)
+    @Volatile
+    private var detectedModeLabel: String = ""
     private val logSeq = AtomicLong(1L)
 
     private fun currentAntiDpiSnapshot(): AntiDpiStats = AntiDpiStats(
+        hedgedWins = hedgedWins.get(),
         sniSplits = sniSplits.get(),
-        sameSocketWarmups = sameSocketWarmups.get(),
-        stealthDecoyFrames = stealthDecoyFrames.get(),
+        ipv6Escapes = ipv6Escapes.get(),
         quarantinedIps = quarantinedIps.get(),
-        coverSessions = coverSessions.get()
+        coverSessions = coverSessions.get(),
+        detectedModeLabel = detectedModeLabel
     )
 
     fun setState(newState: VpnState) {
@@ -70,9 +73,9 @@ object VpnStateStore {
         prevTx.set(0L)
         activeTunnels.set(0)
         totalTunnels.set(0L)
+        hedgedWins.set(0L)
         sniSplits.set(0L)
-        sameSocketWarmups.set(0L)
-        stealthDecoyFrames.set(0L)
+        ipv6Escapes.set(0L)
         quarantinedIps.set(0L)
         coverSessions.set(0L)
         _stats.update {
@@ -84,21 +87,26 @@ object VpnStateStore {
                 activeTunnels = 0,
                 totalTunnels = 0L,
                 connectedSinceMs = System.currentTimeMillis(),
-                antiDpi = AntiDpiStats()
+                antiDpi = currentAntiDpiSnapshot()
             )
         }
+    }
+
+    fun setDetectedModeLabel(label: String) {
+        detectedModeLabel = label
+        _stats.update { it.copy(antiDpi = currentAntiDpiSnapshot()) }
+    }
+
+    fun recordHedgedWin() {
+        hedgedWins.incrementAndGet()
     }
 
     fun recordSniSplit() {
         sniSplits.incrementAndGet()
     }
 
-    fun recordSameSocketWarmup() {
-        sameSocketWarmups.incrementAndGet()
-    }
-
-    fun recordStealthDecoy(count: Long = 1L) {
-        if (count > 0L) stealthDecoyFrames.addAndGet(count)
+    fun recordIpv6Escape() {
+        ipv6Escapes.incrementAndGet()
     }
 
     fun recordIpQuarantine() {

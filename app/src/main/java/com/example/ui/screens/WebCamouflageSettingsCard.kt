@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,22 +20,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Http
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,32 +67,50 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.model.AppLang
+import com.example.model.AutoDetectProbeResult
+import com.example.model.AutoDetectScanState
 import com.example.model.WebCamouflageConfig
 import com.example.model.WebCamouflageLevel
+import com.example.ui.components.AutoDetectResultRow
 import com.example.ui.components.PalangHairlineDivider
 import com.example.ui.components.PalangIconBadge
 import com.example.ui.components.PalangPanel
 import com.example.ui.components.PalangToggleRow
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
+import com.example.ui.theme.StatusConnectedDark
+import com.example.ui.theme.StatusConnectedLight
+import com.example.ui.theme.StatusErrorDark
+import com.example.ui.theme.StatusErrorLight
 
 @Composable
 internal fun WebCamouflageSettingsCard(
     isDark: Boolean,
+    lang: AppLang,
     strings: AppStrings,
     webCamouflage: WebCamouflageConfig,
+    autoDetectScanState: AutoDetectScanState,
     onToggleEnabled: (Boolean) -> Unit,
-    onSave: (WebCamouflageConfig) -> Unit
+    onSave: (WebCamouflageConfig) -> Unit,
+    onStartAutoDetect: () -> Unit,
+    onStopAutoDetect: () -> Unit,
+    onApplyAutoDetectResult: (AutoDetectProbeResult) -> Unit
 ) {
     var draftLevel by remember(webCamouflage.level) { mutableStateOf(webCamouflage.level) }
+    var draftHedgedRace by remember(webCamouflage.hedgedRace) { mutableStateOf(webCamouflage.hedgedRace) }
+    var draftSubnetDiv by remember(webCamouflage.subnetDiversity) { mutableStateOf(webCamouflage.subnetDiversity) }
+    var draftIpv6Escape by remember(webCamouflage.ipv6Escape) { mutableStateOf(webCamouflage.ipv6Escape) }
     var draftSniSplit by remember(webCamouflage.sniSurgicalSplit) { mutableStateOf(webCamouflage.sniSurgicalSplit) }
-    var draftWarmup by remember(webCamouflage.sameSocketWarmup) { mutableStateOf(webCamouflage.sameSocketWarmup) }
-    var draftAntiTls2 by remember(webCamouflage.antiTlsInTlsChaff) { mutableStateOf(webCamouflage.antiTlsInTlsChaff) }
+    var draftForceSni by remember(webCamouflage.forceSniSplit) { mutableStateOf(webCamouflage.forceSniSplit) }
     var draftQuarantine by remember(webCamouflage.adaptiveIpQuarantine) { mutableStateOf(webCamouflage.adaptiveIpQuarantine) }
     var draftCoverTraffic by remember(webCamouflage.sendCoverTraffic) { mutableStateOf(webCamouflage.sendCoverTraffic) }
     var draftShapePackets by remember(webCamouflage.shapePackets) { mutableStateOf(webCamouflage.shapePackets) }
     var draftRecyclePool by remember(webCamouflage.recycleIdlePool) { mutableStateOf(webCamouflage.recycleIdlePool) }
     var draftCoverPath by remember(webCamouflage.customCoverPath) { mutableStateOf(webCamouflage.customCoverPath) }
+
+    val okAccent = if (isDark) StatusConnectedDark else StatusConnectedLight
+    val errAccent = if (isDark) StatusErrorDark else StatusErrorLight
 
     val previewConfig = WebCamouflageConfig(
         enabled = webCamouflage.enabled,
@@ -94,9 +120,11 @@ internal fun WebCamouflageSettingsCard(
         recycleIdlePool = draftRecyclePool,
         customCoverPath = draftCoverPath,
         sniSurgicalSplit = draftSniSplit,
-        sameSocketWarmup = draftWarmup,
-        antiTlsInTlsChaff = draftAntiTls2,
-        adaptiveIpQuarantine = draftQuarantine
+        hedgedRace = draftHedgedRace,
+        subnetDiversity = draftSubnetDiv,
+        ipv6Escape = draftIpv6Escape,
+        adaptiveIpQuarantine = draftQuarantine,
+        forceSniSplit = draftForceSni
     )
 
     PalangPanel(
@@ -118,10 +146,10 @@ internal fun WebCamouflageSettingsCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     PalangIconBadge(
-                        icon = if (draftLevel == WebCamouflageLevel.WARFARE && webCamouflage.enabled) {
-                            Icons.Filled.LocalFireDepartment
-                        } else {
-                            Icons.Filled.Shield
+                        icon = when {
+                            webCamouflage.enabled && draftLevel == WebCamouflageLevel.AUTO -> Icons.Filled.AutoAwesome
+                            webCamouflage.enabled && draftLevel == WebCamouflageLevel.WARFARE -> Icons.Filled.LocalFireDepartment
+                            else -> Icons.Filled.Shield
                         },
                         tint = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                         isDark = isDark,
@@ -183,6 +211,114 @@ internal fun WebCamouflageSettingsCard(
                 }
             }
 
+            // Always-available 1-Tap Real-Ping Auto-Detect Runner inside Settings
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.56f else 0.72f),
+                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = strings.autoDetectTitle,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = strings.autoDetectTitle,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    if (autoDetectScanState.isScanning) {
+                        OutlinedButton(
+                            onClick = onStopAutoDetect,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_auto_detect_stop")
+                        ) {
+                            Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${strings.autoDetectStopAction} (${autoDetectScanState.completed}/${autoDetectScanState.total})",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = {
+                                if (autoDetectScanState.total > 0) {
+                                    (autoDetectScanState.completed.toFloat() / autoDetectScanState.total.toFloat()).coerceIn(0f, 1f)
+                                } else 0f
+                            },
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(5.dp)
+                        )
+                    } else {
+                        FilledTonalButton(
+                            onClick = onStartAutoDetect,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_auto_detect_start")
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = strings.autoDetectStartAction,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (autoDetectScanState.results.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            autoDetectScanState.results.forEach { probe ->
+                                val isWinner = autoDetectScanState.winner?.id == probe.id && probe.isReachable
+                                AutoDetectResultRow(
+                                    probe = probe,
+                                    isWinner = isWinner,
+                                    isDark = isDark,
+                                    lang = lang,
+                                    strings = strings,
+                                    okAccent = okAccent,
+                                    errAccent = errAccent,
+                                    onApply = { onApplyAutoDetectResult(probe) }
+                                )
+                            }
+                        }
+                    } else if (autoDetectScanState.statusNote == "no_profile") {
+                        Text(
+                            text = strings.autoDetectNoProfile,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = errAccent
+                        )
+                    } else if (autoDetectScanState.statusNote == "none_reachable") {
+                        Text(
+                            text = strings.autoDetectNoneReachable,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = errAccent
+                        )
+                    }
+                }
+            }
+
             AnimatedVisibility(
                 visible = webCamouflage.enabled,
                 enter = fadeIn() + expandVertically(),
@@ -201,8 +337,17 @@ internal fun WebCamouflageSettingsCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // 2x2 Tactile Preset Grid (generous room, zero truncation)
+                    // Highlighted full-width AUTO chip + 2x2 manual preset grid
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        WarfareLevelChip(
+                            label = strings.settingsWebCamoLevelAuto,
+                            icon = Icons.Filled.AutoAwesome,
+                            selected = draftLevel == WebCamouflageLevel.AUTO,
+                            isDark = isDark,
+                            testTag = "web_camo_level_auto",
+                            onClick = { draftLevel = WebCamouflageLevel.AUTO },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -254,6 +399,45 @@ internal fun WebCamouflageSettingsCard(
                     PalangHairlineDivider(isDark = isDark)
 
                     PalangToggleRow(
+                        icon = Icons.Filled.AltRoute,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoHedgedRaceTitle,
+                        subtitle = strings.settingsWebCamoHedgedRaceSubtitle,
+                        checked = draftHedgedRace,
+                        isDark = isDark,
+                        onCheckedChange = { draftHedgedRace = it },
+                        switchTestTag = "web_camo_hedged_race_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.Hub,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoSubnetDivTitle,
+                        subtitle = strings.settingsWebCamoSubnetDivSubtitle,
+                        checked = draftSubnetDiv,
+                        isDark = isDark,
+                        onCheckedChange = { draftSubnetDiv = it },
+                        switchTestTag = "web_camo_subnet_div_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.Public,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoIpv6EscapeTitle,
+                        subtitle = strings.settingsWebCamoIpv6EscapeSubtitle,
+                        checked = draftIpv6Escape,
+                        isDark = isDark,
+                        onCheckedChange = { draftIpv6Escape = it },
+                        switchTestTag = "web_camo_ipv6_escape_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
                         icon = Icons.Filled.ContentCut,
                         iconTint = MaterialTheme.colorScheme.secondary,
                         title = strings.settingsWebCamoSniSplitTitle,
@@ -264,31 +448,20 @@ internal fun WebCamouflageSettingsCard(
                         switchTestTag = "web_camo_sni_split_switch"
                     )
 
-                    PalangHairlineDivider(isDark = isDark)
+                    if (draftSniSplit) {
+                        PalangHairlineDivider(isDark = isDark)
 
-                    PalangToggleRow(
-                        icon = Icons.Filled.SwapHoriz,
-                        iconTint = MaterialTheme.colorScheme.secondary,
-                        title = strings.settingsWebCamoWarmupTitle,
-                        subtitle = strings.settingsWebCamoWarmupSubtitle,
-                        checked = draftWarmup,
-                        isDark = isDark,
-                        onCheckedChange = { draftWarmup = it },
-                        switchTestTag = "web_camo_warmup_switch"
-                    )
-
-                    PalangHairlineDivider(isDark = isDark)
-
-                    PalangToggleRow(
-                        icon = Icons.Filled.Security,
-                        iconTint = MaterialTheme.colorScheme.secondary,
-                        title = strings.settingsWebCamoAntiTlsInTlsTitle,
-                        subtitle = strings.settingsWebCamoAntiTlsInTlsSubtitle,
-                        checked = draftAntiTls2,
-                        isDark = isDark,
-                        onCheckedChange = { draftAntiTls2 = it },
-                        switchTestTag = "web_camo_anti_tls2_switch"
-                    )
+                        PalangToggleRow(
+                            icon = Icons.Filled.Security,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = strings.settingsWebCamoForceSniTitle,
+                            subtitle = strings.settingsWebCamoForceSniSubtitle,
+                            checked = draftForceSni,
+                            isDark = isDark,
+                            onCheckedChange = { draftForceSni = it },
+                            switchTestTag = "web_camo_force_sni_switch"
+                        )
+                    }
 
                     PalangHairlineDivider(isDark = isDark)
 
@@ -319,19 +492,6 @@ internal fun WebCamouflageSettingsCard(
                     PalangHairlineDivider(isDark = isDark)
 
                     PalangToggleRow(
-                        icon = Icons.Filled.Http,
-                        iconTint = MaterialTheme.colorScheme.secondary,
-                        title = strings.settingsWebCamoCoverTrafficTitle,
-                        subtitle = strings.settingsWebCamoCoverTrafficSubtitle,
-                        checked = draftCoverTraffic,
-                        isDark = isDark,
-                        onCheckedChange = { draftCoverTraffic = it },
-                        switchTestTag = "web_camo_cover_traffic_switch"
-                    )
-
-                    PalangHairlineDivider(isDark = isDark)
-
-                    PalangToggleRow(
                         icon = Icons.Filled.Autorenew,
                         iconTint = MaterialTheme.colorScheme.secondary,
                         title = strings.settingsWebCamoPoolRecycleTitle,
@@ -342,25 +502,40 @@ internal fun WebCamouflageSettingsCard(
                         switchTestTag = "web_camo_pool_recycle_switch"
                     )
 
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = draftCoverPath,
-                            onValueChange = { raw ->
-                                draftCoverPath = raw.replace("\n", "").replace("\r", "").take(96)
-                            },
-                            label = { Text(strings.settingsWebCamoCoverPathLabel) },
-                            placeholder = { Text(strings.settingsWebCamoCoverPathHint) },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Done
-                            ),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("web_camo_cover_path_input")
-                        )
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.Http,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoCoverTrafficTitle,
+                        subtitle = strings.settingsWebCamoCoverTrafficSubtitle,
+                        checked = draftCoverTraffic,
+                        isDark = isDark,
+                        onCheckedChange = { draftCoverTraffic = it },
+                        switchTestTag = "web_camo_cover_traffic_switch"
+                    )
+
+                    if (draftCoverTraffic) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            OutlinedTextField(
+                                value = draftCoverPath,
+                                onValueChange = { raw ->
+                                    draftCoverPath = raw.replace("\n", "").replace("\r", "").take(96)
+                                },
+                                label = { Text(strings.settingsWebCamoCoverPathLabel) },
+                                placeholder = { Text(strings.settingsWebCamoCoverPathHint) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Uri,
+                                    imeAction = ImeAction.Done
+                                ),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("web_camo_cover_path_input")
+                            )
+                        }
                     }
 
                     Row(
@@ -371,9 +546,11 @@ internal fun WebCamouflageSettingsCard(
                             onClick = {
                                 val def = WebCamouflageConfig(enabled = true)
                                 draftLevel = def.level
+                                draftHedgedRace = def.hedgedRace
+                                draftSubnetDiv = def.subnetDiversity
+                                draftIpv6Escape = def.ipv6Escape
                                 draftSniSplit = def.sniSurgicalSplit
-                                draftWarmup = def.sameSocketWarmup
-                                draftAntiTls2 = def.antiTlsInTlsChaff
+                                draftForceSni = def.forceSniSplit
                                 draftQuarantine = def.adaptiveIpQuarantine
                                 draftCoverTraffic = def.sendCoverTraffic
                                 draftShapePackets = def.shapePackets
@@ -409,9 +586,11 @@ internal fun WebCamouflageSettingsCard(
                                         recycleIdlePool = draftRecyclePool,
                                         customCoverPath = draftCoverPath.trim(),
                                         sniSurgicalSplit = draftSniSplit,
-                                        sameSocketWarmup = draftWarmup,
-                                        antiTlsInTlsChaff = draftAntiTls2,
-                                        adaptiveIpQuarantine = draftQuarantine
+                                        hedgedRace = draftHedgedRace,
+                                        subnetDiversity = draftSubnetDiv,
+                                        ipv6Escape = draftIpv6Escape,
+                                        adaptiveIpQuarantine = draftQuarantine,
+                                        forceSniSplit = draftForceSni
                                     )
                                 )
                             },

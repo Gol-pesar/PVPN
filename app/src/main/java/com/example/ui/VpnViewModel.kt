@@ -16,6 +16,8 @@ import com.example.model.AmirConfigCodec
 import com.example.model.AppColorTheme
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
+import com.example.model.AutoDetectProbeResult
+import com.example.model.AutoDetectScanState
 import com.example.model.CleanIpScanState
 import com.example.model.ConfigLatencyState
 import com.example.model.GeoCacheState
@@ -35,6 +37,7 @@ import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.model.WebCamouflageConfig
 import com.example.util.UpdateChecker
+import com.example.vpn.AntiDpiAutoDetector
 import com.example.vpn.CleanIpScanner
 import com.example.vpn.CloudflareDeployer
 import com.example.vpn.DeployPreset
@@ -135,6 +138,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _tlsFragmentScanState = MutableStateFlow(TlsFragmentScanState())
     val tlsFragmentScanState: StateFlow<TlsFragmentScanState> = _tlsFragmentScanState.asStateFlow()
     private var tlsFragmentScanJob: Job? = null
+
+    private val _autoDetectScanState = MutableStateFlow(AutoDetectScanState())
+    val autoDetectScanState: StateFlow<AutoDetectScanState> = _autoDetectScanState.asStateFlow()
+    private var autoDetectJob: Job? = null
 
     private val _geoLocation = MutableStateFlow<GeoLocationInfo?>(null)
     val geoLocation: StateFlow<GeoLocationInfo?> = _geoLocation.asStateFlow()
@@ -523,12 +530,13 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setWebCamouflage(config: WebCamouflageConfig, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
+            AntiDpiAutoDetector.clearCache()
             repo.setWebCamouflage(config)
             VpnStateStore.log(
                 LogLevel.INFO,
                 "WEBSIM",
-                if (config.enabled) "Web Browsing Simulation enabled: ${config.summaryBadgeText()}"
-                else "Web Browsing Simulation disabled"
+                if (config.enabled) "Phantom Anti-DPI enabled: ${config.summaryBadgeText()}"
+                else "Phantom Anti-DPI disabled"
             )
             onSaved()
         }
@@ -540,7 +548,93 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             VpnStateStore.log(
                 LogLevel.INFO,
                 "WEBSIM",
-                if (enabled) "Web Browsing Simulation enabled" else "Web Browsing Simulation disabled"
+                if (enabled) "Phantom Anti-DPI enabled" else "Phantom Anti-DPI disabled"
+            )
+            onSaved()
+        }
+    }
+
+    fun startAntiDpiAutoDetect(
+        autoApply: Boolean = true,
+        onApplied: (AutoDetectProbeResult) -> Unit = {}
+    ) {
+        if (_autoDetectScanState.value.isScanning) return
+        val activeProfile = settings.value.activeProfile
+        if (activeProfile == null) {
+            _autoDetectScanState.value = AutoDetectScanState(
+                isScanning = false,
+                statusNote = "no_profile"
+            )
+            return
+        }
+        val upstream = settings.value.upstreamProxy
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        autoDetectJob?.cancel()
+        autoDetectJob = viewModelScope.launch {
+            try {
+                val winner = withContext(Dispatchers.IO) {
+                    AntiDpiAutoDetector.detectBestStrategy(
+                        profile = activeProfile,
+                        upstreamProxy = upstream,
+                        isCancelled = { cancelled.get() },
+                        onProgress = { progressState ->
+                            _autoDetectScanState.value = progressState
+                        }
+                    )
+                }
+                if (autoApply && winner != null && !cancelled.get()) {
+                    repo.setWebCamouflage(winner.webCamouflage)
+                    repo.setTlsFragment(winner.tlsFragment)
+                    AntiDpiAutoDetector.cacheWinner(activeProfile.id, winner)
+                    VpnStateStore.setDetectedModeLabel("${winner.labelEn} (${winner.latencyMs ?: 0}ms)")
+                    _autoDetectScanState.update {
+                        it.copy(
+                            isScanning = false,
+                            winner = winner,
+                            statusNote = "auto_applied"
+                        )
+                    }
+                    onApplied(winner)
+                } else if (winner == null) {
+                    _autoDetectScanState.update {
+                        it.copy(
+                            isScanning = false,
+                            statusNote = "none_reachable"
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                cancelled.set(true)
+                _autoDetectScanState.update { it.copy(isScanning = false) }
+            } catch (e: Exception) {
+                _autoDetectScanState.update {
+                    it.copy(isScanning = false, statusNote = e.message ?: "error")
+                }
+            }
+        }
+    }
+
+    fun stopAntiDpiAutoDetect() {
+        autoDetectJob?.cancel()
+        autoDetectJob = null
+        _autoDetectScanState.update { it.copy(isScanning = false) }
+    }
+
+    fun applyAutoDetectResult(
+        result: AutoDetectProbeResult,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repo.setWebCamouflage(result.webCamouflage)
+            repo.setTlsFragment(result.tlsFragment)
+            settings.value.activeProfile?.id?.let { pid ->
+                AntiDpiAutoDetector.cacheWinner(pid, result)
+            }
+            VpnStateStore.setDetectedModeLabel("${result.labelEn} (${result.latencyMs ?: 0}ms)")
+            VpnStateStore.log(
+                LogLevel.SUCCESS,
+                "AUTO",
+                "Applied Auto-Detect strategy: ${result.labelEn} (${result.latencyMs ?: 0}ms)"
             )
             onSaved()
         }

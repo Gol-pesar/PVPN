@@ -58,6 +58,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.model.AppLang
+import com.example.model.AutoDetectProbeResult
+import com.example.model.AutoDetectScanState
 import com.example.model.PerAppMode
 import com.example.model.TlsFragmentConfig
 import com.example.model.TunnelMode
@@ -81,6 +84,7 @@ import java.net.NetworkInterface
 @Composable
 fun SettingsScreen(
     isDark: Boolean,
+    lang: AppLang,
     strings: AppStrings,
     vpnState: VpnState,
     tunnelMode: TunnelMode,
@@ -93,6 +97,7 @@ fun SettingsScreen(
     upstreamProxy: UpstreamProxyConfig,
     tlsFragment: TlsFragmentConfig,
     webCamouflage: WebCamouflageConfig,
+    autoDetectScanState: AutoDetectScanState,
     activeProfile: VpnProfile?,
     perAppMode: PerAppMode,
     perAppCount: Int,
@@ -115,6 +120,9 @@ fun SettingsScreen(
     onOpenTlsFragmentScanner: () -> Unit,
     onToggleWebCamouflage: (Boolean) -> Unit,
     onSaveWebCamouflage: (WebCamouflageConfig) -> Unit,
+    onStartAutoDetect: () -> Unit,
+    onStopAutoDetect: () -> Unit,
+    onApplyAutoDetectResult: (AutoDetectProbeResult) -> Unit,
     onOpenPerAppDialog: () -> Unit,
     onOpenLogs: () -> Unit,
     onExportBackup: () -> Unit,
@@ -395,10 +403,15 @@ fun SettingsScreen(
             item {
                 WebCamouflageSettingsCard(
                     isDark = isDark,
+                    lang = lang,
                     strings = strings,
                     webCamouflage = webCamouflage,
+                    autoDetectScanState = autoDetectScanState,
                     onToggleEnabled = onToggleWebCamouflage,
-                    onSave = onSaveWebCamouflage
+                    onSave = onSaveWebCamouflage,
+                    onStartAutoDetect = onStartAutoDetect,
+                    onStopAutoDetect = onStopAutoDetect,
+                    onApplyAutoDetectResult = onApplyAutoDetectResult
                 )
             }
 
