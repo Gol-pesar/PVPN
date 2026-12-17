@@ -16,19 +16,25 @@ import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 import java.util.concurrent.atomic.AtomicBoolean
 import com.example.data.VpnStateStore
+import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import kotlin.random.Random
 
 /**
  * Aligns Android BoringSSL / JSSE TLS protocol and cipher suite lists to Chrome Mobile (Android)
- * to eliminate legacy Java/Android RSA/CBC/3DES cipher suites that stand out in JA3/JA4 fingerprints.
+ * and Speedtest.net's exact unthrottled Cloudflare wire fingerprint:
+ *   - Protocol: `TLSv1.3` (falls back gracefully to TLSv1.2 on Android API 24-28)
+ *   - Primary Cipher: `TLS_AES_128_GCM_SHA256`
+ *   - Case-Mutated SNI (e.g. `Www.speedtest.net` / `WoRkErS.dEv`) to bypass exact-case DPI matchers
  */
 object ChromeTlsProfile {
     private val PREFERRED_PROTOCOLS = listOf("TLSv1.3", "TLSv1.2")
+    private val SPEEDTEST_TLS13_PROTOCOLS = listOf("TLSv1.3")
 
     // Exact Chrome 132-135 Android cipher suite priority order (TLS 1.3 + modern AEAD TLS 1.2)
     private val CHROME_CIPHER_SUITES = listOf(
@@ -43,26 +49,101 @@ object ChromeTlsProfile {
         "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
     )
 
-    fun selectProtocols(supported: Array<String>): Array<String> {
+    // Speedtest TLSv1.3 wire profile: pins TLS_AES_128_GCM_SHA256 first (identical to captured trace)
+    private val SPEEDTEST_TLS13_CIPHERS = listOf(
+        "TLS_AES_128_GCM_SHA256",
+        "TLS_AES_256_GCM_SHA384",
+        "TLS_CHACHA20_POLY1305_SHA256"
+    )
+
+    fun selectProtocols(
+        supported: Array<String>,
+        strictTls13Speedtest: Boolean = false
+    ): Array<String> {
         val supSet = supported.toHashSet()
+        if (strictTls13Speedtest && "TLSv1.3" in supSet) {
+            return SPEEDTEST_TLS13_PROTOCOLS.toTypedArray()
+        }
         val picked = PREFERRED_PROTOCOLS.filter { it in supSet }
         return if (picked.isNotEmpty()) picked.toTypedArray() else supported
     }
 
-    fun selectCipherSuites(supported: Array<String>): Array<String> {
+    fun selectCipherSuites(
+        supported: Array<String>,
+        strictTls13Speedtest: Boolean = false
+    ): Array<String> {
         val supSet = supported.toHashSet()
+        if (strictTls13Speedtest) {
+            val tls13Picked = SPEEDTEST_TLS13_CIPHERS.filter { it in supSet }
+            if (tls13Picked.isNotEmpty()) {
+                // Keep TLS 1.3 suites strictly first (TLS_AES_128_GCM_SHA256 at index 0),
+                // appending modern ECDHE fallbacks only if the peer/platform lacks TLSv1.3.
+                val extra = CHROME_CIPHER_SUITES.filter { it in supSet && it !in tls13Picked }
+                return (tls13Picked + extra).toTypedArray()
+            }
+        }
         val picked = CHROME_CIPHER_SUITES.filter { it in supSet }
         return if (picked.isNotEmpty()) picked.toTypedArray() else supported
     }
 
-    fun applyTo(engine: SSLEngine) {
-        runCatching { engine.enabledProtocols = selectProtocols(engine.supportedProtocols) }
-        runCatching { engine.enabledCipherSuites = selectCipherSuites(engine.supportedCipherSuites) }
+    /**
+     * Randomizes ASCII letter casing of a DNS hostname (e.g., `Www.speedtest.net`,
+     * `mYwOrKeR.sUb.WoRkErS.dEv`). RFC 6066 / Cloudflare routes SNI case-insensitively,
+     * while literal case-sensitive DPI substring filters (e.g. matching `.workers.dev`) miss it.
+     */
+    fun mutateSniCase(host: String, random: Random = Random.Default): String {
+        val clean = host.trim().trimEnd('.')
+        if (clean.isEmpty() ||
+            AmirProtocol.parseIpv4Literal(clean) != null ||
+            AmirProtocol.parseIpv6Literal(clean) != null
+        ) {
+            return clean
+        }
+        val chars = clean.toCharArray()
+        val letterIndices = ArrayList<Int>(chars.size)
+        for (i in chars.indices) {
+            val c = chars[i]
+            if (c in 'a'..'z' || c in 'A'..'Z') {
+                letterIndices.add(i)
+                chars[i] = if (random.nextBoolean()) c.uppercaseChar() else c.lowercaseChar()
+            }
+        }
+        if (letterIndices.size >= 2) {
+            // Always guarantee at least 1 uppercase and 1 lowercase letter AND that the output
+            // differs from the original all-lowercase string (like `Www.speedtest.net`).
+            val firstIdx = letterIndices.first()
+            chars[firstIdx] = chars[firstIdx].uppercaseChar()
+            val lastIdx = letterIndices.last()
+            chars[lastIdx] = chars[lastIdx].lowercaseChar()
+            val candidate = String(chars)
+            if (candidate == clean) {
+                val midIdx = letterIndices[letterIndices.size / 2]
+                chars[midIdx] = if (chars[midIdx].isLowerCase()) {
+                    chars[midIdx].uppercaseChar()
+                } else {
+                    chars[midIdx].lowercaseChar()
+                }
+            }
+        }
+        return String(chars)
     }
 
-    fun applyTo(socket: SSLSocket) {
-        runCatching { socket.enabledProtocols = selectProtocols(socket.supportedProtocols) }
-        runCatching { socket.enabledCipherSuites = selectCipherSuites(socket.supportedCipherSuites) }
+    fun applyTo(engine: SSLEngine, strictTls13Speedtest: Boolean = false) {
+        runCatching {
+            engine.enabledProtocols = selectProtocols(engine.supportedProtocols, strictTls13Speedtest)
+        }
+        runCatching {
+            engine.enabledCipherSuites = selectCipherSuites(engine.supportedCipherSuites, strictTls13Speedtest)
+        }
+    }
+
+    fun applyTo(socket: SSLSocket, strictTls13Speedtest: Boolean = false) {
+        runCatching {
+            socket.enabledProtocols = selectProtocols(socket.supportedProtocols, strictTls13Speedtest)
+        }
+        runCatching {
+            socket.enabledCipherSuites = selectCipherSuites(socket.supportedCipherSuites, strictTls13Speedtest)
+        }
     }
 }
 
@@ -454,6 +535,8 @@ class TlsFragmentEngineSocket(
     hybridTcpDesync: Boolean = false,
     chromeTlsAlignment: Boolean = false,
     advertiseH2Alpn: Boolean = false,
+    verifyHost: String = sniHost,
+    strictTls13Speedtest: Boolean = false,
     random: Random = Random.Default,
     sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) }
 ) : Socket(null as SocketImpl?) {
@@ -473,6 +556,8 @@ class TlsFragmentEngineSocket(
     private val wrapLock = Any()
     private val unwrapLock = Any()
     private val closed = AtomicBoolean(false)
+    private val cleanVerifyHost: String = verifyHost.trim().trimEnd('.').lowercase()
+    private val needsManualHostnameVerify: Boolean
 
     @Volatile
     private var handshakeComplete = false
@@ -495,20 +580,23 @@ class TlsFragmentEngineSocket(
 
     init {
         runCatching { rawSocket.tcpNoDelay = true }
-        val cleanSni = sniHost.trim().trimEnd('.')
-        engine = sslContext.createSSLEngine(cleanSni.ifEmpty { null }, port).apply {
+        val wireSni = sniHost.trim().trimEnd('.')
+        val peerVerifyHost = cleanVerifyHost.ifEmpty { wireSni.lowercase() }
+        val isHostnameSni = wireSni.isNotEmpty() &&
+            AmirProtocol.parseIpv4Literal(wireSni) == null &&
+            AmirProtocol.parseIpv6Literal(wireSni) == null
+        needsManualHostnameVerify = verifyHostname && isHostnameSni && wireSni != peerVerifyHost
+
+        engine = sslContext.createSSLEngine(peerVerifyHost.ifEmpty { null }, port).apply {
             useClientMode = true
-            if (chromeTlsAlignment) {
-                ChromeTlsProfile.applyTo(this)
+            if (chromeTlsAlignment || strictTls13Speedtest) {
+                ChromeTlsProfile.applyTo(this, strictTls13Speedtest = strictTls13Speedtest)
             }
             val params = sslParameters
-            if (cleanSni.isNotEmpty() &&
-                AmirProtocol.parseIpv4Literal(cleanSni) == null &&
-                AmirProtocol.parseIpv6Literal(cleanSni) == null
-            ) {
-                runCatching { params.serverNames = listOf(SNIHostName(cleanSni)) }
+            if (isHostnameSni) {
+                runCatching { params.serverNames = listOf(SNIHostName(wireSni)) }
             }
-            if (verifyHostname) {
+            if (verifyHostname && !needsManualHostnameVerify) {
                 params.endpointIdentificationAlgorithm = "HTTPS"
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -565,6 +653,14 @@ class TlsFragmentEngineSocket(
                 else -> {
                     hsStatus = engine.handshakeStatus
                 }
+            }
+        }
+        if (needsManualHostnameVerify && cleanVerifyHost.isNotEmpty()) {
+            val verified = HttpsURLConnection.getDefaultHostnameVerifier()
+                .verify(cleanVerifyHost, engine.session)
+            if (!verified) {
+                runCatching { close() }
+                throw SSLPeerUnverifiedException("TLS certificate hostname mismatch for $cleanVerifyHost")
             }
         }
         handshakeComplete = true

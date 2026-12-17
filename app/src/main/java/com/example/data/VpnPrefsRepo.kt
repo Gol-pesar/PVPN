@@ -105,6 +105,10 @@ class VpnPrefsRepo(private val context: Context) {
         val WEB_CAMO_CF_MULTI_PORT_HOP = booleanPreferencesKey("web_camo_cf_multi_port_hop")
         val WEB_CAMO_NOVA_H2_STREAM = booleanPreferencesKey("web_camo_nova_h2_stream")
         val WEB_CAMO_HYBRID_TCP_DESYNC = booleanPreferencesKey("web_camo_hybrid_tcp_desync")
+        val WEB_CAMO_SPEEDTEST_TLS_MIMIC = booleanPreferencesKey("web_camo_speedtest_tls_mimic")
+        val WEB_CAMO_CASE_MUTATED_SNI = booleanPreferencesKey("web_camo_case_mutated_sni")
+        val WEB_CAMO_DIRECT_FRONTING = booleanPreferencesKey("web_camo_direct_fronting")
+        val WEB_CAMO_FRONTING_SNI = stringPreferencesKey("web_camo_fronting_sni")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -433,6 +437,10 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] = camo.cfMultiPortHop
             prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] = camo.novaHttp2Stream
             prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] = camo.hybridTcpDesync
+            prefs[Keys.WEB_CAMO_SPEEDTEST_TLS_MIMIC] = camo.speedtestTlsMimic
+            prefs[Keys.WEB_CAMO_CASE_MUTATED_SNI] = camo.caseMutatedSni
+            prefs[Keys.WEB_CAMO_DIRECT_FRONTING] = camo.enableDirectFronting
+            prefs[Keys.WEB_CAMO_FRONTING_SNI] = camo.frontingSni.trim()
             prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
             prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
             prefs[Keys.THEME_PREF] = decoded.themePref.id
@@ -504,6 +512,10 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] = config.cfMultiPortHop
             prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] = config.novaHttp2Stream
             prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] = config.hybridTcpDesync
+            prefs[Keys.WEB_CAMO_SPEEDTEST_TLS_MIMIC] = config.speedtestTlsMimic
+            prefs[Keys.WEB_CAMO_CASE_MUTATED_SNI] = config.caseMutatedSni
+            prefs[Keys.WEB_CAMO_DIRECT_FRONTING] = config.enableDirectFronting
+            prefs[Keys.WEB_CAMO_FRONTING_SNI] = config.frontingSni.trim()
         }
     }
 
@@ -693,7 +705,11 @@ class VpnPrefsRepo(private val context: Context) {
             zapretByte1Split = prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] ?: false,
             cfMultiPortHop = prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] ?: true,
             novaHttp2Stream = prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] ?: false,
-            hybridTcpDesync = prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] ?: false
+            hybridTcpDesync = prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] ?: false,
+            speedtestTlsMimic = prefs[Keys.WEB_CAMO_SPEEDTEST_TLS_MIMIC] ?: true,
+            caseMutatedSni = prefs[Keys.WEB_CAMO_CASE_MUTATED_SNI] ?: true,
+            enableDirectFronting = prefs[Keys.WEB_CAMO_DIRECT_FRONTING] ?: false,
+            frontingSni = prefs[Keys.WEB_CAMO_FRONTING_SNI].orEmpty()
         )
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
@@ -791,6 +807,10 @@ class VpnPrefsRepo(private val context: Context) {
                     put("cfMultiPortHop", settings.webCamouflage.cfMultiPortHop)
                     put("novaHttp2Stream", settings.webCamouflage.novaHttp2Stream)
                     put("hybridTcpDesync", settings.webCamouflage.hybridTcpDesync)
+                    put("speedtestTlsMimic", settings.webCamouflage.speedtestTlsMimic)
+                    put("caseMutatedSni", settings.webCamouflage.caseMutatedSni)
+                    put("enableDirectFronting", settings.webCamouflage.enableDirectFronting)
+                    put("frontingSni", settings.webCamouflage.frontingSni.trim())
                 }
             )
             root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
@@ -873,7 +893,11 @@ class VpnPrefsRepo(private val context: Context) {
                 zapretByte1Split = camoObj?.optBoolean("zapretByte1Split", false) ?: false,
                 cfMultiPortHop = camoObj?.optBoolean("cfMultiPortHop", true) ?: true,
                 novaHttp2Stream = camoObj?.optBoolean("novaHttp2Stream", false) ?: false,
-                hybridTcpDesync = camoObj?.optBoolean("hybridTcpDesync", false) ?: false
+                hybridTcpDesync = camoObj?.optBoolean("hybridTcpDesync", false) ?: false,
+                speedtestTlsMimic = camoObj?.optBoolean("speedtestTlsMimic", true) ?: true,
+                caseMutatedSni = camoObj?.optBoolean("caseMutatedSni", true) ?: true,
+                enableDirectFronting = camoObj?.optBoolean("enableDirectFronting", false) ?: false,
+                frontingSni = camoObj?.optString("frontingSni").orEmpty()
             )
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)

@@ -76,8 +76,8 @@ object AntiDpiAutoDetector {
     fun buildStrategySpecs(): List<StrategySpec> = listOf(
         StrategySpec(
             id = "nova_port_hop_ghost",
-            labelEn = "NOVA Multi-Port Hop + Ghost + Hydra",
-            labelFa = "نووا پرش‌پورت (8443/2053) + شبح + هایدرا",
+            labelEn = "NOVA TLS 1.3 Speedtest-Mimic + Port-Hop + Ghost",
+            labelFa = "نووا شبیه‌ساز TLS 1.3 اسپیدتست + پرش‌پورت + شبح",
             isNativeFastPath = true,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -96,6 +96,41 @@ object AntiDpiAutoDetector {
                 cfMultiPortHop = true,
                 novaHttp2Stream = false,
                 hybridTcpDesync = false,
+                speedtestTlsMimic = true,
+                caseMutatedSni = true,
+                enableDirectFronting = false,
+                shapePackets = true,
+                recycleIdlePool = true,
+                sendCoverTraffic = false
+            ),
+            tlsFragment = TlsFragmentConfig(enabled = false)
+        ),
+        StrategySpec(
+            id = "nova_fronting_sni",
+            labelEn = "Speedtest TLS 1.3 Direct Fronting (www.speedtest.net)",
+            labelFa = "فریب مستقیم Speedtest (TLS 1.3 + SNI جعلی)",
+            isNativeFastPath = true,
+            webCamouflage = WebCamouflageConfig(
+                enabled = true,
+                level = WebCamouflageLevel.BALANCED,
+                hedgedRace = true,
+                subnetDiversity = true,
+                ipv6Escape = true,
+                sniSurgicalSplit = true,
+                forceSniSplit = false,
+                adaptiveIpQuarantine = true,
+                hydraEdgeStriping = true,
+                mssUploadShield = false,
+                sameSocketWebPrelude = true,
+                ghostTlsMorphing = true,
+                zapretByte1Split = false,
+                cfMultiPortHop = false,
+                novaHttp2Stream = false,
+                hybridTcpDesync = false,
+                speedtestTlsMimic = true,
+                caseMutatedSni = true,
+                enableDirectFronting = true,
+                frontingSni = WebCamouflageConfig.DEFAULT_DECOY_SNI,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -104,8 +139,8 @@ object AntiDpiAutoDetector {
         ),
         StrategySpec(
             id = "nova_h2_xstream",
-            labelEn = "NOVA HTTP/2 X-STREAM (Zero-WS h2)",
-            labelFa = "نووا X-STREAM (HTTP/2 بدون WebSocket)",
+            labelEn = "NOVA HTTP/2 X-STREAM (Zero-WS h2 + TLS 1.3)",
+            labelFa = "نووا X-STREAM (HTTP/2 بدون WebSocket + TLS 1.3)",
             isNativeFastPath = true,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -124,6 +159,9 @@ object AntiDpiAutoDetector {
                 cfMultiPortHop = true,
                 novaHttp2Stream = true,
                 hybridTcpDesync = false,
+                speedtestTlsMimic = true,
+                caseMutatedSni = true,
+                enableDirectFronting = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -132,8 +170,8 @@ object AntiDpiAutoDetector {
         ),
         StrategySpec(
             id = "nova_hybrid_desync",
-            labelEn = "NOVA Hybrid Record+TCP Desync + Port-Hop",
-            labelFa = "نووا دابل-دیسینک TLS+TCP + پرش‌پورت",
+            labelEn = "NOVA Hybrid Record+TCP Desync + Case-SNI",
+            labelFa = "نووا دابل-دیسینک TLS+TCP + SNI ترکیبی",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -152,6 +190,9 @@ object AntiDpiAutoDetector {
                 cfMultiPortHop = true,
                 novaHttp2Stream = false,
                 hybridTcpDesync = true,
+                speedtestTlsMimic = true,
+                caseMutatedSni = true,
+                enableDirectFronting = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -160,8 +201,8 @@ object AntiDpiAutoDetector {
         ),
         StrategySpec(
             id = "trojan_sni_mss",
-            labelEn = "NOVA Port-Hop + Hybrid SNI + UL-Shield",
-            labelFa = "نووا پرش‌پورت + برش SNI + سپر آپلود MSS",
+            labelEn = "NOVA Speedtest-TLS + Hybrid SNI + UL-Shield",
+            labelFa = "نووا اسپیدتست TLS + برش SNI + سپر آپلود MSS",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -180,6 +221,9 @@ object AntiDpiAutoDetector {
                 cfMultiPortHop = true,
                 novaHttp2Stream = false,
                 hybridTcpDesync = true,
+                speedtestTlsMimic = true,
+                caseMutatedSni = true,
+                enableDirectFronting = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -208,6 +252,9 @@ object AntiDpiAutoDetector {
                 cfMultiPortHop = true,
                 novaHttp2Stream = false,
                 hybridTcpDesync = false,
+                speedtestTlsMimic = true,
+                caseMutatedSni = true,
+                enableDirectFronting = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false

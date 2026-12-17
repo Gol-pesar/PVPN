@@ -380,6 +380,14 @@ interface AppStrings {
     val settingsWebCamoH2StreamSubtitle: String
     val settingsWebCamoHybridDesyncTitle: String
     val settingsWebCamoHybridDesyncSubtitle: String
+    val settingsWebCamoSpeedtestTlsTitle: String
+    val settingsWebCamoSpeedtestTlsSubtitle: String
+    val settingsWebCamoCaseSniTitle: String
+    val settingsWebCamoCaseSniSubtitle: String
+    val settingsWebCamoFrontingTitle: String
+    val settingsWebCamoFrontingSubtitle: String
+    val settingsWebCamoFrontingSniLabel: String
+    val settingsWebCamoFrontingSniHint: String
     val autoDetectAction: String
     val autoDetectTitle: String
     val autoDetectSubtitle: String
@@ -795,14 +803,22 @@ private object FaStrings : AppStrings {
     override val settingsWebCamoH2StreamSubtitle = "به‌جای WebSocket 101، با ALPN h2 واقعی و درخواست عادی POST /api/v2/stream با پدینگ تصادفی HTTP/2 متصل می‌شود (نیازمند ورکر ساخته‌شده با نسخه جدید؛ در غیر این صورت خودکار به WebSocket برمی‌گردد)"
     override val settingsWebCamoHybridDesyncTitle = "برش دوگانه رکورد TLS + سگمنت TCP (Hybrid Desync)"
     override val settingsWebCamoHybridDesyncSubtitle = "رکورد ClientHello را هم در لایه TLS و هم در میانه SNI روی دو سگمنت مجزای TCP با تاخیر ۱-۲ میلی‌ثانیه می‌شکند بدون تغییر بایت‌های TLS 1.3"
+    override val settingsWebCamoSpeedtestTlsTitle = "شبیه‌ساز دقیق TLS 1.3 اسپیدتست + Mirror-Decoy"
+    override val settingsWebCamoSpeedtestTlsSubtitle = "دقیقاً با TLSv1.3 و رمزنگاری TLS_AES_128_GCM_SHA256 و ALPN http/1.1 متصل می‌شود و روی همان IP کلودفلر یک بازدید واقعی www.speedtest.net (200 OK) در پس‌زمینه اجرا می‌کند"
+    override val settingsWebCamoCaseSniTitle = "مخفی‌سازی SNI با ترکیب حروف بزرگ و کوچک (Case-SNI)"
+    override val settingsWebCamoCaseSniSubtitle = "نام دامنه SNI را به‌صورت تصادفی با حروف بزرگ/کوچک (مثل Www.speedtest.net یا WoRkErS.dEv) ارسال می‌کند تا فیلترهای حساس به حروف DPI را دور بزند"
+    override val settingsWebCamoFrontingTitle = "فریب مستقیم SNI با دامنه مجاز (Direct Fronting)"
+    override val settingsWebCamoFrontingSubtitle = "در TLS ClientHello نام دامنه مجاز کلودفلر (مثل www.speedtest.net) را می‌فرستد و آدرس ورکر را داخل HTTP رمزنگاری‌شده پنهان می‌کند (در صورت خطای ۴۰۳ روی ورکر رایگان، خودکار و بدون قطعی برمی‌گردد)"
+    override val settingsWebCamoFrontingSniLabel = "دامنه مجاز فریب SNI / Mirror-Decoy"
+    override val settingsWebCamoFrontingSniHint = "مثلاً www.speedtest.net"
     override val autoDetectAction = "تست خودکار سرعت و NOVA"
     override val autoDetectTitle = "تشخیص خودکار بر اساس سرعت دانلود و آپلود (NOVA)"
-    override val autoDetectSubtitle = "۶ استراتژی انقلابی (پرش چندپورت+تروجان+شبح، جریان HTTP/2 X-STREAM، برش دوگانه رکورد+TCP، سپر آپلود MSS، فرگمنت TCP و مستقیم پایه) را با دانلود و آپلود واقعی می‌سنجد و سریع‌ترین را انتخاب می‌کند"
+    override val autoDetectSubtitle = "۷ استراتژی انقلابی (شبیه‌ساز TLS 1.3 اسپیدتست، فریب مستقیم SNI، جریان HTTP/2 X-STREAM، برش دوگانه رکورد+TCP، سپر آپلود MSS، فرگمنت TCP و مستقیم پایه) را با دانلود و آپلود واقعی می‌سنجد و سریع‌ترین را انتخاب می‌کند"
     override val autoDetectStartAction = "شروع تست دانلود، آپلود و انتخاب خودکار"
     override val autoDetectStopAction = "توقف تست"
-    override val autoDetectScanning = "در حال تست واقعی پینگ، دانلود و آپلود ۶ حالت..."
+    override val autoDetectScanning = "در حال تست واقعی پینگ، دانلود و آپلود ۷ حالت..."
     override val autoDetectAutoApplyLabel = "اعمال خودکار سریع‌ترین حالت دانلود و آپلود پس از پایان تست"
-    override val autoDetectNoResults = "چون پینگ به‌تنهایی کافی نیست، این تست سرعت واقعی دانلود و آپلود هر ۶ حالت را می‌سنجد و بهترین را فعال می‌کند."
+    override val autoDetectNoResults = "چون پینگ به‌تنهایی کافی نیست، این تست سرعت واقعی دانلود و آپلود هر ۷ حالت را می‌سنجد و بهترین را فعال می‌کند."
     override val autoDetectNoneReachable = "هیچ حالتی پاسخ نداد. اینترنت، کانفیگ فعال یا آی‌پی تمیز را بررسی کنید."
     override val autoDetectNoProfile = "ابتدا یک کانفیگ فعال انتخاب کنید."
     override val autoDetectWinnerTag = "سریع‌ترین"
@@ -1197,14 +1213,22 @@ private object EnStrings : AppStrings {
     override val settingsWebCamoH2StreamSubtitle = "Negotiates real ALPN h2 and streams over a standard padded HTTP/2 POST /api/v2/stream with zero WebSocket Upgrade (requires newly deployed Worker; auto-falls back to WS if older)"
     override val settingsWebCamoHybridDesyncTitle = "Hybrid TLS Record + TCP Segment Desync"
     override val settingsWebCamoHybridDesyncSubtitle = "Splits ClientHello at both the TLS record layer and across 2 TCP segments inside the SNI with 1-2ms micro-jitter while keeping TLS 1.3 transcript hashes 100% valid"
+    override val settingsWebCamoSpeedtestTlsTitle = "Speedtest TLS 1.3 Mimic + Mirror-Decoy"
+    override val settingsWebCamoSpeedtestTlsSubtitle = "Pins TLSv1.3 + TLS_AES_128_GCM_SHA256 + http/1.1 ALPN and runs an async real www.speedtest.net (200 OK) warmup on the exact same Cloudflare Clean IP"
+    override val settingsWebCamoCaseSniTitle = "Case-Mutated SNI Cloaking (Www / WoRkErS)"
+    override val settingsWebCamoCaseSniSubtitle = "Randomizes ASCII casing in TLS SNI (like Www.speedtest.net or WoRkErS.dEv) to evade exact-case DPI filters while remaining 100% RFC 6066 compliant"
+    override val settingsWebCamoFrontingTitle = "Direct Decoy-SNI Fronting (www.speedtest.net)"
+    override val settingsWebCamoFrontingSubtitle = "Sends a whitelisted Cloudflare SNI in TLS ClientHello while routing your Worker Host inside encrypted HTTP (auto-heals silently on HTTP 403/421 for free workers.dev)"
+    override val settingsWebCamoFrontingSniLabel = "Decoy SNI / Mirror-Decoy Domain"
+    override val settingsWebCamoFrontingSniHint = "e.g. www.speedtest.net"
     override val autoDetectAction = "Auto-Detect NOVA Speed"
     override val autoDetectTitle = "NOVA Speed-Verified Auto-Detect (DL + UL)"
-    override val autoDetectSubtitle = "Benchmarks 6 breakthrough strategies (Multi-Port+Trojan+Ghost, HTTP/2 X-STREAM, Hybrid Record+TCP Desync, MSS Upload Shield, TCP Frag, Direct Baseline) with real Download + Upload + Ping"
+    override val autoDetectSubtitle = "Benchmarks 7 breakthrough strategies (Speedtest TLS 1.3 Mimic, Direct Fronting, HTTP/2 X-STREAM, Hybrid Record+TCP Desync, MSS Upload Shield, TCP Frag, Direct Baseline) with real Download + Upload + Ping"
     override val autoDetectStartAction = "Test Download, Upload & Auto-Select"
     override val autoDetectStopAction = "Stop Test"
-    override val autoDetectScanning = "Testing real Ping, Download & Upload across 6 modes..."
+    override val autoDetectScanning = "Testing real Ping, Download & Upload across 7 modes..."
     override val autoDetectAutoApplyLabel = "Auto-apply fastest Download & Upload mode when finished"
-    override val autoDetectNoResults = "Because ping alone can be misleading, this benchmarks real Download & Upload speed across all 6 modes and picks the true fastest."
+    override val autoDetectNoResults = "Because ping alone can be misleading, this benchmarks real Download & Upload speed across all 7 modes and picks the true fastest."
     override val autoDetectNoneReachable = "No mode responded. Check your internet, active config, or Clean IP."
     override val autoDetectNoProfile = "Please select an active config first."
     override val autoDetectWinnerTag = "FASTEST"

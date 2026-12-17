@@ -2486,7 +2486,7 @@ class AmirEngineTest {
         assertTrue(winnerA.webCamouflage.effectiveMssUploadShield)
         assertTrue(winnerA.webCamouflage.effectiveSameSocketWebPrelude)
         assertTrue(winnerA.webCamouflage.effectiveGhostTlsMorphing)
-        assertEquals(6, progressStates.last().results.size)
+        assertEquals(7, progressStates.last().results.size)
         assertFalse(progressStates.last().isScanning)
 
         // Cached winner must be retrievable for instant reconnect
@@ -3425,7 +3425,234 @@ class AmirEngineTest {
         assertTrue(warfare.summaryBadgeText().contains("Hybrid-Desync"))
     }
 
+    @Test
+    fun `speedtestTlsProfile pins TLSv1_3 and TLS_AES_128_GCM_SHA256 and mutates SNI case safely`() {
+        val supportedProtocols = arrayOf("TLSv1.1", "TLSv1.2", "TLSv1.3")
+        val strictProtos = com.example.vpn.ChromeTlsProfile.selectProtocols(
+            supported = supportedProtocols,
+            strictTls13Speedtest = true
+        )
+        assertArrayEquals(arrayOf("TLSv1.3"), strictProtos)
+
+        // Fallback cleanly to TLSv1.2 on older Android devices without TLSv1.3
+        val legacyProtos = com.example.vpn.ChromeTlsProfile.selectProtocols(
+            supported = arrayOf("TLSv1.1", "TLSv1.2"),
+            strictTls13Speedtest = true
+        )
+        assertArrayEquals(arrayOf("TLSv1.2"), legacyProtos)
+
+        val supportedCiphers = arrayOf(
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+            "TLS_CHACHA20_POLY1305_SHA256",
+            "TLS_AES_256_GCM_SHA384",
+            "TLS_AES_128_GCM_SHA256"
+        )
+        val strictCiphers = com.example.vpn.ChromeTlsProfile.selectCipherSuites(
+            supported = supportedCiphers,
+            strictTls13Speedtest = true
+        )
+        assertEquals(
+            "TLS_AES_128_GCM_SHA256 must be pinned as #1 cipher matching Speedtest capture",
+            "TLS_AES_128_GCM_SHA256",
+            strictCiphers.first()
+        )
+
+        // Case-Mutated SNI preserves exact DNS hostname case-insensitively while defeating exact-case matchers
+        val workerHost = "palang-edge.myuser.workers.dev"
+        val mutated = com.example.vpn.ChromeTlsProfile.mutateSniCase(workerHost, kotlin.random.Random(42))
+        assertTrue("Mutated SNI must equal original ignoring case", mutated.equals(workerHost, ignoreCase = true))
+        assertFalse("Mutated SNI must differ in letter case from all-lowercase original", workerHost == mutated)
+        assertTrue("Mutated SNI must contain uppercase characters", mutated.any { it in 'A'..'Z' })
+        assertTrue("Mutated SNI must contain lowercase characters", mutated.any { it in 'a'..'z' })
+
+        // IPv4 / IPv6 literals must remain untouched
+        assertEquals("104.16.132.229", com.example.vpn.ChromeTlsProfile.mutateSniCase("104.16.132.229"))
+        assertEquals("2606:4700:4700::1111", com.example.vpn.ChromeTlsProfile.mutateSniCase("2606:4700:4700::1111"))
+
+        // resolvedFrontingSni sanitizes URLs and falls back to www.speedtest.net
+        assertEquals("www.speedtest.net", com.example.model.WebCamouflageConfig(frontingSni = "").resolvedFrontingSni())
+        assertEquals("speed.cloudflare.com", com.example.model.WebCamouflageConfig(frontingSni = "https://speed.cloudflare.com/test").resolvedFrontingSni())
+    }
+
+    @Test
+    fun `directFronting self-heals on HTTP 403 and caches frontingUnsupported for zero-error reconnect`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+        val secret = "frontingheal2026"
+        val acceptedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val srvThread = Thread {
+                try {
+                    // Socket #1: Simulate Cloudflare rejecting cross-account fronting with HTTP 403 Forbidden
+                    srv.accept().use { s1 ->
+                        acceptedCount.incrementAndGet()
+                        val inp = java.io.BufferedReader(java.io.InputStreamReader(s1.getInputStream(), Charsets.US_ASCII))
+                        while (true) {
+                            val line = inp.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        s1.getOutputStream().write(
+                            ("HTTP/1.1 403 Forbidden\r\nServer: cloudflare\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                .toByteArray(Charsets.US_ASCII)
+                        )
+                        s1.getOutputStream().flush()
+                    }
+
+                    // Socket #2: Dialer auto-retries cleanly without fronting -> accept WebSocket 101 + AMIR2 ACK!
+                    srv.accept().use { s2 ->
+                        acceptedCount.incrementAndGet()
+                        val rawIn = s2.getInputStream()
+                        val rawOut = s2.getOutputStream()
+                        var wsKey = ""
+                        while (true) {
+                            val sb = StringBuilder()
+                            while (true) {
+                                val b = rawIn.read()
+                                if (b == -1 || b == '\n'.code) break
+                                if (b != '\r'.code) sb.append(b.toChar())
+                            }
+                            val line = sb.toString()
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
+                                wsKey = line.substringAfter(':').trim()
+                            }
+                        }
+                        val acceptVal = java.util.Base64.getEncoder().encodeToString(
+                            java.security.MessageDigest.getInstance("SHA-1")
+                                .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
+                        )
+                        rawOut.write(
+                            ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acceptVal\r\n\r\n")
+                                .toByteArray(Charsets.US_ASCII)
+                        )
+                        rawOut.flush()
+
+                        // Read client WS frames, skipping RFC 6455 Ghost-Framing PONG chaff (0xA) until binary AMIR Init (0x2)
+                        var initPayload = ByteArray(0)
+                        while (true) {
+                            val b0 = rawIn.read()
+                            val b1 = rawIn.read()
+                            val opcode = b0 and 0x0F
+                            val masked = (b1 and 0x80) != 0
+                            var plen = b1 and 0x7F
+                            if (plen == 126) plen = ((rawIn.read() and 0xFF) shl 8) or (rawIn.read() and 0xFF)
+                            val mask = ByteArray(4)
+                            if (masked) {
+                                var mr = 0
+                                while (mr < 4) mr += rawIn.read(mask, mr, 4 - mr)
+                            }
+                            val framePayload = ByteArray(plen)
+                            var pr = 0
+                            while (pr < plen) pr += rawIn.read(framePayload, pr, plen - pr)
+                            if (masked) {
+                                for (i in framePayload.indices) framePayload[i] = (framePayload[i].toInt() xor mask[i and 3].toInt()).toByte()
+                            }
+                            if (opcode == 0x2) {
+                                initPayload = framePayload
+                                break
+                            }
+                        }
+                        val nonce = initPayload.copyOfRange(0, AmirProtocol.NONCE_SIZE)
+                        val key = AmirProtocol.deriveKey(secret, nonce)
+                        val ackPlain = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8))
+                            .copyOfRange(0, AmirProtocol.ACK_TAG_SIZE)
+                        val ackWire = AmirProtocol.xorCopy(ackPlain, 0, ackPlain.size, key)
+                        val wsAck = ByteArray(2 + ackWire.size)
+                        wsAck[0] = 0x82.toByte()
+                        wsAck[1] = ackWire.size.toByte()
+                        System.arraycopy(ackWire, 0, wsAck, 2, ackWire.size)
+                        rawOut.write(wsAck)
+                        rawOut.flush()
+                        Thread.sleep(150)
+                    }
+                } catch (t: Throwable) {
+                    serverErr.set(t)
+                }
+            }.apply { isDaemon = true; start() }
+
+            val profile = VpnProfile(
+                id = "fronting-heal-test",
+                name = "Fronting Heal",
+                uuid = secret,
+                workerUrl = "ws://127.0.0.1:${srv.localPort}/",
+                workerHost = "127.0.0.1",
+                cleanIp = "",
+                useCleanIp = false,
+                protocol = com.example.model.AmirProtocolType.AMIR
+            )
+            val camo = com.example.model.WebCamouflageConfig(
+                enabled = true,
+                level = com.example.model.WebCamouflageLevel.BALANCED,
+                enableDirectFronting = true,
+                frontingSni = "www.speedtest.net",
+                sameSocketWebPrelude = false,
+                speedtestTlsMimic = true,
+                caseMutatedSni = true,
+                hedgedRace = false
+            )
+            val dialer = com.example.vpn.DirectAmirDialer(
+                socketProtector = null,
+                webCamouflage = camo
+            )
+            val session = dialer.openTunnel(
+                profile = profile,
+                targetHost = "example.com",
+                targetPort = 443,
+                usePool = false,
+                countAsActiveTunnel = false
+            )
+            assertTrue("Session must succeed seamlessly after auto-healing 403 fronting rejection", session.isOpen)
+            session.close()
+            srvThread.join(3_000)
+            assertEquals("Server must have seen 2 sockets (1 fronted 403 + 1 self-healed fallback)", 2, acceptedCount.get())
+            assertTrue(
+                "Host must be cached as frontingUnsupported after HTTP 403",
+                com.example.vpn.AntiDpiFlowGuard.isFrontingUnsupported("127.0.0.1:${srv.localPort}")
+            )
+            assertEquals(null, serverErr.get())
+        }
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+    }
+
+    @Test
+    fun `mirrorDecoy throttles per 24 subnet and NOVA bridge emits Speedtest Cloudflare headers`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+        val t0 = 1_000_000L
+        assertTrue(
+            "First Mirror-Decoy claim on 104.16.132.x must succeed",
+            com.example.vpn.AntiDpiFlowGuard.tryClaimMirrorDecoySlot("104.16.132.229", t0)
+        )
+        assertFalse(
+            "Second claim on same /24 within 90s must be throttled",
+            com.example.vpn.AntiDpiFlowGuard.tryClaimMirrorDecoySlot("104.16.132.10", t0 + 30_000L)
+        )
+        assertTrue(
+            "Claim on a distinct /24 subnet must succeed immediately",
+            com.example.vpn.AntiDpiFlowGuard.tryClaimMirrorDecoySlot("172.67.70.244", t0 + 5_000L)
+        )
+        assertTrue(
+            "Claim on original /24 after 90s cooldown must succeed again",
+            com.example.vpn.AntiDpiFlowGuard.tryClaimMirrorDecoySlot("104.16.132.229", t0 + 91_000L)
+        )
+
+        val sampleWorker = """
+            export default {
+                async fetch(request, env, ctx) { return new Response("ok"); }
+            };
+        """.trimIndent()
+        val bridged = com.example.vpn.CloudflareDeployer.injectNovaXStreamBridge(
+            com.example.vpn.PatchedWorkerScript(code = sampleWorker, envBindings = emptyMap())
+        )
+        assertTrue(bridged.code.contains("'cache-control': 'private, no-cache'"))
+        assertTrue(bridged.code.contains("'x-frame-options': 'DENY'"))
+        assertTrue(bridged.code.contains("'x-content-type-options': 'nosniff'"))
+        assertTrue(bridged.code.contains("'strict-transport-security': 'max-age=31536000; includeSubDomains; preload'"))
+        assertTrue(bridged.code.contains("p === '/cdn-cgi/health'"))
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+    }
 }
+
 
 
 

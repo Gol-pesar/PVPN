@@ -460,7 +460,11 @@ data class WebCamouflageConfig(
     val zapretByte1Split: Boolean = false,
     val cfMultiPortHop: Boolean = true,
     val novaHttp2Stream: Boolean = false,
-    val hybridTcpDesync: Boolean = false
+    val hybridTcpDesync: Boolean = false,
+    val speedtestTlsMimic: Boolean = true,
+    val caseMutatedSni: Boolean = true,
+    val enableDirectFronting: Boolean = false,
+    val frontingSni: String = ""
 ) {
     val isActive: Boolean
         get() = enabled
@@ -497,6 +501,15 @@ data class WebCamouflageConfig(
 
     val effectiveHybridTcpDesync: Boolean
         get() = enabled && (hybridTcpDesync || level == WebCamouflageLevel.WARFARE)
+
+    val effectiveSpeedtestTlsMimic: Boolean
+        get() = enabled && speedtestTlsMimic
+
+    val effectiveCaseMutatedSni: Boolean
+        get() = enabled && caseMutatedSni
+
+    val effectiveDirectFronting: Boolean
+        get() = enabled && enableDirectFronting
 
     val effectiveIpv6Escape: Boolean
         get() = enabled && ipv6Escape
@@ -596,6 +609,22 @@ data class WebCamouflageConfig(
         return if (raw.startsWith("/")) raw else "/$raw"
     }
 
+    fun resolvedFrontingSni(): String {
+        val raw = frontingSni
+            .trim()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .substringBefore(':')
+            .trim()
+            .trimEnd('.')
+        return if (raw.isNotEmpty() && raw.contains('.') && !raw.any { it.isWhitespace() }) {
+            raw
+        } else {
+            DEFAULT_DECOY_SNI
+        }
+    }
+
     fun summaryBadgeText(): String {
         val lvl = when (level) {
             WebCamouflageLevel.AUTO -> "AUTO"
@@ -605,6 +634,9 @@ data class WebCamouflageConfig(
             WebCamouflageLevel.WARFARE -> "NOVA"
         }
         val flags = buildList {
+            if (speedtestTlsMimic) add("TLS1.3-Mimic")
+            if (enableDirectFronting) add("Fronting")
+            if (caseMutatedSni) add("SNI-Case")
             if (novaHttp2Stream) add("H2-XStream")
             if (cfMultiPortHop && level != WebCamouflageLevel.LIGHT) add("Port-Hop")
             if (sameSocketWebPrelude && level != WebCamouflageLevel.LIGHT) add("Trojan-Web")
@@ -622,6 +654,15 @@ data class WebCamouflageConfig(
             if (adaptiveIpQuarantine) add("Guard")
         }
         return if (flags.isEmpty()) "$lvl • Direct" else "$lvl • ${flags.joinToString(" · ")}"
+    }
+
+    companion object {
+        const val DEFAULT_DECOY_SNI = "www.speedtest.net"
+        val PRESET_DECOY_SNIS = listOf(
+            "www.speedtest.net",
+            "speed.cloudflare.com",
+            "cdnjs.cloudflare.com"
+        )
     }
 }
 

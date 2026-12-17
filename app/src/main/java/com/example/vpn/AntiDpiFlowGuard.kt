@@ -72,11 +72,14 @@ object AntiDpiFlowGuard {
     private const val PORT_QUARANTINE_MS = 180_000L
     private const val SNI_SENSE_TTL_MS = 15 * 60_000L
     private const val IPV6_CHECK_TTL_MS = 90_000L
+    private const val MIRROR_DECOY_INTERVAL_MS = 90_000L
 
     private val healthBySubnet = ConcurrentHashMap<String, SubnetHealth>()
     private val sniSplitByHost = ConcurrentHashMap<String, BoolCacheEntry>()
     private val webPreludeUnsupportedByHost = ConcurrentHashMap<String, BoolCacheEntry>()
     private val h2StreamUnsupportedByHost = ConcurrentHashMap<String, BoolCacheEntry>()
+    private val frontingUnsupportedByHost = ConcurrentHashMap<String, BoolCacheEntry>()
+    private val mirrorDecoyLastAtBySubnet = ConcurrentHashMap<String, Long>()
     private val portQuarantineUntil = ConcurrentHashMap<Int, Long>()
     private val portFailCount = ConcurrentHashMap<Int, Int>()
     @Volatile
@@ -87,6 +90,8 @@ object AntiDpiFlowGuard {
         sniSplitByHost.clear()
         webPreludeUnsupportedByHost.clear()
         h2StreamUnsupportedByHost.clear()
+        frontingUnsupportedByHost.clear()
+        mirrorDecoyLastAtBySubnet.clear()
         portQuarantineUntil.clear()
         portFailCount.clear()
         ipv6StatusCache = null
@@ -515,6 +520,48 @@ object AntiDpiFlowGuard {
             value = unsupported,
             expiresAtMs = nowMs + SNI_SENSE_TTL_MS
         )
+    }
+
+    fun isFrontingUnsupported(hostKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val entry = frontingUnsupportedByHost[hostKey] ?: return false
+        if (nowMs >= entry.expiresAtMs) {
+            frontingUnsupportedByHost.remove(hostKey)
+            return false
+        }
+        return entry.value
+    }
+
+    fun markFrontingUnsupported(
+        hostKey: String,
+        unsupported: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (frontingUnsupportedByHost.size > 64) frontingUnsupportedByHost.clear()
+        frontingUnsupportedByHost[hostKey] = BoolCacheEntry(
+            value = unsupported,
+            expiresAtMs = nowMs + SNI_SENSE_TTL_MS
+        )
+    }
+
+    /**
+     * Atomically claims a Mirror-Decoy warmup slot for the /24 subnet of [ip] (at most once
+     * every 90 seconds per Cloudflare /24 prefix) so background Speedtest TLSv1.3 decoy
+     * handshakes blend the flow without ever flooding carrier NAT tables.
+     */
+    fun tryClaimMirrorDecoySlot(ip: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val key = subnetKey(ip)
+        if (key.isEmpty()) return false
+        if (mirrorDecoyLastAtBySubnet.size > 64) mirrorDecoyLastAtBySubnet.clear()
+        var claimed = false
+        mirrorDecoyLastAtBySubnet.compute(key) { _, prev ->
+            if (prev == null || (nowMs - prev) >= MIRROR_DECOY_INTERVAL_MS) {
+                claimed = true
+                nowMs
+            } else {
+                prev
+            }
+        }
+        return claimed
     }
 
     fun isPortQuarantined(port: Int, nowMs: Long = System.currentTimeMillis()): Boolean {

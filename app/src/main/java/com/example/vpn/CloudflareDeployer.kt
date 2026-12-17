@@ -542,11 +542,36 @@ async function __palangNovaBridge(request, env, ctx) {
           headers: {
             'content-type': 'application/octet-stream',
             'x-palang-stream': '1',
-            'cache-control': 'no-store'
+            'cache-control': 'private, no-cache',
+            'vary': 'Origin, Sec-Purpose, Purpose, Accept-Encoding',
+            'x-frame-options': 'DENY',
+            'x-content-type-options': 'nosniff',
+            'referrer-policy': 'strict-origin-when-cross-origin',
+            'strict-transport-security': 'max-age=31536000; includeSubDomains; preload'
           }
         });
       }
     } catch (_) {}
+  }
+  const upgradeHdr = (request.headers.get('upgrade') || '').toLowerCase();
+  if (request.method === 'GET' && upgradeHdr !== 'websocket') {
+    const p = new URL(request.url).pathname;
+    if (p === '/' || p === '/index.html' || p === '/cdn-cgi/health' || p === '/robots.txt') {
+      const html = '<!doctype html><html><head><meta charset="utf-8"><title>Edge Status</title></head><body>ok</body></html>';
+      return new Response(html, {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'private, no-cache',
+          'vary': 'Origin, Sec-Purpose, Purpose, Accept-Encoding',
+          'x-frame-options': 'DENY',
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'strict-origin-when-cross-origin',
+          'strict-transport-security': 'max-age=31536000; includeSubDomains; preload',
+          'etag': 'W/"30ce2-WQuSAebT4nZW57H5coIQD27i29A"'
+        }
+      });
+    }
   }
   return __palangOrigWorker.fetch(request, env, ctx);
 }

@@ -100,6 +100,10 @@ internal fun WebCamouflageSettingsCard(
     onApplyAutoDetectResult: (AutoDetectProbeResult) -> Unit
 ) {
     var draftLevel by remember(webCamouflage.level) { mutableStateOf(webCamouflage.level) }
+    var draftSpeedtestTls by remember(webCamouflage.speedtestTlsMimic) { mutableStateOf(webCamouflage.speedtestTlsMimic) }
+    var draftCaseSni by remember(webCamouflage.caseMutatedSni) { mutableStateOf(webCamouflage.caseMutatedSni) }
+    var draftDirectFronting by remember(webCamouflage.enableDirectFronting) { mutableStateOf(webCamouflage.enableDirectFronting) }
+    var draftFrontingSni by remember(webCamouflage.frontingSni) { mutableStateOf(webCamouflage.frontingSni) }
     var draftMultiPortHop by remember(webCamouflage.cfMultiPortHop) { mutableStateOf(webCamouflage.cfMultiPortHop) }
     var draftNovaH2Stream by remember(webCamouflage.novaHttp2Stream) { mutableStateOf(webCamouflage.novaHttp2Stream) }
     var draftHybridDesync by remember(webCamouflage.hybridTcpDesync) { mutableStateOf(webCamouflage.hybridTcpDesync) }
@@ -142,7 +146,11 @@ internal fun WebCamouflageSettingsCard(
         zapretByte1Split = draftZapretByte1,
         cfMultiPortHop = draftMultiPortHop,
         novaHttp2Stream = draftNovaH2Stream,
-        hybridTcpDesync = draftHybridDesync
+        hybridTcpDesync = draftHybridDesync,
+        speedtestTlsMimic = draftSpeedtestTls,
+        caseMutatedSni = draftCaseSni,
+        enableDirectFronting = draftDirectFronting,
+        frontingSni = draftFrontingSni
     )
 
     PalangPanel(
@@ -417,6 +425,129 @@ internal fun WebCamouflageSettingsCard(
                     PalangHairlineDivider(isDark = isDark)
 
                     PalangToggleRow(
+                        icon = Icons.Filled.Security,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoSpeedtestTlsTitle,
+                        subtitle = strings.settingsWebCamoSpeedtestTlsSubtitle,
+                        checked = draftSpeedtestTls,
+                        isDark = isDark,
+                        onCheckedChange = { draftSpeedtestTls = it },
+                        switchTestTag = "web_camo_speedtest_tls_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.Tune,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoCaseSniTitle,
+                        subtitle = strings.settingsWebCamoCaseSniSubtitle,
+                        checked = draftCaseSni,
+                        isDark = isDark,
+                        onCheckedChange = { draftCaseSni = it },
+                        switchTestTag = "web_camo_case_sni_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.Public,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoFrontingTitle,
+                        subtitle = strings.settingsWebCamoFrontingSubtitle,
+                        checked = draftDirectFronting,
+                        isDark = isDark,
+                        onCheckedChange = { draftDirectFronting = it },
+                        switchTestTag = "web_camo_fronting_switch"
+                    )
+
+                    if (draftDirectFronting || draftSpeedtestTls) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val activeDecoy = draftFrontingSni.trim().ifEmpty { WebCamouflageConfig.DEFAULT_DECOY_SNI }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    WebCamouflageConfig.PRESET_DECOY_SNIS.forEachIndexed { idx, presetHost ->
+                                        val isPicked = activeDecoy.equals(presetHost, ignoreCase = true)
+                                        Surface(
+                                            shape = RoundedCornerShape(3.dp),
+                                            color = if (isPicked) {
+                                                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.72f else 0.90f)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
+                                            },
+                                            border = BorderStroke(
+                                                width = if (isPicked) 1.4.dp else 1.dp,
+                                                color = if (isPicked) {
+                                                    MaterialTheme.colorScheme.secondary
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .clickable { draftFrontingSni = presetHost }
+                                                .testTag("web_camo_fronting_preset_$idx")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = presetHost,
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontFamily = MonoFont,
+                                                        fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium
+                                                    ),
+                                                    color = if (isPicked) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
+                                                )
+                                                if (isPicked) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.secondary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = draftFrontingSni,
+                                        onValueChange = { raw ->
+                                            draftFrontingSni = raw.replace("\n", "").replace("\r", "").replace(" ", "").take(96)
+                                        },
+                                        label = { Text(strings.settingsWebCamoFrontingSniLabel) },
+                                        placeholder = { Text(strings.settingsWebCamoFrontingSniHint) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(3.dp),
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Uri,
+                                            imeAction = ImeAction.Done
+                                        ),
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("web_camo_fronting_sni_input")
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
                         icon = Icons.Filled.AltRoute,
                         iconTint = MaterialTheme.colorScheme.secondary,
                         title = strings.settingsWebCamoMultiPortTitle,
@@ -668,6 +799,10 @@ internal fun WebCamouflageSettingsCard(
                             onClick = {
                                 val def = WebCamouflageConfig(enabled = true)
                                 draftLevel = def.level
+                                draftSpeedtestTls = def.speedtestTlsMimic
+                                draftCaseSni = def.caseMutatedSni
+                                draftDirectFronting = def.enableDirectFronting
+                                draftFrontingSni = def.frontingSni
                                 draftMultiPortHop = def.cfMultiPortHop
                                 draftNovaH2Stream = def.novaHttp2Stream
                                 draftHybridDesync = def.hybridTcpDesync
@@ -728,7 +863,11 @@ internal fun WebCamouflageSettingsCard(
                                         zapretByte1Split = draftZapretByte1,
                                         cfMultiPortHop = draftMultiPortHop,
                                         novaHttp2Stream = draftNovaH2Stream,
-                                        hybridTcpDesync = draftHybridDesync
+                                        hybridTcpDesync = draftHybridDesync,
+                                        speedtestTlsMimic = draftSpeedtestTls,
+                                        caseMutatedSni = draftCaseSni,
+                                        enableDirectFronting = draftDirectFronting,
+                                        frontingSni = draftFrontingSni.trim()
                                     )
                                 )
                             },
