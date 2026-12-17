@@ -140,6 +140,8 @@ class TunBridge(
     private val tunWriteQueue = ArrayBlockingQueue<ByteArray>(16384)
     private val sessions = ConcurrentHashMap<FlowKey, TcpSession>()
     private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+    private val dnsTunnelLock = Any()
+    @Volatile private var dnsTunnelSession: DirectAmirSession? = null
     private val threadCounter = AtomicInteger(1)
 
     private var ioExecutor: ExecutorService? = null
@@ -230,6 +232,10 @@ class TunBridge(
         }
         sessions.clear()
         dnsCache.clear()
+        synchronized(dnsTunnelLock) {
+            runCatching { dnsTunnelSession?.close() }
+            dnsTunnelSession = null
+        }
         ioExecutor?.shutdownNow()
         ioExecutor = null
         runCatching { tunInput.close() }
@@ -289,41 +295,36 @@ class TunBridge(
         tcpFrame[1] = (query.size and 0xFF).toByte()
         System.arraycopy(query, 0, tcpFrame, 2, query.size)
 
-        var resolved: ByteArray? = null
-        for (dnsHost in DNS_UPSTREAMS) {
-            if (!running.get()) return
-            var ws: DirectAmirSession? = null
-            try {
-                ws = dialer.openTunnel(
-                    profile = profile,
-                    targetHost = dnsHost,
-                    targetPort = 53,
-                    countAsActiveTunnel = false,
-                    usePool = true
-                )
-                ws.setReadTimeout(DNS_TCP_TIMEOUT_MS)
-                if (!ws.sendPlaintext(tcpFrame, 0, tcpFrame.size)) continue
-
-                val acc = ByteArrayOutputStream(512)
-                var expectedLen = -1
-                while (running.get() && acc.size() < 8192) {
-                    val chunk = ws.readPlaintext() ?: break
-                    if (chunk.isEmpty()) continue
-                    acc.write(chunk)
-                    val cur = acc.toByteArray()
-                    if (expectedLen < 0 && cur.size >= 2) {
-                        expectedLen = ((cur[0].toInt() and 0xFF) shl 8) or (cur[1].toInt() and 0xFF)
-                        if (expectedLen <= 0 || expectedLen > 4096) break
-                    }
-                    if (expectedLen > 0 && cur.size >= 2 + expectedLen) {
-                        resolved = cur.copyOfRange(2, 2 + expectedLen)
+        var resolved: ByteArray? = queryPersistentDnsTunnel(tcpFrame)
+        if (resolved == null) {
+            for (dnsHost in DNS_UPSTREAMS) {
+                if (!running.get()) return
+                var ws: DirectAmirSession? = null
+                try {
+                    ws = dialer.openTunnel(
+                        profile = profile,
+                        targetHost = dnsHost,
+                        targetPort = 53,
+                        countAsActiveTunnel = false,
+                        usePool = false
+                    )
+                    ws.setReadTimeout(DNS_TCP_TIMEOUT_MS)
+                    val ans = exchangeDnsTcpFrame(ws, tcpFrame)
+                    if (ans != null) {
+                        resolved = ans
+                        // Promote this healthy TCP:53 tunnel to our keep-alive DNS lane
+                        synchronized(dnsTunnelLock) {
+                            if (dnsTunnelSession == null || dnsTunnelSession?.isOpen != true) {
+                                dnsTunnelSession = ws
+                                ws = null
+                            }
+                        }
                         break
                     }
+                } catch (_: Exception) {
+                } finally {
+                    runCatching { ws?.close() }
                 }
-                if (resolved != null) break
-            } catch (_: Exception) {
-            } finally {
-                runCatching { ws?.close() }
             }
         }
 
@@ -355,6 +356,49 @@ class TunBridge(
             )
         }
         sendDnsUdpReply(udp, finalResp)
+    }
+
+    private fun queryPersistentDnsTunnel(tcpFrame: ByteArray): ByteArray? {
+        synchronized(dnsTunnelLock) {
+            val existing = dnsTunnelSession ?: return null
+            if (!existing.isOpen) {
+                dnsTunnelSession = null
+                return null
+            }
+            return try {
+                existing.setReadTimeout(DNS_TCP_TIMEOUT_MS)
+                val ans = exchangeDnsTcpFrame(existing, tcpFrame)
+                if (ans == null) {
+                    runCatching { existing.close() }
+                    dnsTunnelSession = null
+                }
+                ans
+            } catch (_: Exception) {
+                runCatching { existing.close() }
+                dnsTunnelSession = null
+                null
+            }
+        }
+    }
+
+    private fun exchangeDnsTcpFrame(ws: DirectAmirSession, tcpFrame: ByteArray): ByteArray? {
+        if (!ws.sendPlaintext(tcpFrame, 0, tcpFrame.size)) return null
+        val acc = ByteArrayOutputStream(512)
+        var expectedLen = -1
+        while (running.get() && acc.size() < 8192) {
+            val chunk = ws.readPlaintext() ?: break
+            if (chunk.isEmpty()) continue
+            acc.write(chunk)
+            val cur = acc.toByteArray()
+            if (expectedLen < 0 && cur.size >= 2) {
+                expectedLen = ((cur[0].toInt() and 0xFF) shl 8) or (cur[1].toInt() and 0xFF)
+                if (expectedLen <= 0 || expectedLen > 4096) break
+            }
+            if (expectedLen > 0 && cur.size >= 2 + expectedLen) {
+                return cur.copyOfRange(2, 2 + expectedLen)
+            }
+        }
+        return null
     }
 
     private fun sendDnsUdpReply(udp: PacketCodec.UdpPacket, dnsPayload: ByteArray) {

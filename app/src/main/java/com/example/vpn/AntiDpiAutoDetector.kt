@@ -21,14 +21,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * Speed-Verified Automatic Anti-DPI Strategy Detector:
  *
  * Unlike ping-only scanners (which get fooled by ISPs that allow low-latency handshakes while
- * throttling bulk download/upload streams to near-zero), this detector benchmarks **6 distinct
- * transport inventions** end-to-end with **real Ping + real Download + real Upload**:
- *   1. Hydra Turbo (/24 Striping + IPv6 + Native BoringSSL)
- *   2. Chameleon Multi-Cut SNI (4-Record Shifting Split + Hydra /24)
- *   3. MSS Upload Shield (1.3-3.8 KB Upload Framing + Chameleon SNI + Hydra)
- *   4. TLS Hello Frag (12-36B) + Hydra /24
- *   5. TCP Segment Frag (16-48B) + Hydra /24
- *   6. Direct Baseline Native (Zero-overhead comparison)
+ * throttling bulk download/upload streams to near-zero), this detector benchmarks **6 genuinely
+ * distinct wire-level strategies** end-to-end with **real Ping + real Download + real Upload**:
+ *   1. Trojan-Web Prelude + Ghost-Framing + Hydra (Native BoringSSL fast-path)
+ *   2. Ghost-Framing + Hydra Native (zero prelude RTT, max raw throughput)
+ *   3. Zapret 1+SNI Desync + Ghost-Framing + Hydra (byte-1 + intra-SNI atomic split)
+ *   4. Trojan-Web + Chameleon SNI + MSS Upload Shield (anti upload tail-drop)
+ *   5. TCP Segment Frag (16-48B) + Ghost + Hydra
+ *   6. Direct Baseline Native (clean zero-overhead comparison)
  *
  * Ranks winners by **real composite Download + Upload throughput score** (with balanced upload
  * weight so asymmetric upload-throttled modes lose to truly fast bidirectional modes!).
@@ -75,9 +75,9 @@ object AntiDpiAutoDetector {
 
     fun buildStrategySpecs(): List<StrategySpec> = listOf(
         StrategySpec(
-            id = "hydra_turbo",
-            labelEn = "Hydra Turbo (/24 Striping + IPv6)",
-            labelFa = "هایدرا توربو (توزیع /24 + IPv6)",
+            id = "trojan_web_ghost",
+            labelEn = "Trojan-Web Prelude + Ghost + Hydra",
+            labelFa = "تروجان-وب (صفحه اول) + شبح + هایدرا",
             isNativeFastPath = true,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -90,6 +90,9 @@ object AntiDpiAutoDetector {
                 adaptiveIpQuarantine = true,
                 hydraEdgeStriping = true,
                 mssUploadShield = false,
+                sameSocketWebPrelude = true,
+                ghostTlsMorphing = true,
+                zapretByte1Split = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -97,9 +100,34 @@ object AntiDpiAutoDetector {
             tlsFragment = TlsFragmentConfig(enabled = false)
         ),
         StrategySpec(
-            id = "chameleon_sni",
-            labelEn = "Chameleon 4-Cut SNI + Hydra",
-            labelFa = "آفتاب‌پرست SNI (۴ برش) + هایدرا",
+            id = "ghost_hydra_native",
+            labelEn = "Ghost-Framing + Hydra Native",
+            labelFa = "فریم شبح ضد TLS + هایدرا بومی",
+            isNativeFastPath = true,
+            webCamouflage = WebCamouflageConfig(
+                enabled = true,
+                level = WebCamouflageLevel.LIGHT,
+                hedgedRace = true,
+                subnetDiversity = true,
+                ipv6Escape = true,
+                sniSurgicalSplit = true,
+                forceSniSplit = false,
+                adaptiveIpQuarantine = true,
+                hydraEdgeStriping = true,
+                mssUploadShield = false,
+                sameSocketWebPrelude = false,
+                ghostTlsMorphing = true,
+                zapretByte1Split = false,
+                shapePackets = true,
+                recycleIdlePool = true,
+                sendCoverTraffic = false
+            ),
+            tlsFragment = TlsFragmentConfig(enabled = false)
+        ),
+        StrategySpec(
+            id = "zapret_sni_ghost",
+            labelEn = "Zapret 1+SNI Desync + Ghost",
+            labelFa = "برش زاپرت 1+SNI + فریم شبح",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -112,6 +140,9 @@ object AntiDpiAutoDetector {
                 adaptiveIpQuarantine = true,
                 hydraEdgeStriping = true,
                 mssUploadShield = false,
+                sameSocketWebPrelude = true,
+                ghostTlsMorphing = true,
+                zapretByte1Split = true,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -119,9 +150,9 @@ object AntiDpiAutoDetector {
             tlsFragment = TlsFragmentConfig(enabled = false)
         ),
         StrategySpec(
-            id = "upload_shield",
-            labelEn = "MSS Upload Shield + Chameleon",
-            labelFa = "سپر آپلود MSS + آفتاب‌پرست",
+            id = "trojan_sni_mss",
+            labelEn = "Trojan-Web + Chameleon SNI + UL-Shield",
+            labelFa = "تروجان-وب + آفتاب‌پرست SNI + سپر آپلود",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -134,6 +165,9 @@ object AntiDpiAutoDetector {
                 adaptiveIpQuarantine = true,
                 hydraEdgeStriping = true,
                 mssUploadShield = true,
+                sameSocketWebPrelude = true,
+                ghostTlsMorphing = true,
+                zapretByte1Split = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -141,17 +175,9 @@ object AntiDpiAutoDetector {
             tlsFragment = TlsFragmentConfig(enabled = false)
         ),
         StrategySpec(
-            id = "direct_native",
-            labelEn = "Direct Native Baseline",
-            labelFa = "مستقیم بومی (بدون فیلتر)",
-            isNativeFastPath = true,
-            webCamouflage = WebCamouflageConfig(enabled = false),
-            tlsFragment = TlsFragmentConfig(enabled = false)
-        ),
-        StrategySpec(
-            id = "tls_hello_frag",
-            labelEn = "TLS Hello Frag (12-36B) + Hydra",
-            labelFa = "فرگمنت TLS Hello + هایدرا",
+            id = "tcp_desync_frag",
+            labelEn = "TCP Frag (16-48B) + Ghost + Hydra",
+            labelFa = "فرگمنت TCP (۱۶ تا ۴۸) + شبح + هایدرا",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -164,35 +190,9 @@ object AntiDpiAutoDetector {
                 adaptiveIpQuarantine = true,
                 hydraEdgeStriping = true,
                 mssUploadShield = false,
-                shapePackets = true,
-                recycleIdlePool = true,
-                sendCoverTraffic = false
-            ),
-            tlsFragment = TlsFragmentConfig(
-                enabled = true,
-                mode = TlsFragmentMode.TLS_HELLO,
-                lengthMin = 12,
-                lengthMax = 36,
-                intervalMinMs = 2,
-                intervalMaxMs = 6
-            )
-        ),
-        StrategySpec(
-            id = "tcp_seg_frag",
-            labelEn = "TCP Segment Frag (16-48B) + Hydra",
-            labelFa = "فرگمنت TCP Segment + هایدرا",
-            isNativeFastPath = false,
-            webCamouflage = WebCamouflageConfig(
-                enabled = true,
-                level = WebCamouflageLevel.BALANCED,
-                hedgedRace = true,
-                subnetDiversity = true,
-                ipv6Escape = true,
-                sniSurgicalSplit = false,
-                forceSniSplit = false,
-                adaptiveIpQuarantine = true,
-                hydraEdgeStriping = true,
-                mssUploadShield = false,
+                sameSocketWebPrelude = false,
+                ghostTlsMorphing = true,
+                zapretByte1Split = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -205,6 +205,14 @@ object AntiDpiAutoDetector {
                 intervalMinMs = 2,
                 intervalMaxMs = 6
             )
+        ),
+        StrategySpec(
+            id = "direct_native",
+            labelEn = "Direct Baseline Native",
+            labelFa = "مستقیم پایه بومی (حداقل سربار)",
+            isNativeFastPath = true,
+            webCamouflage = WebCamouflageConfig(enabled = false),
+            tlsFragment = TlsFragmentConfig(enabled = false)
         )
     )
 

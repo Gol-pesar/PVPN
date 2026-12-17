@@ -368,6 +368,12 @@ interface AppStrings {
     val settingsWebCamoHydraSubtitle: String
     val settingsWebCamoMssUploadTitle: String
     val settingsWebCamoMssUploadSubtitle: String
+    val settingsWebCamoTrojanPreludeTitle: String
+    val settingsWebCamoTrojanPreludeSubtitle: String
+    val settingsWebCamoGhostMorphTitle: String
+    val settingsWebCamoGhostMorphSubtitle: String
+    val settingsWebCamoZapretByte1Title: String
+    val settingsWebCamoZapretByte1Subtitle: String
     val autoDetectAction: String
     val autoDetectTitle: String
     val autoDetectSubtitle: String
@@ -731,8 +737,8 @@ private object FaStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "امکان باز کردن صفحه گوگل پلی وجود ندارد"
     override val settingsPlayStoreShareChooser = "اشتراک‌گذاری لینک نصب PalaNG"
     override val guideOpenPlayStoreChip = "نصب از گوگل پلی"
-    override val settingsWebCamoTitle = "موتور هوشمند ضد DPI (هایدرا و آفتاب‌پرست)"
-    override val settingsWebCamoSubtitle = "توزیع همزمان روی رنج‌های /24 کلودفلر (Hydra)، شکننده گیرکردن میانه اتصال، سپر آپلود MSS، برش ۴-تکه‌ای آفتاب‌پرست SNI و تشخیص خودکار بر اساس سرعت واقعی دانلود و آپلود"
+    override val settingsWebCamoTitle = "موتور فریب واقعی ضد DPI (تروجان-وب و شبح)"
+    override val settingsWebCamoSubtitle = "فریب صفحه وب روی همان سوکت (Trojan-Web)، فریم شبح ضد تشخیص TLS-در-TLS، برش زاپرت 1+SNI، توزیع هایدرا /24 و تست واقعی دانلود و آپلود"
     override val settingsWebCamoLevelLabel = "حالت عملکرد موتور ضد DPI"
     override val settingsWebCamoLevelAuto = "تشخیص خودکار دانلود و آپلود (Auto)"
     override val settingsWebCamoLevelLight = "سبک (سریع)"
@@ -771,9 +777,15 @@ private object FaStrings : AppStrings {
     override val settingsWebCamoHydraSubtitle = "هر اسلات استخر اتصال روی یک رنج /24 کاملاً مجزای کلودفلر باز می‌شود تا همزمان چند جریان بدون محدودیت سرعت یک آی‌پی کار کنند"
     override val settingsWebCamoMssUploadTitle = "سپر آپلود MSS (ضد محدودیت آپلود)"
     override val settingsWebCamoMssUploadSubtitle = "ارسال آپلود در قطعات متغیر ۱.۳ تا ۳.۸ کیلوبایتی هم‌تراز با MSS شبکه برای جلوگیری از افت و دراپ شدید آپلود روی اپراتورها"
+    override val settingsWebCamoTrojanPreludeTitle = "تروجان-وب: بازکردن صفحه روی همان سوکت"
+    override val settingsWebCamoTrojanPreludeSubtitle = "ابتدا یک درخواست واقعی GET / مرورگر کروم روی همان سوکت TLS می‌فرستد و پس از دریافت صفحه، اتصال را روی همان سوکت به WebSocket ارتقا می‌دهد تا DPI آن را وب‌گردی عادی تشخیص دهد"
+    override val settingsWebCamoGhostMorphTitle = "فریم شبح ضد تشخیص TLS-در-TLS (Ghost-Framing)"
+    override val settingsWebCamoGhostMorphSubtitle = "فریم‌های کنترلی PONG تصادفی و شکست نامتقارن ۴ بسته اول را درون همان بافر ارسال ادغام می‌کند تا الگوی سایز TLS-در-TLS کاملاً نابود شود (بدون ۱ میلی‌ثانیه تاخیر)"
+    override val settingsWebCamoZapretByte1Title = "برش زاپرت 1+SNI (Zapret Desync)"
+    override val settingsWebCamoZapretByte1Subtitle = "علاوه بر برش نام دامنه SNI، بایت اول ClientHello را در رکورد جداگانه و اتمیک می‌شکند تا فیلترهای سخت‌گیر SNI را خنثی کند"
     override val autoDetectAction = "تست خودکار سرعت و DPI"
     override val autoDetectTitle = "تشخیص خودکار بر اساس سرعت دانلود و آپلود"
-    override val autoDetectSubtitle = "۶ استراتژی جدید (هایدرا توربو، آفتاب‌پرست ۴-برش SNI، سپر آپلود MSS، مستقیم بومی، فرگمنت TLS و TCP) را با دانلود و آپلود واقعی تست می‌کند و سریع‌ترین حالت را انتخاب می‌کند"
+    override val autoDetectSubtitle = "۶ استراتژی واقعی (تروجان-وب+شبح، شبح بومی، زاپرت 1+SNI، سپر آپلود MSS، فرگمنت TCP و مستقیم پایه) را با دانلود و آپلود واقعی می‌سنجد و سریع‌ترین را انتخاب می‌کند"
     override val autoDetectStartAction = "شروع تست دانلود، آپلود و انتخاب خودکار"
     override val autoDetectStopAction = "توقف تست"
     override val autoDetectScanning = "در حال تست واقعی پینگ، دانلود و آپلود ۶ حالت..."
@@ -1121,8 +1133,8 @@ private object EnStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "Could not open Google Play"
     override val settingsPlayStoreShareChooser = "Share PalaNG install link"
     override val guideOpenPlayStoreChip = "Google Play"
-    override val settingsWebCamoTitle = "Hydra & Chameleon Anti-DPI Engine"
-    override val settingsWebCamoSubtitle = "Multi-/24 Hydra pool striping, mid-stream Stall-Breaker, MSS Upload Shield, Chameleon 4-cut SNI split, and real Download + Upload Auto-Detect"
+    override val settingsWebCamoTitle = "Trojan-Web & Ghost Anti-DPI Engine"
+    override val settingsWebCamoSubtitle = "Same-socket HTTP-first Trojan-Web prelude, Ghost-Framing anti-TLS-in-TLS morphing, Zapret 1+SNI atomic desync, Hydra /24 striping, and Download + Upload Auto-Detect"
     override val settingsWebCamoLevelLabel = "Anti-DPI Engine Mode"
     override val settingsWebCamoLevelAuto = "Auto-Detect Speed (DL + UL)"
     override val settingsWebCamoLevelLight = "Light (Fast)"
@@ -1161,9 +1173,15 @@ private object EnStrings : AppStrings {
     override val settingsWebCamoHydraSubtitle = "Pins each pre-warmed pool slot to a strictly distinct Cloudflare /24 subnet so parallel app flows bypass single-IPv4 throttles"
     override val settingsWebCamoMssUploadTitle = "MSS Upload Shield (Anti-Throttle)"
     override val settingsWebCamoMssUploadSubtitle = "Flushes upload chunks in 1.3-3.8 KB MSS-aligned frames to prevent asymmetric carrier upload tail-drop and blackholing"
+    override val settingsWebCamoTrojanPreludeTitle = "Trojan-Web Same-Socket HTTP Prelude"
+    override val settingsWebCamoTrojanPreludeSubtitle = "Fetches a real Chrome GET / keep-alive page on the same TLS socket before upgrading to WebSocket so DPI classifies the flow as ordinary web browsing"
+    override val settingsWebCamoGhostMorphTitle = "Ghost-Framing Anti-TLS-in-TLS Morph"
+    override val settingsWebCamoGhostMorphSubtitle = "Coalesces random RFC 6455 PONG chaff and splits the first 4 packets inside the same write buffer to destroy TLS-in-TLS size fingerprints with zero sleep"
+    override val settingsWebCamoZapretByte1Title = "Zapret 1+SNI Atomic Desync"
+    override val settingsWebCamoZapretByte1Subtitle = "Splits ClientHello at byte 1-2 plus inside the SNI hostname using single-write atomic TLS records to defeat strict SNI DPI"
     override val autoDetectAction = "Auto-Detect Speed"
     override val autoDetectTitle = "Speed-Verified Auto-Detect (DL + UL)"
-    override val autoDetectSubtitle = "Benchmarks 6 strategies (Hydra Turbo, Chameleon 4-Cut SNI, MSS Upload Shield, Direct Native, TLS & TCP Frag) with real Download + Upload + Ping and selects the fastest"
+    override val autoDetectSubtitle = "Benchmarks 6 distinct wire strategies (Trojan-Web+Ghost, Ghost Native, Zapret 1+SNI, Trojan+MSS Upload Shield, TCP Frag, Direct Baseline) with real Download + Upload + Ping"
     override val autoDetectStartAction = "Test Download, Upload & Auto-Select"
     override val autoDetectStopAction = "Stop Test"
     override val autoDetectScanning = "Testing real Ping, Download & Upload across 6 modes..."

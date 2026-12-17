@@ -1843,7 +1843,8 @@ class AmirEngineTest {
         assertFalse(defaultCfg.forceSniSplit)
         assertEquals("", defaultCfg.normalizedCoverPath())
         assertTrue(defaultCfg.summaryBadgeText().contains("AUTO"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("Race"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Trojan-Web"))
+        assertTrue(defaultCfg.summaryBadgeText().contains("Ghost"))
         assertTrue(defaultCfg.summaryBadgeText().contains("IPv6"))
         assertTrue(defaultCfg.summaryBadgeText().contains("SNI-Auto"))
         assertTrue(defaultCfg.summaryBadgeText().contains("Guard"))
@@ -2379,7 +2380,7 @@ class AmirEngineTest {
                 offSession.close()
             }
 
-            // 2. Phantom ON mode: Chrome WS headers + zero-sleep framing + clean AMIR handshake
+            // 2. Phantom ON mode (direct WS without prelude/ghost): Chrome WS headers + zero-sleep framing + clean AMIR handshake
             val phantomDialer = com.example.vpn.DirectAmirDialer(
                 socketProtector = null,
                 webCamouflage = com.example.model.WebCamouflageConfig(
@@ -2388,6 +2389,8 @@ class AmirEngineTest {
                     hedgedRace = true,
                     subnetDiversity = false,
                     ipv6Escape = false,
+                    sameSocketWebPrelude = false,
+                    ghostTlsMorphing = false,
                     sendCoverTraffic = false
                 )
             )
@@ -2421,7 +2424,7 @@ class AmirEngineTest {
         )
 
         // Scenario A (CRITICAL): direct_native has SUPER LOW 65ms ping but is throttled (12 KB/s DL, 4 KB/s UL)!
-        // upload_shield has higher 185ms ping but REAL fast 2600 KB/s DL + 1400 KB/s UL -> upload_shield MUST win!
+        // trojan_sni_mss has higher 185ms ping but REAL fast 2600 KB/s DL + 1400 KB/s UL -> trojan_sni_mss MUST win!
         val progressStates = mutableListOf<com.example.model.AutoDetectScanState>()
         val winnerA = com.example.vpn.AntiDpiAutoDetector.detectBestStrategy(
             profile = profile,
@@ -2436,7 +2439,7 @@ class AmirEngineTest {
                             routeLabel = "104.16.132.229"
                         )
                     )
-                    "hydra_turbo" -> Result.success(
+                    "trojan_web_ghost" -> Result.success(
                         com.example.model.TunnelSpeedTestResult(
                             pingMs = 110L,
                             downloadKbps = 1800L,
@@ -2444,7 +2447,7 @@ class AmirEngineTest {
                             routeLabel = "172.67.70.244"
                         )
                     )
-                    "chameleon_sni" -> Result.success(
+                    "zapret_sni_ghost" -> Result.success(
                         com.example.model.TunnelSpeedTestResult(
                             pingMs = 150L,
                             downloadKbps = 1900L,
@@ -2452,7 +2455,7 @@ class AmirEngineTest {
                             routeLabel = "104.18.12.5"
                         )
                     )
-                    "upload_shield" -> Result.success(
+                    "trojan_sni_mss" -> Result.success(
                         com.example.model.TunnelSpeedTestResult(
                             pingMs = 185L,
                             downloadKbps = 2600L,
@@ -2460,7 +2463,7 @@ class AmirEngineTest {
                             routeLabel = "104.21.44.9"
                         )
                     )
-                    "tls_hello_frag" -> Result.success(
+                    "tcp_desync_frag" -> Result.success(
                         com.example.model.TunnelSpeedTestResult(
                             pingMs = 210L,
                             downloadKbps = 900L,
@@ -2475,18 +2478,20 @@ class AmirEngineTest {
         assertTrue("Winner must be found", winnerA != null)
         assertEquals(
             "Fast Download+Upload mode must beat low-ping throttled mode and one-way upload-blackholed mode",
-            "upload_shield",
+            "trojan_sni_mss",
             winnerA!!.id
         )
         assertEquals(2600L, winnerA.downloadKbps)
         assertEquals(1400L, winnerA.uploadKbps)
         assertTrue(winnerA.webCamouflage.effectiveMssUploadShield)
+        assertTrue(winnerA.webCamouflage.effectiveSameSocketWebPrelude)
+        assertTrue(winnerA.webCamouflage.effectiveGhostTlsMorphing)
         assertEquals(6, progressStates.last().results.size)
         assertFalse(progressStates.last().isScanning)
 
         // Cached winner must be retrievable for instant reconnect
         val cached = com.example.vpn.AntiDpiAutoDetector.getCachedWinner(profile.id)
-        assertEquals("upload_shield", cached?.id)
+        assertEquals("trojan_sni_mss", cached?.id)
 
         // Scenario B: Legacy ping-only probe fallback still prefers native fast path within 45ms
         com.example.vpn.AntiDpiAutoDetector.invalidateWinner(profile.id)
@@ -2496,15 +2501,17 @@ class AmirEngineTest {
             profile = profile,
             customProbeFn = { spec ->
                 when (spec.id) {
-                    "direct_native", "hydra_turbo" -> Result.failure(java.io.IOException("Connection reset by peer"))
-                    "chameleon_sni" -> Result.success(com.example.model.PingResult(142L, true, "104.16.132.229"))
-                    "tls_hello_frag" -> Result.success(com.example.model.PingResult(215L, true, "104.16.132.229"))
+                    "direct_native", "trojan_web_ghost", "ghost_hydra_native" ->
+                        Result.failure(java.io.IOException("Connection reset by peer"))
+                    "zapret_sni_ghost" -> Result.success(com.example.model.PingResult(142L, true, "104.16.132.229"))
+                    "tcp_desync_frag" -> Result.success(com.example.model.PingResult(215L, true, "104.16.132.229"))
                     else -> Result.failure(java.io.IOException("Timeout"))
                 }
             }
         )
         assertTrue("Fallback winner must be found when native modes fail", winnerB != null)
-        assertEquals("chameleon_sni", winnerB!!.id)
+        assertEquals("zapret_sni_ghost", winnerB!!.id)
+        assertTrue(winnerB.webCamouflage.effectiveZapretByte1Split)
         assertTrue(winnerB.webCamouflage.effectiveForceSniSplit)
         assertFalse(winnerB.tlsFragment.enabled)
 
@@ -2707,7 +2714,382 @@ class AmirEngineTest {
         com.example.vpn.AntiDpiFlowGuard.resetForTest()
     }
 
+    @Test
+    fun `trojanWeb sameSocketPrelude upgrades on same socket with GhostFraming PONG morphing and selfHeals on Connection close`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+        val secret = "trojan-ghost-e2e-uuid-555"
+        val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val preludeHeadersSeen = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val wsUpgradeHeadersSeen = java.util.Collections.synchronizedList(mutableListOf<Map<String, String>>())
+        val pongFramesSeen = java.util.concurrent.atomic.AtomicInteger(0)
+        val binaryFramesForDataMsg = java.util.concurrent.atomic.AtomicInteger(0)
+        val socketsAccepted = java.util.concurrent.atomic.AtomicInteger(0)
+
+        fun b64NoWrap(data: ByteArray): String {
+            val alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            val sb = StringBuilder()
+            var i = 0
+            while (i < data.size) {
+                val b0 = data[i++].toInt() and 0xFF
+                val has1 = i < data.size
+                val b1 = if (has1) data[i++].toInt() and 0xFF else 0
+                val has2 = i < data.size
+                val b2 = if (has2) data[i++].toInt() and 0xFF else 0
+                sb.append(alpha[b0 ushr 2])
+                sb.append(alpha[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+                sb.append(if (has1) alpha[((b1 and 0x0F) shl 2) or (b2 ushr 6)] else '=')
+                sb.append(if (has2) alpha[b2 and 0x3F] else '=')
+            }
+            return sb.toString()
+        }
+
+        fun readHttp(inp: java.io.BufferedInputStream): Pair<String, Map<String, String>> {
+            fun readLine(): String {
+                val sb = StringBuilder()
+                while (true) {
+                    val c = inp.read()
+                    if (c == -1) break
+                    if (c == '\n'.code) {
+                        if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
+                        break
+                    }
+                    sb.append(c.toChar())
+                }
+                return sb.toString()
+            }
+            val line = readLine()
+            val hdrs = mutableMapOf<String, String>()
+            while (true) {
+                val h = readLine()
+                if (h.isEmpty()) break
+                val idx = h.indexOf(':')
+                if (idx > 0) hdrs[h.substring(0, idx).trim().lowercase()] = h.substring(idx + 1).trim()
+            }
+            return line to hdrs
+        }
+
+        fun readWsFrame(inp: java.io.BufferedInputStream): Pair<Int, ByteArray> {
+            fun rb(): Int {
+                val v = inp.read()
+                if (v == -1) throw java.io.EOFException()
+                return v
+            }
+            val b0 = rb()
+            val b1 = rb()
+            val op = b0 and 0x0F
+            var len = b1 and 0x7F
+            if (len == 126) len = (rb() shl 8) or rb()
+            val mask = if ((b1 and 0x80) != 0) ByteArray(4) { rb().toByte() } else null
+            val payload = ByteArray(len)
+            var off = 0
+            while (off < len) {
+                val n = inp.read(payload, off, len - off)
+                if (n <= 0) throw java.io.EOFException()
+                off += n
+            }
+            if (mask != null) {
+                for (i in 0 until len) payload[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
+            }
+            return op to payload
+        }
+
+        fun writeServerWs(out: java.io.OutputStream, payload: ByteArray) {
+            out.write(0x82)
+            if (payload.size < 126) {
+                out.write(payload.size)
+            } else {
+                out.write(126)
+                out.write((payload.size ushr 8) and 0xFF)
+                out.write(payload.size and 0xFF)
+            }
+            out.write(payload)
+            out.flush()
+        }
+
+        fun handleWsUpgradeAndEcho(
+            inp: java.io.BufferedInputStream,
+            out: java.io.OutputStream,
+            wsHdrs: Map<String, String>,
+            expectedPlainLen: Int,
+            trackDataSplits: Boolean
+        ) {
+            wsUpgradeHeadersSeen.add(wsHdrs)
+            val wsKey = wsHdrs["sec-websocket-key"] ?: error("Missing Sec-WebSocket-Key")
+            val accept = b64NoWrap(
+                java.security.MessageDigest.getInstance("SHA-1")
+                    .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
+            )
+            val subproto = wsHdrs["sec-websocket-protocol"] ?: "chat.v2"
+            out.write(
+                ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                    "Sec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: $subproto\r\n\r\n").toByteArray(Charsets.US_ASCII)
+            )
+            out.flush()
+
+            // Skip RFC 6455 unsolicited PONG (0xA) Ghost-Framing chaff before Init (just like Cloudflare Edge!)
+            var initPayload: ByteArray
+            while (true) {
+                val (op, payload) = readWsFrame(inp)
+                if (op == 0xA) {
+                    pongFramesSeen.incrementAndGet()
+                    continue
+                }
+                assertEquals("Expected Binary AMIR Init frame", 0x2, op)
+                initPayload = payload
+                break
+            }
+            val nonce = initPayload.copyOfRange(0, AmirProtocol.NONCE_SIZE)
+            val key = AmirProtocol.deriveKey(secret, nonce)
+            val ackPlain = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8))
+                .copyOfRange(0, AmirProtocol.ACK_TAG_SIZE)
+            writeServerWs(out, AmirProtocol.xorCopy(ackPlain, 0, ackPlain.size, key))
+
+            // Collect encrypted plaintext across split binary frames + ignore PONG chaff
+            val collected = java.io.ByteArrayOutputStream()
+            while (collected.size() < expectedPlainLen) {
+                val (op, payload) = readWsFrame(inp)
+                if (op == 0xA) {
+                    pongFramesSeen.incrementAndGet()
+                    continue
+                }
+                assertEquals(0x2, op)
+                if (trackDataSplits) binaryFramesForDataMsg.incrementAndGet()
+                collected.write(AmirProtocol.xorCopy(payload, 0, payload.size, key))
+            }
+            val reply = ("OK:" + collected.toByteArray().toString(Charsets.US_ASCII)).toByteArray(Charsets.US_ASCII)
+            writeServerWs(out, AmirProtocol.xorCopy(reply, 0, reply.size, key))
+        }
+
+        // Part A: Keep-Alive Origin supports Trojan-Web Prelude + Ghost-Framing on ONE TCP socket
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val msgText = "HELLO-TROJAN-WEB-AND-GHOST-FRAMING-PAYLOAD-1234567890-ABCDEF"
+            val srvThread = Thread {
+                try {
+                    srv.accept().use { sock ->
+                        socketsAccepted.incrementAndGet()
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+
+                        // Request 1 on socket: Real Chrome GET /<doc> HTTP/1.1 prelude
+                        val (req1Line, req1Hdrs) = readHttp(inp)
+                        preludeHeadersSeen.add("$req1Line|${req1Hdrs["sec-fetch-mode"]}|${req1Hdrs["connection"]}")
+                        assertTrue("First request must be HTTP GET prelude, got $req1Line", req1Line.startsWith("GET /") && req1Line.endsWith(" HTTP/1.1"))
+                        val html = "<html><body>Welcome to Normal Site</body></html>"
+                        out.write(
+                            ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${html.length}\r\n" +
+                                "Connection: keep-alive\r\n\r\n$html").toByteArray(Charsets.US_ASCII)
+                        )
+                        out.flush()
+
+                        // Request 2 on EXACT SAME SOCKET: Upgrade: websocket with Referer!
+                        val (req2Line, req2Hdrs) = readHttp(inp)
+                        assertTrue("Second request on same socket must be WS upgrade", req2Line.startsWith("GET /ws"))
+                        handleWsUpgradeAndEcho(inp, out, req2Hdrs, msgText.length, trackDataSplits = true)
+                    }
+                } catch (t: Throwable) {
+                    serverErr.set(t)
+                }
+            }.apply { start() }
+
+            val profile = VpnProfile(
+                name = "Trojan Ghost E2E",
+                uuid = secret,
+                workerHost = "127.0.0.1",
+                workerUrl = "ws://127.0.0.1:${srv.localPort}/ws",
+                cleanIp = "",
+                useCleanIp = false
+            )
+            val dialer = com.example.vpn.DirectAmirDialer(
+                socketProtector = null,
+                webCamouflage = com.example.model.WebCamouflageConfig(
+                    enabled = true,
+                    level = com.example.model.WebCamouflageLevel.BALANCED,
+                    sameSocketWebPrelude = true,
+                    ghostTlsMorphing = true,
+                    hedgedRace = false,
+                    subnetDiversity = false,
+                    ipv6Escape = false
+                )
+            )
+            val session = dialer.openTunnel(profile, "example.com", 443, countAsActiveTunnel = false, usePool = false)
+            try {
+                val payload = msgText.toByteArray(Charsets.US_ASCII)
+                session.sendPlaintext(payload, 0, payload.size)
+                assertEquals("OK:$msgText", session.readPlaintext()?.toString(Charsets.US_ASCII))
+            } finally {
+                session.close()
+            }
+
+            srvThread.join(5_000)
+            assertEquals("Trojan-Web server error", null, serverErr.get())
+            assertEquals("Prelude + WS Upgrade must reuse EXACTLY 1 TCP socket", 1, socketsAccepted.get())
+            assertEquals(1, preludeHeadersSeen.size)
+            assertTrue(preludeHeadersSeen[0].contains("navigate|keep-alive"))
+            assertTrue(
+                "Post-prelude WS upgrade must include Referer header, got ${wsUpgradeHeadersSeen[0]["referer"]}",
+                wsUpgradeHeadersSeen[0]["referer"]?.startsWith("http://") == true
+            )
+            assertTrue("Ghost-Framing must emit RFC 6455 unsolicited PONG chaff frames", pongFramesSeen.get() >= 2)
+            assertEquals("First outgoing burst >= 32B must split asymmetrically into 2 binary frames", 2, binaryFramesForDataMsg.get())
+        }
+
+        // Part B: Self-Healing Fallback when origin replies Connection: close to GET / prelude
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+        val fallbackErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val fallbackSockets = java.util.concurrent.atomic.AtomicInteger(0)
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val msgText = "SELF-HEAL-FALLBACK"
+            val srvThread = Thread {
+                try {
+                    // Socket 1: receives GET /, replies Connection: close (host doesn't support keep-alive upgrade)
+                    srv.accept().use { sock ->
+                        fallbackSockets.incrementAndGet()
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val (line, _) = readHttp(inp)
+                        assertTrue("Socket 1 should receive HTTP GET prelude, got $line", line.startsWith("GET /") && line.endsWith(" HTTP/1.1"))
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK".toByteArray(Charsets.US_ASCII))
+                        out.flush()
+                    }
+                    // Socket 2: client auto-retries WITHOUT prelude and completes WS handshake directly
+                    srv.accept().use { sock ->
+                        fallbackSockets.incrementAndGet()
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val (line, hdrs) = readHttp(inp)
+                        assertTrue("Socket 2 retry must go straight to GET /ws, got $line", line.startsWith("GET /ws"))
+                        handleWsUpgradeAndEcho(inp, out, hdrs, msgText.length, trackDataSplits = false)
+                    }
+                } catch (t: Throwable) {
+                    fallbackErr.set(t)
+                }
+            }.apply { start() }
+
+            val profile = VpnProfile(
+                name = "Self Heal E2E",
+                uuid = secret,
+                workerHost = "127.0.0.1",
+                workerUrl = "ws://127.0.0.1:${srv.localPort}/ws",
+                cleanIp = "",
+                useCleanIp = false
+            )
+            val dialer = com.example.vpn.DirectAmirDialer(
+                socketProtector = null,
+                webCamouflage = com.example.model.WebCamouflageConfig(
+                    enabled = true,
+                    level = com.example.model.WebCamouflageLevel.BALANCED,
+                    sameSocketWebPrelude = true,
+                    ghostTlsMorphing = true,
+                    hedgedRace = false,
+                    subnetDiversity = false,
+                    ipv6Escape = false
+                )
+            )
+            val session = dialer.openTunnel(profile, "example.com", 443, countAsActiveTunnel = false, usePool = false)
+            try {
+                val payload = msgText.toByteArray(Charsets.US_ASCII)
+                session.sendPlaintext(payload, 0, payload.size)
+                assertEquals("OK:$msgText", session.readPlaintext()?.toString(Charsets.US_ASCII))
+            } finally {
+                session.close()
+            }
+
+            srvThread.join(5_000)
+            assertEquals("Self-heal server error", null, fallbackErr.get())
+            assertEquals("Expected prelude probe + transparent direct retry (2 sockets)", 2, fallbackSockets.get())
+            assertTrue(
+                "Host must be cached as prelude-unsupported so subsequent dials skip GET /",
+                com.example.vpn.AntiDpiFlowGuard.isWebPreludeUnsupported("127.0.0.1:${srv.localPort}")
+            )
+        }
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+    }
+
+    @Test
+    fun `zapret byte1 plus SNI desync emits singleWrite atomic TLS records and OFF mode baseline RTT orders fastest IP first`() {
+        // 1. Zapret 1+SNI Desync (targetRecords = 5) puts cut 0 at byte 1..2 AND splits inside SNI,
+        //    and TlsFragmentOutputStream writes each TLS record in a SINGLE atomic write() call!
+        val host = "fast-worker.example.workers.dev"
+        val hostBytes = host.toByteArray(Charsets.US_ASCII)
+        val sniEntryLen = 1 + 2 + hostBytes.size
+        val sniExtDataLen = 2 + sniEntryLen
+        val extsTotalLen = 4 + sniExtDataLen
+        val chOut = java.io.ByteArrayOutputStream()
+        chOut.write(0x01)
+        chOut.write(byteArrayOf(0x00, 0x00, 0x00))
+        chOut.write(byteArrayOf(0x03, 0x03))
+        chOut.write(ByteArray(32) { it.toByte() })
+        chOut.write(0x00)
+        chOut.write(byteArrayOf(0x00, 0x04, 0x13, 0x01, 0x13, 0x02))
+        chOut.write(byteArrayOf(0x01, 0x00))
+        chOut.write((extsTotalLen ushr 8) and 0xFF)
+        chOut.write(extsTotalLen and 0xFF)
+        chOut.write(byteArrayOf(0x00, 0x00))
+        chOut.write((sniExtDataLen ushr 8) and 0xFF)
+        chOut.write(sniExtDataLen and 0xFF)
+        chOut.write((sniEntryLen ushr 8) and 0xFF)
+        chOut.write(sniEntryLen and 0xFF)
+        chOut.write(0x00)
+        chOut.write((hostBytes.size ushr 8) and 0xFF)
+        chOut.write(hostBytes.size and 0xFF)
+        val sniStart = chOut.size()
+        chOut.write(hostBytes)
+        val body = chOut.toByteArray()
+
+        val cuts = com.example.vpn.TlsFragmentOutputStream.computeSurgicalSplitPoints(
+            buf = body,
+            payloadStart = 0,
+            recordLen = body.size,
+            targetRecords = 5,
+            random = kotlin.random.Random(7)
+        )
+        assertTrue("Zapret 1+SNI must emit >= 3 cuts, got $cuts", cuts.size >= 3)
+        assertTrue("Zapret cut[0] must be byte 1 or 2, got ${cuts[0]}", cuts[0] in 1..2)
+        assertTrue("Zapret must also cut inside SNI hostname ($sniStart..${sniStart + hostBytes.size}): $cuts",
+            cuts.any { it > sniStart && it < sniStart + hostBytes.size })
+
+        // Verify atomic single-write TLS records (1 write() per TLS record, never a 5-byte header write)
+        val writeSizes = mutableListOf<Int>()
+        val recorder = object : java.io.OutputStream() {
+            override fun write(b: Int) { writeSizes.add(1) }
+            override fun write(b: ByteArray, off: Int, len: Int) { writeSizes.add(len) }
+        }
+        val tlsRecord = ByteArray(5 + body.size)
+        tlsRecord[0] = 0x16
+        tlsRecord[1] = 0x03
+        tlsRecord[2] = 0x01
+        tlsRecord[3] = ((body.size ushr 8) and 0xFF).toByte()
+        tlsRecord[4] = (body.size and 0xFF).toByte()
+        System.arraycopy(body, 0, tlsRecord, 5, body.size)
+
+        val fragOut = com.example.vpn.TlsFragmentOutputStream(
+            delegate = recorder,
+            config = com.example.model.TlsFragmentConfig(enabled = false),
+            surgicalSniSplit = true,
+            surgicalRecordCount = 5
+        )
+        fragOut.write(tlsRecord)
+        assertEquals("Expected exactly cuts.size + 1 atomic TLS record writes", cuts.size + 1, writeSizes.size)
+        assertTrue("No write should be an anomalous 5-byte TLS header-only write: $writeSizes", writeSizes.all { it > 5 })
+
+        // 2. OFF-mode baseline RTT EWMA cache remembers fast IPs and deprioritizes failed IPs
+        com.example.vpn.DirectAmirDialer.resetBaselineRttForTest()
+        val ips = listOf("104.16.1.1", "104.17.2.2", "172.67.3.3")
+        com.example.vpn.DirectAmirDialer.penalizeBaselineIp("104.16.1.1")
+        com.example.vpn.DirectAmirDialer.recordBaselineIpRtt("172.67.3.3", 48L)
+        com.example.vpn.DirectAmirDialer.recordBaselineIpRtt("104.17.2.2", 180L)
+        val ordered = com.example.vpn.DirectAmirDialer.orderBaselineIps(ips)
+        assertEquals("Fastest IP (48ms) must be tried first in OFF mode", "172.67.3.3", ordered[0])
+        assertEquals("Slow IP (180ms) must be second", "104.17.2.2", ordered[1])
+        assertEquals("Penalized failed IP must move to the back", "104.16.1.1", ordered[2])
+        com.example.vpn.DirectAmirDialer.resetBaselineRttForTest()
+    }
+
 }
+
 
 
 

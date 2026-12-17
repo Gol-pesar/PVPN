@@ -454,7 +454,10 @@ data class WebCamouflageConfig(
     val adaptiveIpQuarantine: Boolean = true,
     val forceSniSplit: Boolean = false,
     val hydraEdgeStriping: Boolean = true,
-    val mssUploadShield: Boolean = false
+    val mssUploadShield: Boolean = false,
+    val sameSocketWebPrelude: Boolean = true,
+    val ghostTlsMorphing: Boolean = true,
+    val zapretByte1Split: Boolean = false
 ) {
     val isActive: Boolean
         get() = enabled
@@ -474,6 +477,15 @@ data class WebCamouflageConfig(
     val effectiveMssUploadShield: Boolean
         get() = enabled && mssUploadShield
 
+    val effectiveSameSocketWebPrelude: Boolean
+        get() = enabled && sameSocketWebPrelude && level != WebCamouflageLevel.LIGHT
+
+    val effectiveGhostTlsMorphing: Boolean
+        get() = enabled && ghostTlsMorphing
+
+    val effectiveZapretByte1Split: Boolean
+        get() = enabled && (zapretByte1Split || level == WebCamouflageLevel.WARFARE)
+
     val effectiveIpv6Escape: Boolean
         get() = enabled && ipv6Escape
 
@@ -481,7 +493,7 @@ data class WebCamouflageConfig(
         get() = enabled && sniSurgicalSplit
 
     val effectiveForceSniSplit: Boolean
-        get() = enabled && sniSurgicalSplit && (forceSniSplit || level == WebCamouflageLevel.STRICT || level == WebCamouflageLevel.WARFARE)
+        get() = enabled && (zapretByte1Split || (sniSurgicalSplit && (forceSniSplit || level == WebCamouflageLevel.STRICT || level == WebCamouflageLevel.WARFARE)))
 
     val effectiveAdaptiveQuarantine: Boolean
         get() = enabled && adaptiveIpQuarantine
@@ -581,11 +593,16 @@ data class WebCamouflageConfig(
             WebCamouflageLevel.WARFARE -> "Phantom"
         }
         val flags = buildList {
+            if (sameSocketWebPrelude && level != WebCamouflageLevel.LIGHT) add("Trojan-Web")
+            if (ghostTlsMorphing) add("Ghost")
+            if (zapretByte1Split || level == WebCamouflageLevel.WARFARE) {
+                add("Zapret-1+SNI")
+            } else if (sniSurgicalSplit) {
+                add(if (effectiveForceSniSplit) "Chameleon-SNI" else "SNI-Auto")
+            }
             if (hydraEdgeStriping && level != WebCamouflageLevel.LIGHT) add("Hydra")
-            if (hedgedRace) add("Race")
             if (mssUploadShield) add("UL-Shield")
             if (ipv6Escape) add("IPv6")
-            if (sniSurgicalSplit) add(if (effectiveForceSniSplit) "Chameleon-SNI" else "SNI-Auto")
             if (adaptiveIpQuarantine) add("Guard")
         }
         return if (flags.isEmpty()) "$lvl • Direct" else "$lvl • ${flags.joinToString(" · ")}"

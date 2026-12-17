@@ -100,6 +100,9 @@ internal fun WebCamouflageSettingsCard(
     onApplyAutoDetectResult: (AutoDetectProbeResult) -> Unit
 ) {
     var draftLevel by remember(webCamouflage.level) { mutableStateOf(webCamouflage.level) }
+    var draftTrojanPrelude by remember(webCamouflage.sameSocketWebPrelude) { mutableStateOf(webCamouflage.sameSocketWebPrelude) }
+    var draftGhostMorph by remember(webCamouflage.ghostTlsMorphing) { mutableStateOf(webCamouflage.ghostTlsMorphing) }
+    var draftZapretByte1 by remember(webCamouflage.zapretByte1Split) { mutableStateOf(webCamouflage.zapretByte1Split) }
     var draftHedgedRace by remember(webCamouflage.hedgedRace) { mutableStateOf(webCamouflage.hedgedRace) }
     var draftSubnetDiv by remember(webCamouflage.subnetDiversity) { mutableStateOf(webCamouflage.subnetDiversity) }
     var draftHydraStriping by remember(webCamouflage.hydraEdgeStriping) { mutableStateOf(webCamouflage.hydraEdgeStriping) }
@@ -130,7 +133,10 @@ internal fun WebCamouflageSettingsCard(
         adaptiveIpQuarantine = draftQuarantine,
         forceSniSplit = draftForceSni,
         hydraEdgeStriping = draftHydraStriping,
-        mssUploadShield = draftMssUploadShield
+        mssUploadShield = draftMssUploadShield,
+        sameSocketWebPrelude = draftTrojanPrelude,
+        ghostTlsMorphing = draftGhostMorph,
+        zapretByte1Split = draftZapretByte1
     )
 
     PalangPanel(
@@ -405,6 +411,32 @@ internal fun WebCamouflageSettingsCard(
                     PalangHairlineDivider(isDark = isDark)
 
                     PalangToggleRow(
+                        icon = Icons.Filled.Http,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoTrojanPreludeTitle,
+                        subtitle = strings.settingsWebCamoTrojanPreludeSubtitle,
+                        checked = draftTrojanPrelude,
+                        isDark = isDark,
+                        onCheckedChange = { draftTrojanPrelude = it },
+                        switchTestTag = "web_camo_trojan_prelude_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.AutoAwesome,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoGhostMorphTitle,
+                        subtitle = strings.settingsWebCamoGhostMorphSubtitle,
+                        checked = draftGhostMorph,
+                        isDark = isDark,
+                        onCheckedChange = { draftGhostMorph = it },
+                        switchTestTag = "web_camo_ghost_morph_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
                         icon = Icons.Filled.AltRoute,
                         iconTint = MaterialTheme.colorScheme.secondary,
                         title = strings.settingsWebCamoHedgedRaceTitle,
@@ -493,6 +525,19 @@ internal fun WebCamouflageSettingsCard(
                             onCheckedChange = { draftForceSni = it },
                             switchTestTag = "web_camo_force_sni_switch"
                         )
+
+                        PalangHairlineDivider(isDark = isDark)
+
+                        PalangToggleRow(
+                            icon = Icons.Filled.Bolt,
+                            iconTint = MaterialTheme.colorScheme.secondary,
+                            title = strings.settingsWebCamoZapretByte1Title,
+                            subtitle = strings.settingsWebCamoZapretByte1Subtitle,
+                            checked = draftZapretByte1,
+                            isDark = isDark,
+                            onCheckedChange = { draftZapretByte1 = it },
+                            switchTestTag = "web_camo_zapret_byte1_switch"
+                        )
                     }
 
                     PalangHairlineDivider(isDark = isDark)
@@ -578,6 +623,9 @@ internal fun WebCamouflageSettingsCard(
                             onClick = {
                                 val def = WebCamouflageConfig(enabled = true)
                                 draftLevel = def.level
+                                draftTrojanPrelude = def.sameSocketWebPrelude
+                                draftGhostMorph = def.ghostTlsMorphing
+                                draftZapretByte1 = def.zapretByte1Split
                                 draftHedgedRace = def.hedgedRace
                                 draftSubnetDiv = def.subnetDiversity
                                 draftHydraStriping = def.hydraEdgeStriping
@@ -626,7 +674,10 @@ internal fun WebCamouflageSettingsCard(
                                         adaptiveIpQuarantine = draftQuarantine,
                                         forceSniSplit = draftForceSni,
                                         hydraEdgeStriping = draftHydraStriping,
-                                        mssUploadShield = draftMssUploadShield
+                                        mssUploadShield = draftMssUploadShield,
+                                        sameSocketWebPrelude = draftTrojanPrelude,
+                                        ghostTlsMorphing = draftGhostMorph,
+                                        zapretByte1Split = draftZapretByte1
                                     )
                                 )
                             },

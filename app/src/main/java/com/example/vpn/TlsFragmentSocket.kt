@@ -153,21 +153,22 @@ class TlsFragmentOutputStream(
             random = random
         )
 
-        val header = ByteArray(5)
-        header[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
-        header[1] = versionMajor
-        header[2] = versionMinor
-
         var cursor = 0
         for (idx in 0..cuts.size) {
             val segEnd = if (idx < cuts.size) cuts[idx] else recordLen
             val chunkSize = segEnd - cursor
             if (chunkSize <= 0) continue
 
-            header[3] = ((chunkSize ushr 8) and 0xFF).toByte()
-            header[4] = (chunkSize and 0xFF).toByte()
-            out.write(header, 0, 5)
-            out.write(b, payloadStart + cursor, chunkSize)
+            // Atomic single-write TLS record: header(5) + payload(chunkSize) sent in ONE write()
+            // syscall so TCP_NODELAY emits ONE clean segment per TLS record (never an anomalous 5B segment).
+            val recordPkt = ByteArray(5 + chunkSize)
+            recordPkt[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
+            recordPkt[1] = versionMajor
+            recordPkt[2] = versionMinor
+            recordPkt[3] = ((chunkSize ushr 8) and 0xFF).toByte()
+            recordPkt[4] = (chunkSize and 0xFF).toByte()
+            System.arraycopy(b, payloadStart + cursor, recordPkt, 5, chunkSize)
+            out.write(recordPkt)
             out.flush()
 
             cursor = segEnd
@@ -215,22 +216,22 @@ class TlsFragmentOutputStream(
             return
         }
 
-        // Split the TLS Handshake payload into valid multiple TLS Handshake records.
+        // Split the TLS Handshake payload into valid multiple atomic TLS Handshake records.
         val payloadStart = off + 5
         var cursor = 0
-        val header = ByteArray(5)
-        header[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
-        header[1] = versionMajor
-        header[2] = versionMinor
 
         while (cursor < recordLen) {
             val remaining = recordLen - cursor
             val chunkSize = pickChunkSize(remaining)
-            header[3] = ((chunkSize ushr 8) and 0xFF).toByte()
-            header[4] = (chunkSize and 0xFF).toByte()
+            val recordPkt = ByteArray(5 + chunkSize)
+            recordPkt[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
+            recordPkt[1] = versionMajor
+            recordPkt[2] = versionMinor
+            recordPkt[3] = ((chunkSize ushr 8) and 0xFF).toByte()
+            recordPkt[4] = (chunkSize and 0xFF).toByte()
+            System.arraycopy(b, payloadStart + cursor, recordPkt, 5, chunkSize)
 
-            out.write(header, 0, 5)
-            out.write(b, payloadStart + cursor, chunkSize)
+            out.write(recordPkt)
             out.flush()
 
             cursor += chunkSize
@@ -377,6 +378,21 @@ class TlsFragmentOutputStream(
             if (sniLen < 2) {
                 return if (start in 1 until recordLen) listOf(start) else emptyList()
             }
+            if (targetRecords >= 5 && sniLen >= 4) {
+                // Zapret / GoodbyeDPI 1+SNI Desync:
+                // Record #1 carries ONLY byte 0 (or bytes 0..1) of the ClientHello header, breaking
+                // DPI parsers that require handshake-type + length + SNI inside TCP segment #1,
+                // followed by randomized cuts right across the SNI hostname itself.
+                val byte1Cut = random.nextInt(1, 3).coerceAtMost((start - 1).coerceAtLeast(1))
+                val mid = (start + maxOf(1, sniLen / 2)).coerceIn(start + 1, end - 1)
+                val cuts = mutableListOf(byte1Cut, mid)
+                if (sniLen >= 7) {
+                    val c1 = (start + random.nextInt(1, maxOf(2, sniLen / 3 + 1))).coerceIn(start + 1, end - 2)
+                    val c2 = (c1 + random.nextInt(2, maxOf(3, (end - c1) - 1))).coerceIn(c1 + 1, end - 1)
+                    return listOf(byte1Cut, c1, c2).distinct().sorted()
+                }
+                return cuts.distinct().sorted()
+            }
             if (targetRecords >= 4 && sniLen >= 6 && start >= 32) {
                 val preMax = (start - 6).coerceAtLeast(24)
                 val preCut = random.nextInt(20, maxOf(21, minOf(preMax, 64)))
@@ -445,8 +461,9 @@ class TlsFragmentEngineSocket(
     @Volatile
     private var handshakeComplete = false
 
-    // Invariant: netInBuf is ALWAYS kept in WRITE mode between unwrap calls
-    // (0..position = unread ciphertext bytes currently buffered).
+    // Invariant: netInBuf is ALWAYS kept in READ mode between unwrap calls
+    // (position..limit = unread ciphertext bytes). Compacted ONLY when needed before reading
+    // from rawIn, eliminating 48 KB array-shift copies on every single 16 KB TLS record!
     private var netInBuf: ByteBuffer
     private var netOutBuf: ByteBuffer
     private var appInBuf: ByteBuffer
@@ -485,7 +502,7 @@ class TlsFragmentEngineSocket(
         }
         val packetSize = maxOf(engine.session.packetBufferSize, 32_768)
         val appSize = maxOf(engine.session.applicationBufferSize, 32_768)
-        netInBuf = ByteBuffer.allocate(packetSize * 2)
+        netInBuf = ByteBuffer.allocate(packetSize * 2).apply { limit(0) }
         netOutBuf = ByteBuffer.allocate(packetSize)
         appInBuf = ByteBuffer.allocate(appSize)
     }
@@ -574,19 +591,14 @@ class TlsFragmentEngineSocket(
 
     private fun unwrapHandshakeLocked(): SSLEngineResult.HandshakeStatus {
         synchronized(unwrapLock) {
-            if (netInBuf.position() == 0) {
+            if (!netInBuf.hasRemaining()) {
                 if (!readMoreEncrypted()) {
                     throw EOFException("Peer closed connection during TLS handshake")
                 }
             }
             while (true) {
                 appInBuf.clear()
-                netInBuf.flip()
-                val res = try {
-                    engine.unwrap(netInBuf, appInBuf)
-                } finally {
-                    netInBuf.compact()
-                }
+                val res = engine.unwrap(netInBuf, appInBuf)
 
                 if (appInBuf.position() > 0) {
                     stashDecrypted(appInBuf)
@@ -617,21 +629,38 @@ class TlsFragmentEngineSocket(
     }
 
     /**
-     * Reads at least 1 encrypted byte from [rawIn] into [netInBuf] (which is kept in WRITE mode).
-     * Returns `false` on clean EOF.
+     * Reads at least 1 encrypted byte from [rawIn] into [netInBuf] (kept in READ mode:
+     * position..limit = unread ciphertext). Compacts ONLY when tail space is exhausted,
+     * eliminating O(N^2) buffer copies during high-speed downloads!
      */
     private fun readMoreEncrypted(): Boolean {
-        if (!netInBuf.hasRemaining()) {
-            val newCap = maxOf(netInBuf.capacity() * 2, engine.session.packetBufferSize * 2)
-            val grown = ByteBuffer.allocate(newCap)
-            netInBuf.flip()
-            grown.put(netInBuf)
-            netInBuf = grown
+        val unread = netInBuf.remaining()
+        if (unread == 0) {
+            netInBuf.clear()
+            netInBuf.limit(0)
+        } else if (netInBuf.capacity() - netInBuf.limit() < 8_192) {
+            if (netInBuf.position() > 0) {
+                netInBuf.compact()
+                netInBuf.flip()
+            }
+            if (netInBuf.capacity() - netInBuf.limit() < 8_192) {
+                val newCap = maxOf(netInBuf.capacity() * 2, engine.session.packetBufferSize * 2)
+                val grown = ByteBuffer.allocate(newCap)
+                grown.put(netInBuf)
+                grown.flip()
+                netInBuf = grown
+            }
         }
-        val maxRead = minOf(netInBuf.remaining(), readScratch.size)
+        val tailSpace = netInBuf.capacity() - netInBuf.limit()
+        val maxRead = minOf(tailSpace, readScratch.size)
         val n = rawIn.read(readScratch, 0, maxRead)
         if (n <= 0) return false
+        val readPos = netInBuf.position()
+        val oldLimit = netInBuf.limit()
+        netInBuf.limit(oldLimit + n)
+        netInBuf.position(oldLimit)
         netInBuf.put(readScratch, 0, n)
+        netInBuf.position(readPos)
         return true
     }
 
@@ -710,17 +739,12 @@ class TlsFragmentEngineSocket(
 
                     if (closed.get() || rawSocket.isClosed) return -1
 
-                    if (netInBuf.position() == 0) {
+                    if (!netInBuf.hasRemaining()) {
                         if (!readMoreEncrypted()) return -1
                     }
 
                     appInBuf.clear()
-                    netInBuf.flip()
-                    val res = try {
-                        engine.unwrap(netInBuf, appInBuf)
-                    } finally {
-                        netInBuf.compact()
-                    }
+                    val res = engine.unwrap(netInBuf, appInBuf)
 
                     if (appInBuf.position() > 0) {
                         stashDecrypted(appInBuf)

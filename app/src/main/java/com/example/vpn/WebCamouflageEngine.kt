@@ -109,7 +109,8 @@ object WebCamouflageEngine {
         wsKey: String,
         subprotocol: String,
         camouflage: WebCamouflageConfig,
-        persona: BrowserPersona = pickPersona()
+        persona: BrowserPersona = pickPersona(),
+        afterPrelude: Boolean = false
     ): String {
         if (!camouflage.isActive) {
             return buildString(320) {
@@ -127,7 +128,7 @@ object WebCamouflageEngine {
 
         val scheme = if (isTls) "https" else "http"
         val effectivePath = buildBrowserWsPath(pathAndQuery, camouflage)
-        return buildString(512) {
+        return buildString(560) {
             append("GET ").append(effectivePath).append(" HTTP/1.1\r\n")
             append("Host: ").append(hostHeader).append("\r\n")
             append("Connection: Upgrade\r\n")
@@ -136,6 +137,9 @@ object WebCamouflageEngine {
             append("User-Agent: ").append(persona.userAgent).append("\r\n")
             append("Upgrade: websocket\r\n")
             append("Origin: ").append(scheme).append("://").append(hostHeader).append("\r\n")
+            if (afterPrelude) {
+                append("Referer: ").append(scheme).append("://").append(hostHeader).append("/\r\n")
+            }
             append("Sec-WebSocket-Version: 13\r\n")
             append("Accept-Encoding: gzip, deflate, br, zstd\r\n")
             append("Accept-Language: ").append(persona.acceptLanguage).append("\r\n")
@@ -143,6 +147,79 @@ object WebCamouflageEngine {
             append("Sec-WebSocket-Protocol: ").append(subprotocol).append("\r\n")
             append("\r\n")
         }
+    }
+
+    /**
+     * Trojan-Web Same-Socket HTTP Prelude:
+     * Sends a 100% genuine Chrome HTTPS navigation (`GET / HTTP/1.1` with `Connection: keep-alive`)
+     * on the ALREADY-OPEN TLS socket and drains the Cloudflare/Worker HTTP response cleanly.
+     *
+     * Why this works against DPI:
+     * Stateful ISP classifiers evaluate a TCP/TLS connection during its first 5-10 packets.
+     * Seeing a real HTTPS document download (`GET /` -> HTML/HTTP response) classifies the TCP flow
+     * as normal web browsing BEFORE the WebSocket Upgrade runs on the exact same persistent socket!
+     *
+     * Returns `true` ONLY if the server kept the HTTP/1.1 socket alive and the body drained cleanly
+     * so the next request (`Upgrade: websocket`) can reuse this exact socket safely.
+     */
+    fun performSameSocketWebPrelude(
+        input: BufferedInputStream,
+        rawOutput: java.io.OutputStream,
+        hostHeader: String,
+        camouflage: WebCamouflageConfig,
+        persona: BrowserPersona = pickPersona()
+    ): Boolean {
+        val customPath = camouflage.normalizedCoverPath()
+        val docPath = customPath.ifEmpty {
+            DEFAULT_DOC_PATHS[ThreadLocalRandom.current().nextInt(DEFAULT_DOC_PATHS.size)]
+        }
+        val req = buildBrowserCoverHttpRequest(
+            hostHeader = hostHeader,
+            path = docPath,
+            isDocumentNavigation = true,
+            persona = persona,
+            keepAlive = true
+        )
+        rawOutput.write(req.toByteArray(Charsets.US_ASCII))
+        rawOutput.flush()
+        val resp = drainHttpResponse(input)
+        // Only safe to reuse this socket for WS Upgrade when server sent an explicit HTTP status,
+        // did NOT say `Connection: close`, and we drained the exact body boundary cleanly.
+        return resp.statusCode in 200..499 && !resp.connectionClose && resp.drainedCleanly
+    }
+
+    /**
+     * Ghost-Framing RFC 6455 Unsolicited PONG Chaff:
+     * Per RFC 6455 §5.5.3, unsolicited masked PONG frames (`0x8A`, 0..125B random payload) are
+     * completely legal and silently absorbed by Cloudflare's edge WebSocket terminator before
+     * reaching Worker JS. Coalescing them into the SAME TLS `write()` buffer morphs the outer
+     * TLS Application Data record length to obliterate TLS-in-TLS packet-size fingerprinting!
+     */
+    fun buildGhostPongChaff(
+        frameCount: Int = 1,
+        minPayloadLen: Int = 24,
+        maxPayloadLen: Int = 116,
+        rng: Random? = null
+    ): ByteArray {
+        val count = frameCount.coerceIn(1, 4)
+        val lo = minPayloadLen.coerceIn(4, 125)
+        val hi = maxPayloadLen.coerceIn(lo, 125)
+        if (count == 1) {
+            val len = if (lo == hi) lo else nextInt(rng, lo, hi + 1)
+            return buildMaskedControlFrame(0xA, len, rng)
+        }
+        val frames = Array(count) {
+            val len = if (lo == hi) lo else nextInt(rng, lo, hi + 1)
+            buildMaskedControlFrame(0xA, len, rng)
+        }
+        val total = frames.sumOf { it.size }
+        val out = ByteArray(total)
+        var off = 0
+        for (f in frames) {
+            System.arraycopy(f, 0, out, off, f.size)
+            off += f.size
+        }
+        return out
     }
 
     /**

@@ -65,6 +65,7 @@ class DirectAmirSession(
     private val stallReported = AtomicBoolean(false)
     private val writeLock = Any()
     private var txFrameBuf = ByteArray(16_384)
+    private var outgoingDataWrites = 0
     private val openedAtMs = System.currentTimeMillis()
     @Volatile
     private var lastRxAtMs = openedAtMs
@@ -103,6 +104,48 @@ class DirectAmirSession(
 
     fun sendPlaintext(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): Boolean {
         if (closed.get() || length <= 0) return false
+        val ghostActive = webCamouflage.effectiveGhostTlsMorphing
+        val writeIndex = outgoingDataWrites++
+        val rng = ThreadLocalRandom.current()
+
+        // Ghost-Framing Anti-TLS-in-TLS Shatter:
+        // The first 4 writes of a tunnel carry the inner TLS ClientHello (~517B) & Finished (~100B).
+        // Splitting them asymmetrically AND coalescing RFC 6455 unsolicited PONG chaff (0x8A) into
+        // the exact same TLS write buffer obliterates TLS-in-TLS packet-size fingerprinting with 0ms delay!
+        if (ghostActive && writeIndex < 4 && length in 32..2_048) {
+            val splitAt = rng.nextInt(maxOf(10, length / 4), maxOf(11, (length * 3) / 4))
+            val chaff1 = WebCamouflageEngine.buildGhostPongChaff(frameCount = 1, minPayloadLen = 28, maxPayloadLen = 114)
+            val chaff2 = WebCamouflageEngine.buildGhostPongChaff(frameCount = 1, minPayloadLen = 20, maxPayloadLen = 96)
+            return try {
+                writeFrameLocked(
+                    opcode = 0x2,
+                    src = data,
+                    srcOff = offset,
+                    length = splitAt,
+                    amirKey = key,
+                    flushAfterWrite = true,
+                    trailingChaff = chaff1
+                )
+                writeFrameLocked(
+                    opcode = 0x2,
+                    src = data,
+                    srcOff = offset + splitAt,
+                    length = length - splitAt,
+                    amirKey = key,
+                    flushAfterWrite = true,
+                    trailingChaff = chaff2
+                )
+                sessionTxBytes += length
+                txSinceLastRx += length
+                VpnStateStore.addTx(length.toLong())
+                true
+            } catch (_: IOException) {
+                reportUnexpectedDrop()
+                close()
+                return false
+            }
+        }
+
         var pos = offset
         val end = offset + length
         while (pos < end) {
@@ -113,6 +156,11 @@ class DirectAmirSession(
             // When MSS Upload Shield is active, flush each MSS-aligned chunk individually so
             // BoringSSL doesn't coalesce giant upload bursts that trigger asymmetric ISP tail-drop.
             val shouldFlush = isLastChunk || webCamouflage.effectiveMssUploadShield
+            val chaff = if (ghostActive && (writeIndex < 4 || rng.nextInt(6) == 0)) {
+                WebCamouflageEngine.buildGhostPongChaff(frameCount = 1, minPayloadLen = 18, maxPayloadLen = 88)
+            } else {
+                null
+            }
             try {
                 writeFrameLocked(
                     opcode = 0x2,
@@ -120,7 +168,8 @@ class DirectAmirSession(
                     srcOff = pos,
                     length = chunkLen,
                     amirKey = key,
-                    flushAfterWrite = shouldFlush
+                    flushAfterWrite = shouldFlush,
+                    trailingChaff = chaff
                 )
                 sessionTxBytes += chunkLen
                 txSinceLastRx += chunkLen
@@ -183,13 +232,22 @@ class DirectAmirSession(
     }
 
     internal fun sendRawBinary(payload: ByteArray) {
+        val leadingChaff = if (webCamouflage.effectiveGhostTlsMorphing) {
+            // Morph the telltale 35-60B AMIR init packet into a random 200-460B TLS record
+            // by prepending 1-3 RFC 6455 unsolicited PONG frames in the exact same write syscall!
+            val count = ThreadLocalRandom.current().nextInt(1, 4)
+            WebCamouflageEngine.buildGhostPongChaff(frameCount = count, minPayloadLen = 36, maxPayloadLen = 118)
+        } else {
+            null
+        }
         writeFrameLocked(
             opcode = 0x2,
             src = payload,
             srcOff = 0,
             length = payload.size,
             amirKey = null,
-            flushAfterWrite = true
+            flushAfterWrite = true,
+            leadingChaff = leadingChaff
         )
     }
 
@@ -209,23 +267,31 @@ class DirectAmirSession(
         srcOff: Int,
         length: Int,
         amirKey: ByteArray?,
-        flushAfterWrite: Boolean = false
+        flushAfterWrite: Boolean = false,
+        leadingChaff: ByteArray? = null,
+        trailingChaff: ByteArray? = null
     ) {
         synchronized(writeLock) {
             if (closed.get()) throw IOException("WebSocket closed")
+            val leadLen = leadingChaff?.size ?: 0
+            val trailLen = trailingChaff?.size ?: 0
             val headerLen = when {
                 length < 126 -> 2 + 4
                 length <= 65_535 -> 4 + 4
                 else -> 10 + 4
             }
-            val totalLen = headerLen + length
+            val totalLen = leadLen + headerLen + length + trailLen
             if (txFrameBuf.size < totalLen) {
-                val targetSize = maxOf(totalLen, minOf(txFrameBuf.size * 2, 14 + AmirProtocol.CHUNK_SIZE))
+                val targetSize = maxOf(totalLen, minOf(txFrameBuf.size * 2, 512 + AmirProtocol.CHUNK_SIZE))
                 txFrameBuf = ByteArray(targetSize)
             }
             val buf = txFrameBuf
-            buf[0] = (0x80 or (opcode and 0x0F)).toByte()
-            var p = 1
+            var p = 0
+            if (leadLen > 0 && leadingChaff != null) {
+                System.arraycopy(leadingChaff, 0, buf, 0, leadLen)
+                p = leadLen
+            }
+            buf[p++] = (0x80 or (opcode and 0x0F)).toByte()
             when {
                 length < 126 -> {
                     buf[p++] = (0x80 or length).toByte()
@@ -266,6 +332,10 @@ class DirectAmirSession(
                     m2 = m2,
                     m3 = m3
                 )
+                p += length
+            }
+            if (trailLen > 0 && trailingChaff != null) {
+                System.arraycopy(trailingChaff, 0, buf, p, trailLen)
             }
             rawOutput.write(buf, 0, totalLen)
             if (flushAfterWrite) {
@@ -434,6 +504,34 @@ class DirectAmirDialer(
         private data class CachedNat64V4(val ipv4: ByteArray?, val expiresAtMs: Long)
         private val workerDnsCache = ConcurrentHashMap<String, CachedDnsList>()
         private val nat64V4Cache = ConcurrentHashMap<String, CachedNat64V4>()
+        // Always-on lightweight EWMA RTT cache (1:1 with Rust clean_ip_rtt_ms) so even OFF mode
+        // remembers fast Clean IPs / DNS edges and NEVER wastes 5s retrying a dead IP #0!
+        private val baselineIpRttMs = ConcurrentHashMap<String, Long>()
+
+        internal fun resetBaselineRttForTest() {
+            baselineIpRttMs.clear()
+        }
+
+        internal fun orderBaselineIps(ips: List<String>): List<String> {
+            if (ips.size <= 1) return ips
+            return ips.sortedBy { baselineIpRttMs[it] ?: 200L }
+        }
+
+        internal fun recordBaselineIpRtt(ip: String, rttMs: Long) {
+            if (baselineIpRttMs.size > 128) baselineIpRttMs.clear()
+            val safe = rttMs.coerceAtLeast(1L)
+            baselineIpRttMs.compute(ip) { _, prev ->
+                if (prev == null) safe else ((prev * 3L + safe) / 4L).coerceAtLeast(1L)
+            }
+        }
+
+        internal fun penalizeBaselineIp(ip: String) {
+            if (baselineIpRttMs.size > 128) baselineIpRttMs.clear()
+            baselineIpRttMs.compute(ip) { _, prev ->
+                ((prev ?: 200L) + 2_000L).coerceAtMost(12_000L)
+            }
+        }
+
         private val raceExecutor = Executors.newCachedThreadPool(
             ThreadFactory { r ->
                 Thread(r, "palang-phantom-race").apply { isDaemon = true }
@@ -671,7 +769,7 @@ class DirectAmirDialer(
     private fun profilePoolKey(profile: VpnProfile): String {
         val frag = tlsFragment.normalized()
         val camo = webCamouflage
-        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}|${camo.enabled}|${camo.level.id}|${camo.sendCoverTraffic}|${camo.shapePackets}|${camo.recycleIdlePool}|${camo.sniSurgicalSplit}|${camo.forceSniSplit}|${camo.hedgedRace}|${camo.subnetDiversity}|${camo.ipv6Escape}|${camo.adaptiveIpQuarantine}|${camo.hydraEdgeStriping}|${camo.mssUploadShield}|${camo.normalizedCoverPath()}"
+        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}|${camo.enabled}|${camo.level.id}|${camo.sendCoverTraffic}|${camo.shapePackets}|${camo.recycleIdlePool}|${camo.sniSurgicalSplit}|${camo.forceSniSplit}|${camo.hedgedRace}|${camo.subnetDiversity}|${camo.ipv6Escape}|${camo.adaptiveIpQuarantine}|${camo.hydraEdgeStriping}|${camo.mssUploadShield}|${camo.sameSocketWebPrelude}|${camo.ghostTlsMorphing}|${camo.zapretByte1Split}|${camo.normalizedCoverPath()}"
     }
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
@@ -855,8 +953,9 @@ class DirectAmirDialer(
                     cleanError = e
                 }
             } else {
-                // Pure untouched sequential baseline when Anti-DPI is OFF or racing is disabled:
-                // try up to 6 configured Clean IPs so one filtered IP never breaks OFF mode!
+                // Fast RTT-ordered sequential baseline (1:1 with Rust clean_ip_rtt_ms):
+                // even when Anti-DPI is OFF, fastest working Clean IP is always tried first
+                // and dead IPs are penalized so no flow wastes 5s on a blocked Clean IP #0!
                 val ordered = if (webCamouflage.effectiveAdaptiveQuarantine) {
                     AntiDpiFlowGuard.orderEndpoints(
                         cleanIps = cleanIps,
@@ -864,10 +963,16 @@ class DirectAmirDialer(
                         spreadLoad = webCamouflage.isActive
                     )
                 } else {
-                    cleanIps
+                    orderBaselineIps(cleanIps)
                 }
-                for (cleanIp in ordered.take(6)) {
+                val tries = ordered.take(6)
+                for ((idx, cleanIp) in tries.withIndex()) {
                     val startNs = System.nanoTime()
+                    val stepTimeout = if (tries.size > 1 && idx < tries.lastIndex) {
+                        minOf(connectTimeoutMs, 3_000)
+                    } else {
+                        connectTimeoutMs
+                    }
                     try {
                         val ws = dialWsEndpoint(
                             dialHost = cleanIp,
@@ -876,16 +981,18 @@ class DirectAmirDialer(
                             pathAndQuery = pathAndQuery,
                             isTls = isTls,
                             subprotocol = subproto,
-                            connectTimeoutMs = connectTimeoutMs,
+                            connectTimeoutMs = stepTimeout,
                             viaCleanIp = true,
                             routeLabel = "Clean IP ($cleanIp)"
                         )
+                        val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                        recordBaselineIpRtt(cleanIp, dialMs)
                         if (webCamouflage.effectiveAdaptiveQuarantine) {
-                            val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                             AntiDpiFlowGuard.recordSuccess(cleanIp, dialMs)
                         }
                         return ws
                     } catch (e: Exception) {
+                        penalizeBaselineIp(cleanIp)
                         if (webCamouflage.effectiveAdaptiveQuarantine) {
                             AntiDpiFlowGuard.recordDialFailure(cleanIp, true)
                         }
@@ -896,7 +1003,7 @@ class DirectAmirDialer(
         }
 
         // Direct Worker / Custom Domain path:
-        // Resolve ALL A + AAAA DNS records so both ON mode (hedged race) AND OFF mode (sequential)
+        // Resolve ALL A + AAAA DNS records so both ON mode (hedged race) AND OFF mode (RTT-sorted)
         // never get stuck on a single unreachable IPv6 or blocked IPv4 returned as record #0!
         if (!upstreamProxy.isUsable) {
             val allAddrs = runCatching { resolveAllHostsCached(urlHost) }.getOrNull().orEmpty()
@@ -939,9 +1046,9 @@ class DirectAmirDialer(
                     }
                 }
             } else if (allAddrs.isNotEmpty()) {
-                // OFF-mode multi-IP resilience: prefer IPv4 records first, then IPv6 records,
-                // trying up to 4 distinct resolved edge IPs before failing.
-                val orderedDirectIps = buildList {
+                // OFF-mode multi-IP resilience: prefer IPv4 records sorted by observed RTT,
+                // then IPv6 records, trying up to 4 distinct resolved edge IPs before failing.
+                val rawDirectIps = buildList {
                     allAddrs.filterIsInstance<Inet4Address>().forEach { addr ->
                         val ip = addr.hostAddress
                         if (!ip.isNullOrBlank() && ip !in this) add(ip)
@@ -951,22 +1058,33 @@ class DirectAmirDialer(
                         if (!ip.isNullOrBlank() && ip !in this) add(ip)
                     }
                 }.take(4)
+                val orderedDirectIps = orderBaselineIps(rawDirectIps)
 
                 var lastDirectErr: Exception? = null
-                for (ip in orderedDirectIps) {
+                for ((idx, ip) in orderedDirectIps.withIndex()) {
+                    val startNs = System.nanoTime()
+                    val stepTimeout = if (orderedDirectIps.size > 1 && idx < orderedDirectIps.lastIndex) {
+                        minOf(connectTimeoutMs, 3_000)
+                    } else {
+                        connectTimeoutMs
+                    }
                     try {
-                        return dialWsEndpoint(
+                        val ws = dialWsEndpoint(
                             dialHost = ip,
                             sniHost = sniHost,
                             port = port,
                             pathAndQuery = pathAndQuery,
                             isTls = isTls,
                             subprotocol = subproto,
-                            connectTimeoutMs = connectTimeoutMs,
+                            connectTimeoutMs = stepTimeout,
                             viaCleanIp = false,
                             routeLabel = "Direct ($sniHost)"
                         )
+                        val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                        recordBaselineIpRtt(ip, dialMs)
+                        return ws
                     } catch (e: Exception) {
+                        penalizeBaselineIp(ip)
                         lastDirectErr = e
                     }
                 }
@@ -1158,21 +1276,19 @@ class DirectAmirDialer(
         viaCleanIp: Boolean,
         routeLabel: String,
         forceSurgicalSni: Boolean = false,
-        allowAutoSniRetry: Boolean = true
+        allowAutoSniRetry: Boolean = true,
+        allowWebPrelude: Boolean = true
     ): PreWarmedWs {
         val rawSocket = Socket()
         var activeSocket: Socket = rawSocket
         val sniHostKey = "$sniHost:$port"
         var usedSurgicalSni = false
+        var usedWebPrelude = false
         try {
             socketProtector?.invoke(rawSocket)
+            // Keep Android Linux kernel TCP buffer auto-tuning enabled (never hardcode SO_SNDBUF/SO_RCVBUF!)
             rawSocket.tcpNoDelay = true
             rawSocket.keepAlive = true
-            // High-BDP TCP socket buffer tuning for high-RTT mobile links (prevents TCP window starvation)
-            runCatching {
-                rawSocket.sendBufferSize = 262_144
-                rawSocket.receiveBufferSize = 524_288
-            }
 
             val baseRoute = if (upstreamProxy.isUsable) {
                 "$routeLabel • ${upstreamProxy.type.displayName} Upstream"
@@ -1212,11 +1328,11 @@ class DirectAmirDialer(
                 val useEngine = tlsFragment.isUsable || shouldSurgicalSplit
                 if (useEngine) {
                     usedSurgicalSni = !tlsFragment.isUsable && shouldSurgicalSplit
-                    // Chameleon Multi-Cut: WARFARE uses 4 shifting TLS records (pre-SNI + 2 intra-SNI),
-                    // STRICT uses 3 records, BALANCED uses 2 surgical records.
-                    val chameleonRecords = when (webCamouflage.level) {
-                        WebCamouflageLevel.WARFARE -> 4
-                        WebCamouflageLevel.STRICT -> 3
+                    // Zapret 1+SNI Desync (5) vs Chameleon 4-Cut (4) vs Strict 3-Cut (3) vs Balanced 2-Cut (2)
+                    val chameleonRecords = when {
+                        webCamouflage.effectiveZapretByte1Split -> 5
+                        webCamouflage.level == WebCamouflageLevel.WARFARE -> 4
+                        webCamouflage.level == WebCamouflageLevel.STRICT -> 3
                         else -> 2
                     }
                     val fragTls = TlsFragmentEngineSocket(
@@ -1227,7 +1343,7 @@ class DirectAmirDialer(
                         fragmentConfig = tlsFragment,
                         surgicalSniSplit = usedSurgicalSni,
                         surgicalRecordCount = chameleonRecords,
-                        chromeTlsAlignment = false
+                        chromeTlsAlignment = webCamouflage.isActive
                     )
                     activeSocket = fragTls
                     fragTls.tcpNoDelay = true
@@ -1239,6 +1355,9 @@ class DirectAmirDialer(
                     activeSocket = sslSocket
                     sslSocket.tcpNoDelay = true
                     sslSocket.soTimeout = connectTimeoutMs
+                    if (webCamouflage.isActive) {
+                        ChromeTlsProfile.applyTo(sslSocket)
+                    }
                     val params = sslSocket.sslParameters
                     if (isHostnameSni) {
                         runCatching { params.serverNames = listOf(SNIHostName(cleanSni)) }
@@ -1269,7 +1388,8 @@ class DirectAmirDialer(
                                 viaCleanIp = viaCleanIp,
                                 routeLabel = routeLabel,
                                 forceSurgicalSni = true,
-                                allowAutoSniRetry = false
+                                allowAutoSniRetry = false,
+                                allowWebPrelude = allowWebPrelude
                             )
                         }
                         throw tlsErr
@@ -1277,19 +1397,53 @@ class DirectAmirDialer(
                 }
             }
 
-            val effectiveRouteLabel = when {
-                usedSurgicalSni && webCamouflage.effectiveMssUploadShield -> "$withFragLabel • Chameleon+MSS"
-                usedSurgicalSni -> "$withFragLabel • Chameleon-SNI"
-                webCamouflage.isActive && webCamouflage.effectiveHydraStriping -> "$withFragLabel • Hydra"
-                webCamouflage.isActive && webCamouflage.effectiveHedgedRace -> "$withFragLabel • Phantom"
-                webCamouflage.isActive -> "$withFragLabel • Anti-DPI"
-                else -> withFragLabel
-            }
-
             val input = BufferedInputStream(activeSocket.getInputStream(), INPUT_BUFFER_BYTES)
             val rawOutput = activeSocket.getOutputStream()
             val hostHeader = if ((isTls && port == 443) || (!isTls && port == 80)) sniHost else "$sniHost:$port"
             val persona = WebCamouflageEngine.pickPersona()
+
+            // Trojan-Web Same-Socket HTTP Prelude:
+            // Fetch a real Chrome `GET / HTTP/1.1` (keep-alive) on this EXACT TLS socket first so
+            // DPI classifies the TCP flow as genuine web browsing before `Upgrade: websocket`.
+            // Self-healing: if the origin replies `Connection: close` or rejects the follow-up upgrade,
+            // cache `preludeUnsupported` for 15 min and transparently redial without prelude!
+            if (allowWebPrelude &&
+                webCamouflage.effectiveSameSocketWebPrelude &&
+                !AntiDpiFlowGuard.isWebPreludeUnsupported(sniHostKey)
+            ) {
+                val preludeOk = runCatching {
+                    WebCamouflageEngine.performSameSocketWebPrelude(
+                        input = input,
+                        rawOutput = rawOutput,
+                        hostHeader = hostHeader,
+                        camouflage = webCamouflage,
+                        persona = persona
+                    )
+                }.getOrDefault(false)
+
+                if (preludeOk) {
+                    usedWebPrelude = true
+                    VpnStateStore.recordCoverSession()
+                } else {
+                    AntiDpiFlowGuard.markWebPreludeUnsupported(sniHostKey, true)
+                    runCatching { activeSocket.close() }
+                    runCatching { rawSocket.close() }
+                    return dialWsEndpoint(
+                        dialHost = dialHost,
+                        sniHost = sniHost,
+                        port = port,
+                        pathAndQuery = pathAndQuery,
+                        isTls = isTls,
+                        subprotocol = subprotocol,
+                        connectTimeoutMs = connectTimeoutMs,
+                        viaCleanIp = viaCleanIp,
+                        routeLabel = routeLabel,
+                        forceSurgicalSni = forceSurgicalSni,
+                        allowAutoSniRetry = allowAutoSniRetry,
+                        allowWebPrelude = false
+                    )
+                }
+            }
 
             val wsKeyBytes = ByteArray(16).also { ThreadLocalRandom.current().nextBytes(it) }
             val wsKey = encodeBase64NoWrap(wsKeyBytes)
@@ -1300,15 +1454,40 @@ class DirectAmirDialer(
                 wsKey = wsKey,
                 subprotocol = subprotocol,
                 camouflage = webCamouflage,
-                persona = persona
+                persona = persona,
+                afterPrelude = usedWebPrelude
             )
             rawOutput.write(req.toByteArray(Charsets.US_ASCII))
             rawOutput.flush()
 
             val statusLine = readHttpLine(input)
-                ?: throw IOException("Empty WebSocket upgrade response")
-            if (!statusLine.contains(" 101")) {
-                throw IOException("WebSocket upgrade rejected: $statusLine")
+            if (statusLine == null || !statusLine.contains(" 101")) {
+                if (usedWebPrelude) {
+                    // Origin did not allow HTTP keep-alive -> WS Upgrade on the same socket;
+                    // cache and immediately redial cleanly without prelude (0 user-facing errors!).
+                    AntiDpiFlowGuard.markWebPreludeUnsupported(sniHostKey, true)
+                    runCatching { activeSocket.close() }
+                    runCatching { rawSocket.close() }
+                    return dialWsEndpoint(
+                        dialHost = dialHost,
+                        sniHost = sniHost,
+                        port = port,
+                        pathAndQuery = pathAndQuery,
+                        isTls = isTls,
+                        subprotocol = subprotocol,
+                        connectTimeoutMs = connectTimeoutMs,
+                        viaCleanIp = viaCleanIp,
+                        routeLabel = routeLabel,
+                        forceSurgicalSni = forceSurgicalSni,
+                        allowAutoSniRetry = allowAutoSniRetry,
+                        allowWebPrelude = false
+                    )
+                }
+                if (statusLine == null) {
+                    throw IOException("Empty WebSocket upgrade response")
+                } else {
+                    throw IOException("WebSocket upgrade rejected: $statusLine")
+                }
             }
             var acceptHeader: String? = null
             while (true) {
@@ -1326,6 +1505,19 @@ class DirectAmirDialer(
                 throw IOException("Invalid Sec-WebSocket-Accept header")
             }
 
+            val effectiveRouteLabel = when {
+                usedWebPrelude && usedSurgicalSni -> "$withFragLabel • Trojan-Web+SNI"
+                usedWebPrelude && webCamouflage.effectiveGhostTlsMorphing -> "$withFragLabel • Trojan-Web+Ghost"
+                usedWebPrelude -> "$withFragLabel • Trojan-Web"
+                usedSurgicalSni && webCamouflage.effectiveZapretByte1Split -> "$withFragLabel • Zapret-1+SNI"
+                usedSurgicalSni && webCamouflage.effectiveMssUploadShield -> "$withFragLabel • Chameleon+MSS"
+                usedSurgicalSni -> "$withFragLabel • Chameleon-SNI"
+                webCamouflage.effectiveGhostTlsMorphing -> "$withFragLabel • Ghost+Hydra"
+                webCamouflage.isActive && webCamouflage.effectiveHydraStriping -> "$withFragLabel • Hydra"
+                webCamouflage.isActive -> "$withFragLabel • Anti-DPI"
+                else -> withFragLabel
+            }
+
             return PreWarmedWs(
                 socket = activeSocket,
                 input = input,
@@ -1337,6 +1529,23 @@ class DirectAmirDialer(
         } catch (e: Exception) {
             runCatching { activeSocket.close() }
             runCatching { rawSocket.close() }
+            if (usedWebPrelude) {
+                AntiDpiFlowGuard.markWebPreludeUnsupported(sniHostKey, true)
+                return dialWsEndpoint(
+                    dialHost = dialHost,
+                    sniHost = sniHost,
+                    port = port,
+                    pathAndQuery = pathAndQuery,
+                    isTls = isTls,
+                    subprotocol = subprotocol,
+                    connectTimeoutMs = connectTimeoutMs,
+                    viaCleanIp = viaCleanIp,
+                    routeLabel = routeLabel,
+                    forceSurgicalSni = forceSurgicalSni,
+                    allowAutoSniRetry = allowAutoSniRetry,
+                    allowWebPrelude = false
+                )
+            }
             throw e
         }
     }

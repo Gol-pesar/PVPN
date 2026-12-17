@@ -99,6 +99,9 @@ class VpnPrefsRepo(private val context: Context) {
         val WEB_CAMO_ADAPTIVE_QUARANTINE = booleanPreferencesKey("web_camo_adaptive_quarantine")
         val WEB_CAMO_HYDRA_STRIPING = booleanPreferencesKey("web_camo_hydra_striping")
         val WEB_CAMO_MSS_UPLOAD_SHIELD = booleanPreferencesKey("web_camo_mss_upload_shield")
+        val WEB_CAMO_SAME_SOCKET_PRELUDE = booleanPreferencesKey("web_camo_same_socket_prelude")
+        val WEB_CAMO_GHOST_MORPHING = booleanPreferencesKey("web_camo_ghost_morphing")
+        val WEB_CAMO_ZAPRET_BYTE1 = booleanPreferencesKey("web_camo_zapret_byte1")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -486,6 +489,9 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = config.adaptiveIpQuarantine
             prefs[Keys.WEB_CAMO_HYDRA_STRIPING] = config.hydraEdgeStriping
             prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] = config.mssUploadShield
+            prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] = config.sameSocketWebPrelude
+            prefs[Keys.WEB_CAMO_GHOST_MORPHING] = config.ghostTlsMorphing
+            prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] = config.zapretByte1Split
         }
     }
 
@@ -669,7 +675,10 @@ class VpnPrefsRepo(private val context: Context) {
             adaptiveIpQuarantine = prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] ?: true,
             forceSniSplit = prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] ?: false,
             hydraEdgeStriping = prefs[Keys.WEB_CAMO_HYDRA_STRIPING] ?: true,
-            mssUploadShield = prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] ?: false
+            mssUploadShield = prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] ?: false,
+            sameSocketWebPrelude = prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] ?: true,
+            ghostTlsMorphing = prefs[Keys.WEB_CAMO_GHOST_MORPHING] ?: true,
+            zapretByte1Split = prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] ?: false
         )
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
@@ -761,6 +770,9 @@ class VpnPrefsRepo(private val context: Context) {
                     put("adaptiveIpQuarantine", settings.webCamouflage.adaptiveIpQuarantine)
                     put("hydraEdgeStriping", settings.webCamouflage.hydraEdgeStriping)
                     put("mssUploadShield", settings.webCamouflage.mssUploadShield)
+                    put("sameSocketWebPrelude", settings.webCamouflage.sameSocketWebPrelude)
+                    put("ghostTlsMorphing", settings.webCamouflage.ghostTlsMorphing)
+                    put("zapretByte1Split", settings.webCamouflage.zapretByte1Split)
                 }
             )
             root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
@@ -837,7 +849,10 @@ class VpnPrefsRepo(private val context: Context) {
                 adaptiveIpQuarantine = camoObj?.optBoolean("adaptiveIpQuarantine", true) ?: true,
                 forceSniSplit = camoObj?.optBoolean("forceSniSplit", false) ?: false,
                 hydraEdgeStriping = camoObj?.optBoolean("hydraEdgeStriping", true) ?: true,
-                mssUploadShield = camoObj?.optBoolean("mssUploadShield", false) ?: false
+                mssUploadShield = camoObj?.optBoolean("mssUploadShield", false) ?: false,
+                sameSocketWebPrelude = camoObj?.optBoolean("sameSocketWebPrelude", true) ?: true,
+                ghostTlsMorphing = camoObj?.optBoolean("ghostTlsMorphing", true) ?: true,
+                zapretByte1Split = camoObj?.optBoolean("zapretByte1Split", false) ?: false
             )
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)

@@ -68,12 +68,14 @@ object AntiDpiFlowGuard {
 
     private val healthBySubnet = ConcurrentHashMap<String, SubnetHealth>()
     private val sniSplitByHost = ConcurrentHashMap<String, BoolCacheEntry>()
+    private val webPreludeUnsupportedByHost = ConcurrentHashMap<String, BoolCacheEntry>()
     @Volatile
     private var ipv6StatusCache: BoolCacheEntry? = null
 
     fun resetForTest() {
         healthBySubnet.clear()
         sniSplitByHost.clear()
+        webPreludeUnsupportedByHost.clear()
         ipv6StatusCache = null
     }
 
@@ -456,6 +458,27 @@ object AntiDpiFlowGuard {
         if (sniSplitByHost.size > 64) sniSplitByHost.clear()
         sniSplitByHost[hostKey] = BoolCacheEntry(
             value = required,
+            expiresAtMs = nowMs + SNI_SENSE_TTL_MS
+        )
+    }
+
+    fun isWebPreludeUnsupported(hostKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val entry = webPreludeUnsupportedByHost[hostKey] ?: return false
+        if (nowMs >= entry.expiresAtMs) {
+            webPreludeUnsupportedByHost.remove(hostKey)
+            return false
+        }
+        return entry.value
+    }
+
+    fun markWebPreludeUnsupported(
+        hostKey: String,
+        unsupported: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (webPreludeUnsupportedByHost.size > 64) webPreludeUnsupportedByHost.clear()
+        webPreludeUnsupportedByHost[hostKey] = BoolCacheEntry(
+            value = unsupported,
             expiresAtMs = nowMs + SNI_SENSE_TTL_MS
         )
     }
