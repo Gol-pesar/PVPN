@@ -151,6 +151,7 @@ private fun PalangApp(
     val cleanIpScanState by vm.cleanIpScanState.collectAsState()
     val tlsFragmentScanState by vm.tlsFragmentScanState.collectAsState()
     val autoDetectScanState by vm.autoDetectScanState.collectAsState()
+    val speedTestState by vm.speedTestState.collectAsState()
     val geoLocation by vm.geoLocation.collectAsState()
     val isTestingGeo by vm.isTestingGeo.collectAsState()
     val geoError by vm.geoError.collectAsState()
@@ -488,6 +489,7 @@ private fun PalangApp(
                                 isInternetAvailable = isInternetAvailable,
                                 isPinging = isPinging,
                                 realDelayError = realDelayError,
+                                speedTestState = speedTestState,
                                 geoLocation = geoLocation,
                                 isTestingGeo = isTestingGeo,
                                 geoError = geoError,
@@ -519,6 +521,8 @@ private fun PalangApp(
                                 onOpenAutoDetect = { showAutoDetectDialog = true },
                                 onPickAmir2Proxy = { showHomeAmir2Picker = true },
                                 onTestPing = { vm.testActiveProfileLatency() },
+                                onRunSpeedTest = { vm.runTunnelSpeedTest() },
+                                onStopSpeedTest = { vm.stopTunnelSpeedTest() },
                                 onTestGeoLocation = { vm.testConnectionLocation() },
                                 onRequestBatteryExempt = {
                                     runCatching { batteryLauncher.launch(buildBatteryExemptionIntent(context)) }
@@ -848,7 +852,7 @@ private fun PalangApp(
                                         vm.startAntiDpiAutoDetect(autoApply = true) { winner ->
                                             uiScope.launch {
                                                 snackbar.showSnackbar(
-                                                    "${strings.autoDetectAppliedToast}: ${winner.displayLabel(settings.lang)} (${winner.latencyMs}ms)"
+                                                    "${strings.autoDetectAppliedToast}: ${winner.displayLabel(settings.lang)} • ${winner.compactSummary()}"
                                                 )
                                             }
                                             restartVpnIfActive(null)
@@ -860,7 +864,7 @@ private fun PalangApp(
                                         vm.applyAutoDetectResult(result) {
                                             uiScope.launch {
                                                 snackbar.showSnackbar(
-                                                    "${strings.autoDetectAppliedToast}: ${result.displayLabel(settings.lang)} (${result.latencyMs}ms)"
+                                                    "${strings.autoDetectAppliedToast}: ${result.displayLabel(settings.lang)} • ${result.compactSummary()}"
                                                 )
                                             }
                                             restartVpnIfActive(null)
@@ -1023,7 +1027,7 @@ private fun PalangApp(
                         vm.startAntiDpiAutoDetect(autoApply = autoApply) { winner ->
                             uiScope.launch {
                                 snackbar.showSnackbar(
-                                    "${strings.autoDetectAppliedToast}: ${winner.displayLabel(settings.lang)} (${winner.latencyMs}ms)"
+                                    "${strings.autoDetectAppliedToast}: ${winner.displayLabel(settings.lang)} • ${winner.compactSummary()}"
                                 )
                             }
                             restartVpnIfActive(null)
@@ -1036,7 +1040,7 @@ private fun PalangApp(
                         vm.applyAutoDetectResult(result) {
                             uiScope.launch {
                                 snackbar.showSnackbar(
-                                    "${strings.autoDetectAppliedToast}: ${result.displayLabel(settings.lang)} (${result.latencyMs}ms)"
+                                    "${strings.autoDetectAppliedToast}: ${result.displayLabel(settings.lang)} • ${result.compactSummary()}"
                                 )
                             }
                             restartVpnIfActive(null)

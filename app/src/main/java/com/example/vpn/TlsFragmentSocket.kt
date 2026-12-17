@@ -353,8 +353,11 @@ class TlsFragmentOutputStream(
         }
 
         /**
-         * Computes 1 or 2 sorted split offsets inside a TLS ClientHello payload such that the
-         * SNI hostname is sliced right down the middle across distinct TLS Handshake records.
+         * Computes 1 to 3 sorted split offsets inside a TLS ClientHello payload:
+         * - `targetRecords == 2`: Surgical 2-record split directly through the middle of the SNI hostname.
+         * - `targetRecords >= 3` (Chameleon Multi-Cut): Adds a randomized pre-SNI cut (inside cipher/header)
+         *   plus 1 or 2 randomized cuts inside the SNI hostname so DPI sees shifting 3-4 record boundaries
+         *   on every connection, with zero overhead after ClientHello completes.
          */
         fun computeSurgicalSplitPoints(
             buf: ByteArray,
@@ -373,6 +376,14 @@ class TlsFragmentOutputStream(
             val sniLen = end - start
             if (sniLen < 2) {
                 return if (start in 1 until recordLen) listOf(start) else emptyList()
+            }
+            if (targetRecords >= 4 && sniLen >= 6 && start >= 32) {
+                val preMax = (start - 6).coerceAtLeast(24)
+                val preCut = random.nextInt(20, maxOf(21, minOf(preMax, 64)))
+                val third = (sniLen / 3).coerceAtLeast(2)
+                val c1 = (start + random.nextInt(1, third + 1)).coerceIn(start + 1, end - 2)
+                val c2 = (c1 + random.nextInt(2, maxOf(3, (end - c1) - 1))).coerceIn(c1 + 1, end - 1)
+                return listOf(preCut, c1, c2).distinct().sorted()
             }
             if (targetRecords >= 3 && sniLen >= 6) {
                 val third = (sniLen / 3).coerceAtLeast(2)

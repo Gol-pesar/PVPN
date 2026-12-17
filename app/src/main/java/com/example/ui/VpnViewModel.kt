@@ -25,12 +25,14 @@ import com.example.model.GeoLocationInfo
 import com.example.model.LogEntry
 import com.example.model.LogLevel
 import com.example.model.PerAppMode
+import com.example.model.SpeedTestStage
 import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
 import com.example.model.TlsFragmentConfig
 import com.example.model.TlsFragmentProbe
 import com.example.model.TlsFragmentScanState
 import com.example.model.TunnelMode
+import com.example.model.TunnelSpeedTestState
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
@@ -45,6 +47,7 @@ import com.example.vpn.DeployResult
 import com.example.vpn.DeployStage
 import com.example.vpn.TlsFragmentScanner
 import com.example.vpn.TunnelDiagnostics
+import com.example.vpn.TunnelSpeedTester
 import com.example.vpn.VerifiedAccount
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -142,6 +145,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _autoDetectScanState = MutableStateFlow(AutoDetectScanState())
     val autoDetectScanState: StateFlow<AutoDetectScanState> = _autoDetectScanState.asStateFlow()
     private var autoDetectJob: Job? = null
+
+    private val _speedTestState = MutableStateFlow(TunnelSpeedTestState())
+    val speedTestState: StateFlow<TunnelSpeedTestState> = _speedTestState.asStateFlow()
+    private var speedTestJob: Job? = null
 
     private val _geoLocation = MutableStateFlow<GeoLocationInfo?>(null)
     val geoLocation: StateFlow<GeoLocationInfo?> = _geoLocation.asStateFlow()
@@ -586,7 +593,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     repo.setWebCamouflage(winner.webCamouflage)
                     repo.setTlsFragment(winner.tlsFragment)
                     AntiDpiAutoDetector.cacheWinner(activeProfile.id, winner)
-                    VpnStateStore.setDetectedModeLabel("${winner.labelEn} (${winner.latencyMs ?: 0}ms)")
+                    VpnStateStore.setDetectedModeLabel("${winner.labelEn} (${winner.compactSummary()})")
                     _autoDetectScanState.update {
                         it.copy(
                             isScanning = false,
@@ -630,14 +637,96 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             settings.value.activeProfile?.id?.let { pid ->
                 AntiDpiAutoDetector.cacheWinner(pid, result)
             }
-            VpnStateStore.setDetectedModeLabel("${result.labelEn} (${result.latencyMs ?: 0}ms)")
+            VpnStateStore.setDetectedModeLabel("${result.labelEn} (${result.compactSummary()})")
             VpnStateStore.log(
                 LogLevel.SUCCESS,
                 "AUTO",
-                "Applied Auto-Detect strategy: ${result.labelEn} (${result.latencyMs ?: 0}ms)"
+                "Applied Speed Auto-Detect strategy: ${result.labelEn} (${result.compactSummary()})"
             )
             onSaved()
         }
+    }
+
+    fun runTunnelSpeedTest() {
+        if (_speedTestState.value.isRunning) return
+        val activeProfile = settings.value.activeProfile ?: return
+        val connectedSocksPort = (vpnState.value as? VpnState.Connected)
+            ?.socksEndpoint
+            ?.substringAfterLast(':')
+            ?.toIntOrNull()
+        val upstream = settings.value.upstreamProxy
+        val tlsFrag = settings.value.tlsFragment
+        val webCamo = settings.value.webCamouflage
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        speedTestJob?.cancel()
+        speedTestJob = viewModelScope.launch {
+            _speedTestState.value = TunnelSpeedTestState(
+                isRunning = true,
+                stage = SpeedTestStage.PING,
+                result = null,
+                error = null
+            )
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    TunnelSpeedTester.runSpeedTest(
+                        profile = activeProfile,
+                        connectedSocksPort = connectedSocksPort,
+                        upstreamProxy = upstream,
+                        tlsFragment = tlsFrag,
+                        webCamouflage = webCamo,
+                        isCancelled = { cancelled.get() },
+                        onStage = { stage, partial ->
+                            _speedTestState.update { current ->
+                                current.copy(
+                                    isRunning = stage != SpeedTestStage.DONE,
+                                    stage = stage,
+                                    result = partial ?: current.result
+                                )
+                            }
+                        }
+                    )
+                }
+                res.fold(
+                    onSuccess = { finalRes ->
+                        finalRes.pingMs?.let { p ->
+                            VpnStateStore.updatePing(p, finalRes.routeLabel)
+                        }
+                        _speedTestState.value = TunnelSpeedTestState(
+                            isRunning = false,
+                            stage = SpeedTestStage.DONE,
+                            result = finalRes,
+                            error = null
+                        )
+                        VpnStateStore.log(
+                            LogLevel.SUCCESS,
+                            "SPEED",
+                            "${activeProfile.name}: ${finalRes.pingMs ?: 0}ms • ↓${finalRes.formattedDownload()} • ↑${finalRes.formattedUpload()} (${finalRes.routeLabel})"
+                        )
+                    },
+                    onFailure = { err ->
+                        val msg = err.message ?: "Speed test failed"
+                        _speedTestState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = SpeedTestStage.IDLE,
+                                error = msg
+                            )
+                        }
+                        VpnStateStore.log(LogLevel.ERROR, "SPEED", "${activeProfile.name}: $msg")
+                    }
+                )
+            } catch (_: CancellationException) {
+                cancelled.set(true)
+                _speedTestState.update { it.copy(isRunning = false, stage = SpeedTestStage.IDLE) }
+            }
+        }
+    }
+
+    fun stopTunnelSpeedTest() {
+        speedTestJob?.cancel()
+        speedTestJob = null
+        _speedTestState.update { it.copy(isRunning = false, stage = SpeedTestStage.IDLE) }
     }
 
     fun startTlsFragmentScan(

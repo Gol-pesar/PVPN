@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -245,7 +247,7 @@ fun AntiDpiAutoDetectDialog(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "${strings.autoDetectAutoAppliedBanner}: ${scanState.winner.displayLabel(lang)} (${scanState.winner.latencyMs}ms)",
+                                text = "${strings.autoDetectAutoAppliedBanner}: ${scanState.winner.displayLabel(lang)} • ${scanState.winner.compactSummary()}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = okAccent
@@ -310,6 +312,7 @@ fun AntiDpiAutoDetectDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AutoDetectResultRow(
     probe: AutoDetectProbeResult,
@@ -345,7 +348,7 @@ internal fun AutoDetectResultRow(
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -366,15 +369,27 @@ internal fun AutoDetectResultRow(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         if (probe.isReachable) {
                             PalangStatusPill(
                                 text = "${probe.latencyMs}ms",
-                                accent = okAccent,
+                                accent = MaterialTheme.colorScheme.secondary,
+                                isDark = isDark,
+                                mono = true
+                            )
+                            PalangStatusPill(
+                                text = "↓ ${probe.formattedDownload()}",
+                                accent = if ((probe.downloadKbps ?: 0L) >= 20L) okAccent else errAccent,
+                                isDark = isDark,
+                                mono = true
+                            )
+                            PalangStatusPill(
+                                text = "↑ ${probe.formattedUpload()}",
+                                accent = if ((probe.uploadKbps ?: 0L) >= 15L) okAccent else errAccent,
                                 isDark = isDark,
                                 mono = true
                             )

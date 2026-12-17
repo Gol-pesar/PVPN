@@ -452,7 +452,9 @@ data class WebCamouflageConfig(
     val subnetDiversity: Boolean = true,
     val ipv6Escape: Boolean = true,
     val adaptiveIpQuarantine: Boolean = true,
-    val forceSniSplit: Boolean = false
+    val forceSniSplit: Boolean = false,
+    val hydraEdgeStriping: Boolean = true,
+    val mssUploadShield: Boolean = false
 ) {
     val isActive: Boolean
         get() = enabled
@@ -465,6 +467,12 @@ data class WebCamouflageConfig(
 
     val effectiveSubnetDiversity: Boolean
         get() = enabled && subnetDiversity && level != WebCamouflageLevel.LIGHT
+
+    val effectiveHydraStriping: Boolean
+        get() = enabled && hydraEdgeStriping && level != WebCamouflageLevel.LIGHT
+
+    val effectiveMssUploadShield: Boolean
+        get() = enabled && mssUploadShield
 
     val effectiveIpv6Escape: Boolean
         get() = enabled && ipv6Escape
@@ -515,21 +523,29 @@ data class WebCamouflageConfig(
         }
 
     val minFrameBytes: Int
-        get() = when (level) {
-            WebCamouflageLevel.LIGHT -> 20_480
-            WebCamouflageLevel.BALANCED -> 16_384
-            WebCamouflageLevel.AUTO -> 16_384
-            WebCamouflageLevel.STRICT -> 14_336
-            WebCamouflageLevel.WARFARE -> 12_288
+        get() = if (effectiveMssUploadShield) {
+            1_320
+        } else {
+            when (level) {
+                WebCamouflageLevel.LIGHT -> 20_480
+                WebCamouflageLevel.BALANCED -> 16_384
+                WebCamouflageLevel.AUTO -> 16_384
+                WebCamouflageLevel.STRICT -> 14_336
+                WebCamouflageLevel.WARFARE -> 12_288
+            }
         }
 
     val maxFrameBytes: Int
-        get() = when (level) {
-            WebCamouflageLevel.LIGHT -> 56_320
-            WebCamouflageLevel.BALANCED -> 49_152
-            WebCamouflageLevel.AUTO -> 49_152
-            WebCamouflageLevel.STRICT -> 40_960
-            WebCamouflageLevel.WARFARE -> 36_864
+        get() = if (effectiveMssUploadShield) {
+            3_840
+        } else {
+            when (level) {
+                WebCamouflageLevel.LIGHT -> 56_320
+                WebCamouflageLevel.BALANCED -> 49_152
+                WebCamouflageLevel.AUTO -> 49_152
+                WebCamouflageLevel.STRICT -> 40_960
+                WebCamouflageLevel.WARFARE -> 36_864
+            }
         }
 
     val coverIntervalMinMs: Long
@@ -565,15 +581,58 @@ data class WebCamouflageConfig(
             WebCamouflageLevel.WARFARE -> "Phantom"
         }
         val flags = buildList {
+            if (hydraEdgeStriping && level != WebCamouflageLevel.LIGHT) add("Hydra")
             if (hedgedRace) add("Race")
-            if (effectiveSubnetDiversity) add("/24-Pool")
+            if (mssUploadShield) add("UL-Shield")
             if (ipv6Escape) add("IPv6")
-            if (sniSurgicalSplit) add(if (effectiveForceSniSplit) "SNI-Force" else "SNI-Auto")
+            if (sniSurgicalSplit) add(if (effectiveForceSniSplit) "Chameleon-SNI" else "SNI-Auto")
             if (adaptiveIpQuarantine) add("Guard")
         }
         return if (flags.isEmpty()) "$lvl • Direct" else "$lvl • ${flags.joinToString(" · ")}"
     }
 }
+
+enum class SpeedTestStage {
+    IDLE, PING, DOWNLOAD, UPLOAD, DONE
+}
+
+data class TunnelSpeedTestResult(
+    val pingMs: Long? = null,
+    val downloadKbps: Long? = null,
+    val uploadKbps: Long? = null,
+    val downloadBytes: Long = 0L,
+    val uploadBytes: Long = 0L,
+    val routeLabel: String = "",
+    val testedAtMs: Long = System.currentTimeMillis()
+) {
+    val isSuccessful: Boolean
+        get() = (downloadKbps != null && downloadKbps > 0L) || (uploadKbps != null && uploadKbps > 0L)
+
+    fun formattedDownload(): String = formatSpeed(downloadKbps)
+    fun formattedUpload(): String = formatSpeed(uploadKbps)
+
+    companion object {
+        /**
+         * Formats throughput stored in KB/s (kilobytes/sec) into clean Mbps or KB/s.
+         */
+        fun formatSpeed(kbps: Long?): String {
+            if (kbps == null || kbps <= 0L) return "--"
+            val mbps = (kbps * 8.0) / 1000.0
+            return if (mbps >= 1.0) {
+                String.format(java.util.Locale.US, "%.1f Mbps", mbps)
+            } else {
+                "$kbps KB/s"
+            }
+        }
+    }
+}
+
+data class TunnelSpeedTestState(
+    val isRunning: Boolean = false,
+    val stage: SpeedTestStage = SpeedTestStage.IDLE,
+    val result: TunnelSpeedTestResult? = null,
+    val error: String? = null
+)
 
 data class AutoDetectProbeResult(
     val id: String,
@@ -582,12 +641,26 @@ data class AutoDetectProbeResult(
     val webCamouflage: WebCamouflageConfig,
     val tlsFragment: TlsFragmentConfig,
     val latencyMs: Long?,
+    val downloadKbps: Long? = null,
+    val uploadKbps: Long? = null,
+    val speedScore: Long = 0L,
     val routeLabel: String = "",
     val error: String? = null
 ) {
     val isReachable: Boolean get() = latencyMs != null && latencyMs > 0L
+    val hasVerifiedThroughput: Boolean get() = (downloadKbps ?: 0L) > 0L || (uploadKbps ?: 0L) > 0L
 
     fun displayLabel(lang: AppLang): String = if (lang == AppLang.FA) labelFa else labelEn
+
+    fun formattedDownload(): String = TunnelSpeedTestResult.formatSpeed(downloadKbps)
+    fun formattedUpload(): String = TunnelSpeedTestResult.formatSpeed(uploadKbps)
+
+    fun compactSummary(): String {
+        val p = latencyMs?.let { "${it}ms" } ?: "--"
+        val dl = formattedDownload()
+        val ul = formattedUpload()
+        return if (hasVerifiedThroughput) "$p • ↓$dl • ↑$ul" else p
+    }
 }
 
 data class AutoDetectScanState(

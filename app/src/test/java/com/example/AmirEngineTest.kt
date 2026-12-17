@@ -1870,7 +1870,8 @@ class AmirEngineTest {
         assertEquals(3, strictCfg.raceConcurrency)
         assertEquals(35_000L, strictCfg.maxPoolAgeMs)
         assertTrue(strictCfg.summaryBadgeText().contains("Strict"))
-        assertTrue(strictCfg.summaryBadgeText().contains("SNI-Force"))
+        assertTrue(strictCfg.summaryBadgeText().contains("Chameleon-SNI"))
+        assertTrue(strictCfg.summaryBadgeText().contains("Hydra"))
 
         val lightCfg = strictCfg.copy(level = com.example.model.WebCamouflageLevel.LIGHT)
         assertFalse(lightCfg.effectiveSubnetDiversity)
@@ -1890,8 +1891,9 @@ class AmirEngineTest {
             camouflage = offCfg
         )
         assertTrue(plainReq.startsWith("GET /ws HTTP/1.1\r\n"))
-        assertFalse(plainReq.contains("User-Agent:"))
+        assertTrue(plainReq.contains("User-Agent: Mozilla/5.0"))
         assertFalse(plainReq.contains("Origin:"))
+        assertFalse(plainReq.contains("Sec-Fetch-"))
 
         val onCfg = com.example.model.WebCamouflageConfig(
             enabled = true,
@@ -2180,11 +2182,9 @@ class AmirEngineTest {
         )
         assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipBad1, now + 31_000L))
 
-        // Real-throughput throttling detector: 3 slow samples (<30 KB/s over >=4s) quarantine the /24 subnet
+        // Real-throughput throttling detector: 2 slow samples (<35 KB/s over >=3.5s) quarantine the /24 subnet
         val ipSlow = "162.159.135.42"
-        repeat(2) {
-            com.example.vpn.AntiDpiFlowGuard.recordThroughputSample(ipSlow, bytesTransferred = 25_000L, durationMs = 4_500L, adaptiveGuard = true, nowMs = now)
-        }
+        com.example.vpn.AntiDpiFlowGuard.recordThroughputSample(ipSlow, bytesTransferred = 25_000L, durationMs = 4_500L, adaptiveGuard = true, nowMs = now)
         assertFalse(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipSlow, now + 1_000L))
         com.example.vpn.AntiDpiFlowGuard.recordThroughputSample(ipSlow, bytesTransferred = 20_000L, durationMs = 4_500L, adaptiveGuard = true, nowMs = now)
         assertTrue(com.example.vpn.AntiDpiFlowGuard.isQuarantined(ipSlow, now + 5_000L))
@@ -2408,7 +2408,7 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `antiDpiAutoDetector benchmarks all 5 modes prefers native fast path within 45ms and caches winner`() {
+    fun `antiDpiAutoDetector benchmarks all 6 modes ranks real Download and Upload over raw ping and caches winner`() {
         com.example.vpn.AntiDpiAutoDetector.clearCache()
         val profile = VpnProfile(
             id = "auto-test-profile",
@@ -2420,32 +2420,75 @@ class AmirEngineTest {
             useCleanIp = true
         )
 
-        // Scenario A: sni_split is 95ms, phantom_race (native BoringSSL) is 120ms (<=45ms delta) -> phantom_race wins!
+        // Scenario A (CRITICAL): direct_native has SUPER LOW 65ms ping but is throttled (12 KB/s DL, 4 KB/s UL)!
+        // upload_shield has higher 185ms ping but REAL fast 2600 KB/s DL + 1400 KB/s UL -> upload_shield MUST win!
         val progressStates = mutableListOf<com.example.model.AutoDetectScanState>()
         val winnerA = com.example.vpn.AntiDpiAutoDetector.detectBestStrategy(
             profile = profile,
             onProgress = { progressStates.add(it) },
-            customProbeFn = { spec ->
+            customSpeedProbeFn = { spec ->
                 when (spec.id) {
-                    "sni_split" -> Result.success(com.example.model.PingResult(95L, true, "104.16.132.229"))
-                    "phantom_race" -> Result.success(com.example.model.PingResult(120L, true, "172.67.70.244"))
-                    "direct_native" -> Result.success(com.example.model.PingResult(175L, true, "104.16.132.229"))
-                    "tls_hello_frag" -> Result.success(com.example.model.PingResult(190L, true, "104.16.132.229"))
+                    "direct_native" -> Result.success(
+                        com.example.model.TunnelSpeedTestResult(
+                            pingMs = 65L,
+                            downloadKbps = 12L,
+                            uploadKbps = 4L,
+                            routeLabel = "104.16.132.229"
+                        )
+                    )
+                    "hydra_turbo" -> Result.success(
+                        com.example.model.TunnelSpeedTestResult(
+                            pingMs = 110L,
+                            downloadKbps = 1800L,
+                            uploadKbps = 10L, // upload blackholed!
+                            routeLabel = "172.67.70.244"
+                        )
+                    )
+                    "chameleon_sni" -> Result.success(
+                        com.example.model.TunnelSpeedTestResult(
+                            pingMs = 150L,
+                            downloadKbps = 1900L,
+                            uploadKbps = 800L,
+                            routeLabel = "104.18.12.5"
+                        )
+                    )
+                    "upload_shield" -> Result.success(
+                        com.example.model.TunnelSpeedTestResult(
+                            pingMs = 185L,
+                            downloadKbps = 2600L,
+                            uploadKbps = 1400L,
+                            routeLabel = "104.21.44.9"
+                        )
+                    )
+                    "tls_hello_frag" -> Result.success(
+                        com.example.model.TunnelSpeedTestResult(
+                            pingMs = 210L,
+                            downloadKbps = 900L,
+                            uploadKbps = 400L,
+                            routeLabel = "104.16.132.229"
+                        )
+                    )
                     else -> Result.failure(java.io.IOException("Timeout"))
                 }
             }
         )
         assertTrue("Winner must be found", winnerA != null)
-        assertEquals("Native fast path within 45ms should win for higher throughput", "phantom_race", winnerA!!.id)
-        assertEquals(120L, winnerA.latencyMs)
-        assertEquals(5, progressStates.last().results.size)
+        assertEquals(
+            "Fast Download+Upload mode must beat low-ping throttled mode and one-way upload-blackholed mode",
+            "upload_shield",
+            winnerA!!.id
+        )
+        assertEquals(2600L, winnerA.downloadKbps)
+        assertEquals(1400L, winnerA.uploadKbps)
+        assertTrue(winnerA.webCamouflage.effectiveMssUploadShield)
+        assertEquals(6, progressStates.last().results.size)
         assertFalse(progressStates.last().isScanning)
 
         // Cached winner must be retrievable for instant reconnect
         val cached = com.example.vpn.AntiDpiAutoDetector.getCachedWinner(profile.id)
-        assertEquals("phantom_race", cached?.id)
+        assertEquals("upload_shield", cached?.id)
 
-        // Scenario B: Direct & Phantom Race are blocked (SNI DPI reset), SNI Split & TLS Frag work -> sni_split wins!
+        // Scenario B: Legacy ping-only probe fallback still prefers native fast path within 45ms
         com.example.vpn.AntiDpiAutoDetector.invalidateWinner(profile.id)
         assertEquals(null, com.example.vpn.AntiDpiAutoDetector.getCachedWinner(profile.id))
 
@@ -2453,19 +2496,215 @@ class AmirEngineTest {
             profile = profile,
             customProbeFn = { spec ->
                 when (spec.id) {
-                    "direct_native", "phantom_race" -> Result.failure(java.io.IOException("Connection reset by peer"))
-                    "sni_split" -> Result.success(com.example.model.PingResult(142L, true, "104.16.132.229"))
+                    "direct_native", "hydra_turbo" -> Result.failure(java.io.IOException("Connection reset by peer"))
+                    "chameleon_sni" -> Result.success(com.example.model.PingResult(142L, true, "104.16.132.229"))
                     "tls_hello_frag" -> Result.success(com.example.model.PingResult(215L, true, "104.16.132.229"))
                     else -> Result.failure(java.io.IOException("Timeout"))
                 }
             }
         )
         assertTrue("Fallback winner must be found when native modes fail", winnerB != null)
-        assertEquals("sni_split", winnerB!!.id)
+        assertEquals("chameleon_sni", winnerB!!.id)
         assertTrue(winnerB.webCamouflage.effectiveForceSniSplit)
         assertFalse(winnerB.tlsFragment.enabled)
 
         com.example.vpn.AntiDpiAutoDetector.clearCache()
+    }
+
+    @Test
+    fun `tunnelSpeedTester measures real loopback HTTP download and verified HTTP 200 upload`() {
+        val dlPayloadSize = 262_144 // 256 KB
+        val ulPayloadSize = 131_072 // 128 KB
+        val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val serverReceivedUploadBytes = java.util.concurrent.atomic.AtomicInteger(0)
+
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val srvThread = Thread {
+                try {
+                    // Connection 1: Download server sends 256 KB body
+                    srv.accept().use { sock ->
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val reqBuf = ByteArray(1024)
+                        val n = inp.read(reqBuf)
+                        assertTrue("Expected GET request", n > 0 && String(reqBuf, 0, n).startsWith("GET /__down"))
+                        val hdr = "HTTP/1.1 200 OK\r\nContent-Length: $dlPayloadSize\r\nConnection: close\r\n\r\n"
+                        out.write(hdr.toByteArray(Charsets.US_ASCII))
+                        val chunk = ByteArray(16_384) { 0x5A }
+                        var left = dlPayloadSize
+                        while (left > 0) {
+                            val w = minOf(chunk.size, left)
+                            out.write(chunk, 0, w)
+                            left -= w
+                        }
+                        out.flush()
+                    }
+
+                    // Connection 2: Upload server reads all 128 KB POST body then replies HTTP 200 OK
+                    srv.accept().use { sock ->
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val hdrBuf = ByteArray(4096)
+                        var filled = 0
+                        var hdrEnd = -1
+                        while (filled < hdrBuf.size) {
+                            val r = inp.read(hdrBuf, filled, hdrBuf.size - filled)
+                            if (r <= 0) break
+                            filled += r
+                            for (i in 0..(filled - 4)) {
+                                if (hdrBuf[i] == 13.toByte() && hdrBuf[i + 1] == 10.toByte() &&
+                                    hdrBuf[i + 2] == 13.toByte() && hdrBuf[i + 3] == 10.toByte()
+                                ) {
+                                    hdrEnd = i + 4
+                                    break
+                                }
+                            }
+                            if (hdrEnd >= 0) break
+                        }
+                        assertTrue("Expected POST header boundary", hdrEnd > 0)
+                        var bodyRead = filled - hdrEnd
+                        val sink = ByteArray(16_384)
+                        while (bodyRead < ulPayloadSize) {
+                            val r = inp.read(sink, 0, minOf(sink.size, ulPayloadSize - bodyRead))
+                            if (r <= 0) break
+                            bodyRead += r
+                        }
+                        serverReceivedUploadBytes.set(bodyRead)
+                        val resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+                        out.write(resp.toByteArray(Charsets.US_ASCII))
+                        out.flush()
+                    }
+                } catch (t: Throwable) {
+                    serverErr.set(t)
+                }
+            }.apply { start() }
+
+            val dlSock = java.net.Socket("127.0.0.1", srv.localPort)
+            val dl = com.example.vpn.TunnelSpeedTester.measureHttpDownload(
+                tunnelSocket = dlSock,
+                targetHost = "127.0.0.1",
+                targetPort = srv.localPort,
+                path = "/__down?bytes=$dlPayloadSize",
+                targetBytes = dlPayloadSize,
+                timeoutMs = 5_000,
+                useTls = false
+            )
+            assertEquals(dlPayloadSize.toLong(), dl.bytesTransferred)
+            assertTrue("Expected positive download KB/s, got ${dl.kbps}", dl.kbps > 0L)
+
+            val ulSock = java.net.Socket("127.0.0.1", srv.localPort)
+            val ul = com.example.vpn.TunnelSpeedTester.measureHttpUpload(
+                tunnelSocket = ulSock,
+                targetHost = "127.0.0.1",
+                targetPort = srv.localPort,
+                path = "/__up",
+                uploadBytes = ulPayloadSize,
+                timeoutMs = 5_000,
+                useTls = false
+            )
+            srvThread.join(5_000)
+            assertEquals("Loopback speed server error", null, serverErr.get())
+            assertEquals(ulPayloadSize.toLong(), ul.bytesTransferred)
+            assertEquals(ulPayloadSize, serverReceivedUploadBytes.get())
+            assertTrue("Expected positive upload KB/s, got ${ul.kbps}", ul.kbps > 0L)
+        }
+    }
+
+    @Test
+    fun `hydraStriping assigns distinct slash24 subnets chameleon splits 4 records mssUploadShield frames cleanly and offMode sends UserAgent`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+
+        // 1. Hydra Multi-/24 Striping: pool slots 0, 1, 2 must lead with strictly distinct /24 subnets
+        val userIps = listOf("104.16.132.229", "172.67.70.244", "104.21.48.10")
+        val s0 = com.example.vpn.AntiDpiFlowGuard.pickHydraSlotCandidates(0, userIps, includeDiverseCfPool = true, includeIpv6 = false, adaptiveGuard = true, maxCount = 3)
+        val s1 = com.example.vpn.AntiDpiFlowGuard.pickHydraSlotCandidates(1, userIps, includeDiverseCfPool = true, includeIpv6 = false, adaptiveGuard = true, maxCount = 3)
+        val s2 = com.example.vpn.AntiDpiFlowGuard.pickHydraSlotCandidates(2, userIps, includeDiverseCfPool = true, includeIpv6 = false, adaptiveGuard = true, maxCount = 3)
+        val firstSubnets = setOf(
+            com.example.vpn.AntiDpiFlowGuard.subnetKey(s0.first()),
+            com.example.vpn.AntiDpiFlowGuard.subnetKey(s1.first()),
+            com.example.vpn.AntiDpiFlowGuard.subnetKey(s2.first())
+        )
+        assertEquals("Hydra pool slots 0/1/2 must lead with 3 strictly distinct /24 subnets", 3, firstSubnets.size)
+
+        // 2. Active Stall-Breaker quarantines stalled /24 subnet on sustained stall
+        val stalledIp = "104.16.132.229"
+        val quarantined = com.example.vpn.AntiDpiFlowGuard.recordStallEvent(stalledIp, "test upload stall", adaptiveGuard = true)
+        assertTrue("Stall-Breaker must immediately quarantine stalled /24 subnet", quarantined)
+        assertTrue(com.example.vpn.AntiDpiFlowGuard.isQuarantined(stalledIp))
+
+        // 3. Chameleon 4-Record Multi-Cut SNI Split produces 3 sorted cut points (pre-SNI + 2 intra-SNI)
+        val host = "my-fast-worker.cloudflare.workers.dev"
+        val hostBytes = host.toByteArray(Charsets.US_ASCII)
+        val sniEntryLen = 1 + 2 + hostBytes.size
+        val sniExtDataLen = 2 + sniEntryLen
+        val extsTotalLen = 4 + sniExtDataLen
+        val chOut = java.io.ByteArrayOutputStream()
+        chOut.write(0x01) // ClientHello
+        chOut.write(byteArrayOf(0x00, 0x00, 0x00)) // handshake len placeholder
+        chOut.write(byteArrayOf(0x03, 0x03)) // TLS 1.2
+        chOut.write(ByteArray(32) { it.toByte() }) // random
+        chOut.write(0x00) // session_id len = 0
+        chOut.write(byteArrayOf(0x00, 0x04, 0x13, 0x01, 0x13, 0x02)) // cipher suites
+        chOut.write(byteArrayOf(0x01, 0x00)) // compression methods
+        chOut.write((extsTotalLen ushr 8) and 0xFF)
+        chOut.write(extsTotalLen and 0xFF)
+        chOut.write(byteArrayOf(0x00, 0x00)) // ext type: server_name
+        chOut.write((sniExtDataLen ushr 8) and 0xFF)
+        chOut.write(sniExtDataLen and 0xFF)
+        chOut.write((sniEntryLen ushr 8) and 0xFF)
+        chOut.write(sniEntryLen and 0xFF)
+        chOut.write(0x00) // host_name type
+        chOut.write((hostBytes.size ushr 8) and 0xFF)
+        chOut.write(hostBytes.size and 0xFF)
+        val sniStartOffset = chOut.size()
+        chOut.write(hostBytes)
+        val clientHelloPayload = chOut.toByteArray()
+
+        val sniRange = com.example.vpn.TlsFragmentOutputStream.findSniHostnameRange(
+            buf = clientHelloPayload,
+            payloadStart = 0,
+            recordLen = clientHelloPayload.size
+        )
+        assertEquals(sniStartOffset until (sniStartOffset + hostBytes.size), sniRange)
+
+        val cuts = com.example.vpn.TlsFragmentOutputStream.computeSurgicalSplitPoints(
+            buf = clientHelloPayload,
+            payloadStart = 0,
+            recordLen = clientHelloPayload.size,
+            targetRecords = 4,
+            random = kotlin.random.Random(42)
+        )
+        assertEquals("Chameleon 4-record mode must emit 3 cut points", 3, cuts.size)
+        assertTrue("Cut points must be strictly ascending: $cuts", cuts[0] < cuts[1] && cuts[1] < cuts[2])
+        assertTrue("First cut should precede SNI hostname: $cuts", cuts[0] < sniStartOffset)
+        assertTrue(
+            "Later cuts must split inside SNI hostname: $cuts vs $sniRange",
+            cuts[1] > sniStartOffset && cuts[2] < sniStartOffset + hostBytes.size
+        )
+
+        // 4. MSS Upload Shield uses 1.3-3.8 KB frames when enabled
+        val mssCfg = com.example.model.WebCamouflageConfig(enabled = true, mssUploadShield = true)
+        assertTrue(mssCfg.effectiveMssUploadShield)
+        repeat(20) {
+            val chunk = com.example.vpn.WebCamouflageEngine.pickFrameChunkSize(65_536, mssCfg)
+            assertTrue("MSS Upload Shield chunk must be within 1320..3840 bytes, got $chunk", chunk in 1_320..3_840)
+        }
+
+        // 5. OFF-mode WS Upgrade must include standard Chrome User-Agent to prevent Cloudflare WAF 403
+        val offUpgrade = com.example.vpn.WebCamouflageEngine.buildWsUpgradeRequest(
+            pathAndQuery = "/",
+            hostHeader = "worker.example.workers.dev",
+            isTls = true,
+            wsKey = "dGhlIHNhbXBsZSBub25jZQ==",
+            subprotocol = "chat.v2",
+            camouflage = com.example.model.WebCamouflageConfig(enabled = false)
+        )
+        assertTrue("OFF-mode upgrade must include User-Agent header", offUpgrade.contains("User-Agent: Mozilla/5.0"))
+        assertTrue("OFF-mode upgrade must include RFC6455 Upgrade header", offUpgrade.contains("Upgrade: websocket"))
+
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
     }
 
 }

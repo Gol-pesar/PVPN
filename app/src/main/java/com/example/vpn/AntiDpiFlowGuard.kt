@@ -258,6 +258,66 @@ object AntiDpiFlowGuard {
         return picked.take(limit)
     }
 
+    /**
+     * Hydra Multi-/24 Edge Striping:
+     * Assigns each pre-warmed pool slot [slotIndex] a DIFFERENT healthy Cloudflare /24 subnet
+     * (and IPv6 on slot #1 when reachable) so parallel app flows never pile onto a single
+     * throttled IPv4 edge.
+     */
+    fun pickHydraSlotCandidates(
+        slotIndex: Int,
+        userCleanIps: List<String>,
+        includeDiverseCfPool: Boolean,
+        includeIpv6: Boolean,
+        adaptiveGuard: Boolean,
+        maxCount: Int = 2,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val combined = LinkedHashSet<String>()
+        userCleanIps.forEach { ip ->
+            val t = ip.trim()
+            if (t.isNotEmpty()) combined.add(t)
+        }
+        if (includeDiverseCfPool) {
+            DIVERSE_CF_IPV4_EDGES.forEach { combined.add(it) }
+        }
+
+        // Deterministic ordering (spreadLoad = false) so pool slots 0, 1, 2, ...
+        // strictly rotate across DISTINCT healthy /24 subnets without random collisions.
+        val orderedV4 = orderEndpoints(
+            cleanIps = combined.toList(),
+            adaptiveGuard = adaptiveGuard,
+            spreadLoad = false,
+            nowMs = nowMs
+        )
+
+        val distinctRing = mutableListOf<String>()
+        val seenSubnets = HashSet<String>()
+        for (ip in orderedV4) {
+            if (distinctRing.size >= 6) break
+            if (seenSubnets.add(subnetKey(ip))) {
+                distinctRing.add(ip)
+            }
+        }
+        if (includeIpv6 && isIpv6EscapeCandidate(nowMs)) {
+            val v6 = DIVERSE_CF_IPV6_EDGES.firstOrNull { !adaptiveGuard || !isQuarantined(it, nowMs) }
+            if (v6 != null && seenSubnets.add(subnetKey(v6))) {
+                distinctRing.add(minOf(1, distinctRing.size), v6)
+            }
+        }
+        if (distinctRing.isEmpty()) {
+            distinctRing.addAll(orderedV4.take(5))
+        }
+        if (distinctRing.size <= 1) return distinctRing
+
+        val start = ((slotIndex % distinctRing.size) + distinctRing.size) % distinctRing.size
+        val rotated = ArrayList<String>(distinctRing.size)
+        for (i in distinctRing.indices) {
+            rotated.add(distinctRing[(start + i) % distinctRing.size])
+        }
+        return rotated.take(maxCount.coerceIn(1, distinctRing.size))
+    }
+
     fun recordSuccess(ip: String, rttMs: Long) {
         val safeRtt = rttMs.coerceAtLeast(1L)
         val h = healthBySubnet.computeIfAbsent(subnetKey(ip)) { SubnetHealth(ewmaRttMs = safeRtt) }
@@ -289,14 +349,33 @@ object AntiDpiFlowGuard {
         val kbps = ((bytesTransferred * 1_000L) / durationMs) / 1_024L
         val h = healthBySubnet.computeIfAbsent(subnetKey(ip)) { SubnetHealth() }
         h.ewmaThroughputKbps = ((h.ewmaThroughputKbps * 3L + kbps) / 4L).coerceAtLeast(1L)
-        // If a subnet consistently throttles active transfers below 30 KB/s, gently penalize it
-        if (durationMs >= 4_000L && kbps < 30L) {
-            h.ewmaRttMs = (h.ewmaRttMs + 250L).coerceAtMost(8_000L)
+        // If a subnet consistently throttles active transfers below 35 KB/s, penalize and quarantine
+        if (durationMs >= 3_500L && kbps < 35L) {
+            h.ewmaRttMs = (h.ewmaRttMs + 280L).coerceAtMost(8_000L)
             h.prematureDrops++
-            if (h.prematureDrops >= 3) {
+            if (h.prematureDrops >= 2) {
                 quarantineSubnet(ip, h, "throttled /24 (${kbps} KB/s)", nowMs)
             }
         }
+    }
+
+    /**
+     * Active Stall-Breaker signal: invoked when a live session transmits >=32 KB with zero RX
+     * for >6s (classic ISP silent drop / token-bucket blackhole). Quarantines the /24 subnet
+     * immediately so pooled sockets on that edge are evicted.
+     */
+    fun recordStallEvent(
+        ip: String?,
+        reason: String,
+        adaptiveGuard: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!adaptiveGuard || ip.isNullOrBlank()) return false
+        val h = healthBySubnet.computeIfAbsent(subnetKey(ip)) { SubnetHealth() }
+        h.ewmaRttMs = (h.ewmaRttMs + 700L).coerceAtMost(10_000L)
+        h.ewmaThroughputKbps = (h.ewmaThroughputKbps / 2L).coerceAtLeast(1L)
+        quarantineSubnet(ip, h, reason, nowMs)
+        return true
     }
 
     fun recordDialFailure(

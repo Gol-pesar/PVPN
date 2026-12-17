@@ -39,10 +39,12 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -78,7 +80,9 @@ import androidx.compose.ui.unit.sp
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
 import com.example.model.GeoLocationInfo
+import com.example.model.SpeedTestStage
 import com.example.model.TlsFragmentConfig
+import com.example.model.TunnelSpeedTestState
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
@@ -118,6 +122,7 @@ fun HomeScreen(
     isInternetAvailable: Boolean,
     isPinging: Boolean,
     realDelayError: String?,
+    speedTestState: TunnelSpeedTestState,
     geoLocation: GeoLocationInfo?,
     isTestingGeo: Boolean,
     geoError: String?,
@@ -134,6 +139,8 @@ fun HomeScreen(
     onOpenAutoDetect: () -> Unit,
     onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
+    onRunSpeedTest: () -> Unit,
+    onStopSpeedTest: () -> Unit,
     onTestGeoLocation: () -> Unit,
     onRequestBatteryExempt: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
@@ -500,6 +507,133 @@ fun HomeScreen(
                         geoLocation = geoLocation,
                         isTestingGeo = isTestingGeo
                     )
+                }
+
+                // Integrated 1-Tap Real Download + Upload + Ping Speed Test Strip
+                PalangHairlineDivider(isDark = isDark)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 13.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = strings.speedTestTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            val subText = when {
+                                speedTestState.isRunning && speedTestState.stage == SpeedTestStage.PING ->
+                                    strings.speedTestStagePing
+                                speedTestState.isRunning && speedTestState.stage == SpeedTestStage.DOWNLOAD ->
+                                    strings.speedTestStageDownload
+                                speedTestState.isRunning && speedTestState.stage == SpeedTestStage.UPLOAD ->
+                                    strings.speedTestStageUpload
+                                speedTestState.error != null ->
+                                    "${strings.speedTestFailed}: ${speedTestState.error}"
+                                else -> strings.speedTestHint
+                            }
+                            Text(
+                                text = subText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (speedTestState.error != null && !speedTestState.isRunning) {
+                                    errorAccent
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        if (speedTestState.isRunning) {
+                            OutlinedButton(
+                                onClick = onStopSpeedTest,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("home_speed_test_stop_button")
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = strings.speedTestStopAction,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = onRunSpeedTest,
+                                enabled = activeProfile != null,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("home_speed_test_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = strings.speedTestStartAction,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (speedTestState.result != null) {
+                                        strings.speedTestRetestAction
+                                    } else {
+                                        strings.speedTestStartAction
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    speedTestState.result?.let { res ->
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("home_speed_test_results")
+                            ) {
+                                PalangStatusPill(
+                                    text = "Ping ${res.pingMs?.let { "$it ms" } ?: "--"}",
+                                    accent = MaterialTheme.colorScheme.secondary,
+                                    isDark = isDark,
+                                    mono = true
+                                )
+                                PalangStatusPill(
+                                    text = "↓ ${res.formattedDownload()}",
+                                    accent = if ((res.downloadKbps ?: 0L) >= 20L) connectedAccent else errorAccent,
+                                    isDark = isDark,
+                                    mono = true
+                                )
+                                PalangStatusPill(
+                                    text = "↑ ${res.formattedUpload()}",
+                                    accent = if ((res.uploadKbps ?: 0L) >= 15L) connectedAccent else errorAccent,
+                                    isDark = isDark,
+                                    mono = true
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

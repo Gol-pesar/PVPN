@@ -97,6 +97,8 @@ class VpnPrefsRepo(private val context: Context) {
         val WEB_CAMO_IPV6_ESCAPE = booleanPreferencesKey("web_camo_ipv6_escape")
         val WEB_CAMO_FORCE_SNI_SPLIT = booleanPreferencesKey("web_camo_force_sni_split")
         val WEB_CAMO_ADAPTIVE_QUARANTINE = booleanPreferencesKey("web_camo_adaptive_quarantine")
+        val WEB_CAMO_HYDRA_STRIPING = booleanPreferencesKey("web_camo_hydra_striping")
+        val WEB_CAMO_MSS_UPLOAD_SHIELD = booleanPreferencesKey("web_camo_mss_upload_shield")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -417,6 +419,8 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_IPV6_ESCAPE] = camo.ipv6Escape
             prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] = camo.forceSniSplit
             prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = camo.adaptiveIpQuarantine
+            prefs[Keys.WEB_CAMO_HYDRA_STRIPING] = camo.hydraEdgeStriping
+            prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] = camo.mssUploadShield
             prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
             prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
             prefs[Keys.THEME_PREF] = decoded.themePref.id
@@ -480,6 +484,8 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_IPV6_ESCAPE] = config.ipv6Escape
             prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] = config.forceSniSplit
             prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = config.adaptiveIpQuarantine
+            prefs[Keys.WEB_CAMO_HYDRA_STRIPING] = config.hydraEdgeStriping
+            prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] = config.mssUploadShield
         }
     }
 
@@ -661,7 +667,9 @@ class VpnPrefsRepo(private val context: Context) {
             subnetDiversity = prefs[Keys.WEB_CAMO_SUBNET_DIVERSITY] ?: true,
             ipv6Escape = prefs[Keys.WEB_CAMO_IPV6_ESCAPE] ?: true,
             adaptiveIpQuarantine = prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] ?: true,
-            forceSniSplit = prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] ?: false
+            forceSniSplit = prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] ?: false,
+            hydraEdgeStriping = prefs[Keys.WEB_CAMO_HYDRA_STRIPING] ?: true,
+            mssUploadShield = prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] ?: false
         )
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
@@ -751,6 +759,8 @@ class VpnPrefsRepo(private val context: Context) {
                     put("ipv6Escape", settings.webCamouflage.ipv6Escape)
                     put("forceSniSplit", settings.webCamouflage.forceSniSplit)
                     put("adaptiveIpQuarantine", settings.webCamouflage.adaptiveIpQuarantine)
+                    put("hydraEdgeStriping", settings.webCamouflage.hydraEdgeStriping)
+                    put("mssUploadShield", settings.webCamouflage.mssUploadShield)
                 }
             )
             root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
@@ -825,7 +835,9 @@ class VpnPrefsRepo(private val context: Context) {
                 subnetDiversity = camoObj?.optBoolean("subnetDiversity", true) ?: true,
                 ipv6Escape = camoObj?.optBoolean("ipv6Escape", true) ?: true,
                 adaptiveIpQuarantine = camoObj?.optBoolean("adaptiveIpQuarantine", true) ?: true,
-                forceSniSplit = camoObj?.optBoolean("forceSniSplit", false) ?: false
+                forceSniSplit = camoObj?.optBoolean("forceSniSplit", false) ?: false,
+                hydraEdgeStriping = camoObj?.optBoolean("hydraEdgeStriping", true) ?: true,
+                mssUploadShield = camoObj?.optBoolean("mssUploadShield", false) ?: false
             )
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)

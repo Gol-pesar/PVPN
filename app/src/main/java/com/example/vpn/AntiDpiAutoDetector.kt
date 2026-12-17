@@ -6,6 +6,7 @@ import com.example.model.AutoDetectScanState
 import com.example.model.LogLevel
 import com.example.model.TlsFragmentConfig
 import com.example.model.TlsFragmentMode
+import com.example.model.TunnelSpeedTestResult
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.WebCamouflageConfig
@@ -17,18 +18,20 @@ import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Automatic Anti-DPI Strategy Detector:
+ * Speed-Verified Automatic Anti-DPI Strategy Detector:
  *
- * Probes 5 distinct real-world transport strategies in parallel for actual end-to-end tunnel
- * ping (real AMIR/AMIR2 handshake + HMAC ACK, optionally verified with live HTTPS 204):
- *   1. Direct Native BoringSSL (Fastest baseline — zero fragmentation)
- *   2. Phantom Race (/24 Subnet Diversity + IPv6 Escape, Native BoringSSL)
- *   3. Surgical SNI-Split (2-Record SNI Split + Phantom Race)
- *   4. TLS Hello Fragment (12-36B, 2-6ms) + Phantom Race
- *   5. TCP Segment Fragment (16-48B, 2-6ms) + Phantom Race
+ * Unlike ping-only scanners (which get fooled by ISPs that allow low-latency handshakes while
+ * throttling bulk download/upload streams to near-zero), this detector benchmarks **6 distinct
+ * transport inventions** end-to-end with **real Ping + real Download + real Upload**:
+ *   1. Hydra Turbo (/24 Striping + IPv6 + Native BoringSSL)
+ *   2. Chameleon Multi-Cut SNI (4-Record Shifting Split + Hydra /24)
+ *   3. MSS Upload Shield (1.3-3.8 KB Upload Framing + Chameleon SNI + Hydra)
+ *   4. TLS Hello Frag (12-36B) + Hydra /24
+ *   5. TCP Segment Frag (16-48B) + Hydra /24
+ *   6. Direct Baseline Native (Zero-overhead comparison)
  *
- * Picks the fastest reachable mode (preferring native BoringSSL when latencies are within 45ms
- * for maximum throughput) and caches the winner for instant subsequent connects.
+ * Ranks winners by **real composite Download + Upload throughput score** (with balanced upload
+ * weight so asymmetric upload-throttled modes lose to truly fast bidirectional modes!).
  */
 object AntiDpiAutoDetector {
 
@@ -72,9 +75,9 @@ object AntiDpiAutoDetector {
 
     fun buildStrategySpecs(): List<StrategySpec> = listOf(
         StrategySpec(
-            id = "phantom_race",
-            labelEn = "Phantom Race (/24 + IPv6)",
-            labelFa = "مسابقه فانتوم (/24 + IPv6)",
+            id = "hydra_turbo",
+            labelEn = "Hydra Turbo (/24 Striping + IPv6)",
+            labelFa = "هایدرا توربو (توزیع /24 + IPv6)",
             isNativeFastPath = true,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -85,6 +88,52 @@ object AntiDpiAutoDetector {
                 sniSurgicalSplit = true,
                 forceSniSplit = false,
                 adaptiveIpQuarantine = true,
+                hydraEdgeStriping = true,
+                mssUploadShield = false,
+                shapePackets = true,
+                recycleIdlePool = true,
+                sendCoverTraffic = false
+            ),
+            tlsFragment = TlsFragmentConfig(enabled = false)
+        ),
+        StrategySpec(
+            id = "chameleon_sni",
+            labelEn = "Chameleon 4-Cut SNI + Hydra",
+            labelFa = "آفتاب‌پرست SNI (۴ برش) + هایدرا",
+            isNativeFastPath = false,
+            webCamouflage = WebCamouflageConfig(
+                enabled = true,
+                level = WebCamouflageLevel.WARFARE,
+                hedgedRace = true,
+                subnetDiversity = true,
+                ipv6Escape = true,
+                sniSurgicalSplit = true,
+                forceSniSplit = true,
+                adaptiveIpQuarantine = true,
+                hydraEdgeStriping = true,
+                mssUploadShield = false,
+                shapePackets = true,
+                recycleIdlePool = true,
+                sendCoverTraffic = false
+            ),
+            tlsFragment = TlsFragmentConfig(enabled = false)
+        ),
+        StrategySpec(
+            id = "upload_shield",
+            labelEn = "MSS Upload Shield + Chameleon",
+            labelFa = "سپر آپلود MSS + آفتاب‌پرست",
+            isNativeFastPath = false,
+            webCamouflage = WebCamouflageConfig(
+                enabled = true,
+                level = WebCamouflageLevel.WARFARE,
+                hedgedRace = true,
+                subnetDiversity = true,
+                ipv6Escape = true,
+                sniSurgicalSplit = true,
+                forceSniSplit = true,
+                adaptiveIpQuarantine = true,
+                hydraEdgeStriping = true,
+                mssUploadShield = true,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -93,36 +142,16 @@ object AntiDpiAutoDetector {
         ),
         StrategySpec(
             id = "direct_native",
-            labelEn = "Direct Native (Fastest)",
-            labelFa = "مستقیم بومی (سریع‌ترین)",
+            labelEn = "Direct Native Baseline",
+            labelFa = "مستقیم بومی (بدون فیلتر)",
             isNativeFastPath = true,
             webCamouflage = WebCamouflageConfig(enabled = false),
             tlsFragment = TlsFragmentConfig(enabled = false)
         ),
         StrategySpec(
-            id = "sni_split",
-            labelEn = "Surgical SNI Split + Race",
-            labelFa = "برش جراحی SNI + مسابقه",
-            isNativeFastPath = false,
-            webCamouflage = WebCamouflageConfig(
-                enabled = true,
-                level = WebCamouflageLevel.STRICT,
-                hedgedRace = true,
-                subnetDiversity = true,
-                ipv6Escape = true,
-                sniSurgicalSplit = true,
-                forceSniSplit = true,
-                adaptiveIpQuarantine = true,
-                shapePackets = true,
-                recycleIdlePool = true,
-                sendCoverTraffic = false
-            ),
-            tlsFragment = TlsFragmentConfig(enabled = false)
-        ),
-        StrategySpec(
             id = "tls_hello_frag",
-            labelEn = "TLS Hello Frag (12-36B) + Race",
-            labelFa = "فرگمنت TLS Hello + مسابقه",
+            labelEn = "TLS Hello Frag (12-36B) + Hydra",
+            labelFa = "فرگمنت TLS Hello + هایدرا",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -133,6 +162,8 @@ object AntiDpiAutoDetector {
                 sniSurgicalSplit = false,
                 forceSniSplit = false,
                 adaptiveIpQuarantine = true,
+                hydraEdgeStriping = true,
+                mssUploadShield = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -148,8 +179,8 @@ object AntiDpiAutoDetector {
         ),
         StrategySpec(
             id = "tcp_seg_frag",
-            labelEn = "TCP Segment Frag (16-48B) + Race",
-            labelFa = "فرگمنت TCP Segment + مسابقه",
+            labelEn = "TCP Segment Frag (16-48B) + Hydra",
+            labelFa = "فرگمنت TCP Segment + هایدرا",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -160,6 +191,8 @@ object AntiDpiAutoDetector {
                 sniSurgicalSplit = false,
                 forceSniSplit = false,
                 adaptiveIpQuarantine = true,
+                hydraEdgeStriping = true,
+                mssUploadShield = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -176,14 +209,67 @@ object AntiDpiAutoDetector {
     )
 
     /**
-     * Picks the best reachable strategy from [results].
-     * Prefers native BoringSSL fast paths (`phantom_race`, `direct_native`) when within 45ms
-     * of a heavier fragmented strategy so real download speed is maximized.
+     * Composite Speed Score prioritizing real Download + Upload throughput over raw ping:
+     * - Upload is weighted 1.4x because ISP asymmetric upload policing is the #1 killer of VPN usability.
+     * - Modes with dead/throttled bulk data (<20 KB/s DL AND <20 KB/s UL) are heavily penalized so
+     *   a low-ping/zero-data trap NEVER beats a higher-ping strategy with real fast throughput.
+     * - One-way throttled modes (e.g., fast download but 0 upload) receive a 45% balance penalty.
+     */
+    fun computeSpeedScore(
+        latencyMs: Long,
+        downloadKbps: Long,
+        uploadKbps: Long,
+        isNativeFastPath: Boolean
+    ): Long {
+        val dl = downloadKbps.coerceAtLeast(0L)
+        val ul = uploadKbps.coerceAtLeast(0L)
+        if (dl < 20L && ul < 20L) {
+            return (dl + ul).coerceAtLeast(1L)
+        }
+        var score = dl + (ul * 14L) / 10L
+        val pingBonus = ((500L - latencyMs.coerceIn(1L, 500L)) / 5L)
+        score += pingBonus
+        if (isNativeFastPath) {
+            score += 30L
+        }
+        // Penalize severely one-way throttled strategies (e.g. DL works but UL blackholed)
+        if (dl < 20L || ul < 15L) {
+            score = (score * 55L) / 100L
+        }
+        return score.coerceAtLeast(1L)
+    }
+
+    /**
+     * Picks the best reachable strategy from [results]:
+     * - When real throughput measurements exist (`downloadKbps > 0 || uploadKbps > 0`), ranks by
+     *   [AutoDetectProbeResult.speedScore] descending (real Download + Upload wins over raw ping!).
+     * - Falls back cleanly to ping-based selection only when using legacy ping-only probes.
      */
     fun selectBestWinner(results: List<AutoDetectProbeResult>): AutoDetectProbeResult? {
         val reachable = results.filter { it.isReachable }
         if (reachable.isEmpty()) return null
         val specsById = buildStrategySpecs().associateBy { it.id }
+
+        val anyThroughputMeasured = reachable.any {
+            it.speedScore > 0L || (it.downloadKbps ?: 0L) > 0L || (it.uploadKbps ?: 0L) > 0L
+        }
+        if (anyThroughputMeasured) {
+            return reachable.maxWithOrNull(
+                compareBy<AutoDetectProbeResult> {
+                    if (it.speedScore > 0L) {
+                        it.speedScore
+                    } else {
+                        computeSpeedScore(
+                            latencyMs = it.latencyMs ?: 9_999L,
+                            downloadKbps = it.downloadKbps ?: 0L,
+                            uploadKbps = it.uploadKbps ?: 0L,
+                            isNativeFastPath = specsById[it.id]?.isNativeFastPath == true
+                        )
+                    }
+                }.thenByDescending { -(it.latencyMs ?: Long.MAX_VALUE) }
+            )
+        }
+
         val absoluteMin = reachable.minOf { it.latencyMs!! }
         val fastNative = reachable
             .filter { specsById[it.id]?.isNativeFastPath == true && (it.latencyMs!! - absoluteMin) <= 45L }
@@ -191,9 +277,17 @@ object AntiDpiAutoDetector {
         return fastNative ?: reachable.minByOrNull { it.latencyMs!! }
     }
 
+    private fun sortResults(list: List<AutoDetectProbeResult>): List<AutoDetectProbeResult> {
+        return list.sortedWith(
+            compareBy<AutoDetectProbeResult> { !it.isReachable }
+                .thenByDescending { it.speedScore }
+                .thenBy { it.latencyMs ?: Long.MAX_VALUE }
+        )
+    }
+
     /**
-     * Runs real end-to-end ping probes across all 5 transport strategies in parallel (3 workers)
-     * and returns the winning [AutoDetectProbeResult] (or null if none succeeded).
+     * Benchmarks all 6 strategies for real Ping + Download + Upload (2 concurrent workers so
+     * parallel transfers don't contend for mobile bandwidth and skew each other's Mbps readings).
      */
     fun detectBestStrategy(
         profile: VpnProfile,
@@ -201,7 +295,8 @@ object AntiDpiAutoDetector {
         socketProtector: ((Socket) -> Boolean)? = { WorkerVpnService.protectSocket(it) },
         isCancelled: () -> Boolean = { false },
         onProgress: (AutoDetectScanState) -> Unit = {},
-        customProbeFn: ((StrategySpec) -> Result<com.example.model.PingResult>)? = null
+        customProbeFn: ((StrategySpec) -> Result<com.example.model.PingResult>)? = null,
+        customSpeedProbeFn: ((StrategySpec) -> Result<TunnelSpeedTestResult>)? = null
     ): AutoDetectProbeResult? {
         val specs = buildStrategySpecs()
         val resultsByIdx = arrayOfNulls<AutoDetectProbeResult>(specs.size)
@@ -217,59 +312,113 @@ object AntiDpiAutoDetector {
             )
         )
 
-        val pool = Executors.newFixedThreadPool(minOf(3, specs.size))
+        // Concurrency = 2 prevents bandwidth contention so Download & Upload Mbps readings are accurate
+        val pool = Executors.newFixedThreadPool(minOf(2, specs.size))
         val futures = mutableListOf<Future<*>>()
         try {
             for ((index, spec) in specs.withIndex()) {
                 futures.add(
                     pool.submit {
                         if (isCancelled()) return@submit
-                        val res = try {
-                            if (customProbeFn != null) {
-                                customProbeFn(spec)
-                            } else {
-                                val dialer = DirectAmirDialer(
-                                    socketProtector = socketProtector,
-                                    upstreamProxy = upstreamProxy,
-                                    tlsFragment = spec.tlsFragment,
-                                    webCamouflage = spec.webCamouflage
-                                )
-                                dialer.measureLatency(profile)
+                        val probe = try {
+                            when {
+                                customSpeedProbeFn != null -> {
+                                    customSpeedProbeFn(spec).fold(
+                                        onSuccess = { speed ->
+                                            val pingVal = speed.pingMs ?: 9_999L
+                                            val dlVal = speed.downloadKbps ?: 0L
+                                            val ulVal = speed.uploadKbps ?: 0L
+                                            val score = computeSpeedScore(
+                                                latencyMs = pingVal,
+                                                downloadKbps = dlVal,
+                                                uploadKbps = ulVal,
+                                                isNativeFastPath = spec.isNativeFastPath
+                                            )
+                                            AutoDetectProbeResult(
+                                                id = spec.id,
+                                                labelEn = spec.labelEn,
+                                                labelFa = spec.labelFa,
+                                                webCamouflage = spec.webCamouflage,
+                                                tlsFragment = spec.tlsFragment,
+                                                latencyMs = speed.pingMs,
+                                                downloadKbps = dlVal,
+                                                uploadKbps = ulVal,
+                                                speedScore = score,
+                                                routeLabel = speed.routeLabel
+                                            )
+                                        },
+                                        onFailure = { err ->
+                                            failedProbe(spec, err.message)
+                                        }
+                                    )
+                                }
+                                customProbeFn != null -> {
+                                    customProbeFn(spec).fold(
+                                        onSuccess = { ping ->
+                                            AutoDetectProbeResult(
+                                                id = spec.id,
+                                                labelEn = spec.labelEn,
+                                                labelFa = spec.labelFa,
+                                                webCamouflage = spec.webCamouflage,
+                                                tlsFragment = spec.tlsFragment,
+                                                latencyMs = ping.latencyMs,
+                                                routeLabel = ping.endpoint
+                                            )
+                                        },
+                                        onFailure = { err ->
+                                            failedProbe(spec, err.message)
+                                        }
+                                    )
+                                }
+                                else -> {
+                                    val dialer = DirectAmirDialer(
+                                        socketProtector = socketProtector,
+                                        upstreamProxy = upstreamProxy,
+                                        tlsFragment = spec.tlsFragment,
+                                        webCamouflage = spec.webCamouflage
+                                    )
+                                    TunnelSpeedTester.runQuickStrategyBenchmark(
+                                        profile = profile,
+                                        dialer = dialer,
+                                        isCancelled = isCancelled
+                                    ).fold(
+                                        onSuccess = { speed ->
+                                            val pingVal = speed.pingMs ?: 9_999L
+                                            val dlVal = speed.downloadKbps ?: 0L
+                                            val ulVal = speed.uploadKbps ?: 0L
+                                            val score = computeSpeedScore(
+                                                latencyMs = pingVal,
+                                                downloadKbps = dlVal,
+                                                uploadKbps = ulVal,
+                                                isNativeFastPath = spec.isNativeFastPath
+                                            )
+                                            AutoDetectProbeResult(
+                                                id = spec.id,
+                                                labelEn = spec.labelEn,
+                                                labelFa = spec.labelFa,
+                                                webCamouflage = spec.webCamouflage,
+                                                tlsFragment = spec.tlsFragment,
+                                                latencyMs = speed.pingMs,
+                                                downloadKbps = dlVal,
+                                                uploadKbps = ulVal,
+                                                speedScore = score,
+                                                routeLabel = speed.routeLabel
+                                            )
+                                        },
+                                        onFailure = { err ->
+                                            failedProbe(spec, err.message)
+                                        }
+                                    )
+                                }
                             }
                         } catch (t: Throwable) {
-                            Result.failure(t)
+                            failedProbe(spec, t.message)
                         }
-
-                        val probe = res.fold(
-                            onSuccess = { ping ->
-                                AutoDetectProbeResult(
-                                    id = spec.id,
-                                    labelEn = spec.labelEn,
-                                    labelFa = spec.labelFa,
-                                    webCamouflage = spec.webCamouflage,
-                                    tlsFragment = spec.tlsFragment,
-                                    latencyMs = ping.latencyMs,
-                                    routeLabel = ping.endpoint
-                                )
-                            },
-                            onFailure = { err ->
-                                AutoDetectProbeResult(
-                                    id = spec.id,
-                                    labelEn = spec.labelEn,
-                                    labelFa = spec.labelFa,
-                                    webCamouflage = spec.webCamouflage,
-                                    tlsFragment = spec.tlsFragment,
-                                    latencyMs = null,
-                                    error = err.message ?: "Timeout"
-                                )
-                            }
-                        )
 
                         synchronized(resultsByIdx) {
                             resultsByIdx[index] = probe
                             val done = completedCount.incrementAndGet()
-                            val snapshot = resultsByIdx.filterNotNull()
-                                .sortedWith(compareBy<AutoDetectProbeResult> { !it.isReachable }.thenBy { it.latencyMs ?: Long.MAX_VALUE })
+                            val snapshot = sortResults(resultsByIdx.filterNotNull())
                             val bestSoFar = selectBestWinner(snapshot)
                             onProgress(
                                 AutoDetectScanState(
@@ -292,23 +441,22 @@ object AntiDpiAutoDetector {
             pool.shutdownNow()
         }
 
-        val finalList = resultsByIdx.filterNotNull()
-            .sortedWith(compareBy<AutoDetectProbeResult> { !it.isReachable }.thenBy { it.latencyMs ?: Long.MAX_VALUE })
+        val finalList = sortResults(resultsByIdx.filterNotNull())
         val winner = selectBestWinner(finalList)
 
         if (winner != null) {
             cacheWinner(profile.id, winner)
-            VpnStateStore.setDetectedModeLabel("${winner.labelEn} (${winner.latencyMs}ms)")
+            VpnStateStore.setDetectedModeLabel("${winner.labelEn} (${winner.compactSummary()})")
             VpnStateStore.log(
                 LogLevel.SUCCESS,
                 "AUTO",
-                "Auto-Detect selected '${winner.labelEn}' (${winner.latencyMs}ms via ${winner.routeLabel})"
+                "Speed Auto-Detect selected '${winner.labelEn}' (${winner.compactSummary()} via ${winner.routeLabel})"
             )
         } else {
             VpnStateStore.log(
                 LogLevel.WARN,
                 "AUTO",
-                "Auto-Detect found no reachable transport mode for ${profile.name}"
+                "Speed Auto-Detect found no reachable transport mode for ${profile.name}"
             )
         }
 
@@ -322,5 +470,17 @@ object AntiDpiAutoDetector {
             )
         )
         return winner
+    }
+
+    private fun failedProbe(spec: StrategySpec, error: String?): AutoDetectProbeResult {
+        return AutoDetectProbeResult(
+            id = spec.id,
+            labelEn = spec.labelEn,
+            labelFa = spec.labelFa,
+            webCamouflage = spec.webCamouflage,
+            tlsFragment = spec.tlsFragment,
+            latencyMs = null,
+            error = error ?: "Timeout"
+        )
     }
 }

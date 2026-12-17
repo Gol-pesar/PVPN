@@ -1048,6 +1048,7 @@ impl AmirDialer {
         let req = format!(
             "GET {path_and_query} HTTP/1.1\r\n\
              Host: {host_hdr}\r\n\
+             User-Agent: Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Mobile Safari/537.36\r\n\
              Upgrade: websocket\r\n\
              Connection: Upgrade\r\n\
              Sec-WebSocket-Key: {ws_key}\r\n\
@@ -1119,7 +1120,7 @@ impl AmirDialer {
             let clean_ips = cfg.clean_ips();
             if !clean_ips.is_empty() {
                 let ordered = self.order_clean_ips(&clean_ips);
-                for ip in ordered.into_iter().take(2) {
+                for ip in ordered.into_iter().take(4) {
                     let dial_start = Instant::now();
                     let dial_future = async {
                         let tcp = if cfg.upstream_usable() {

@@ -112,9 +112,10 @@ object WebCamouflageEngine {
         persona: BrowserPersona = pickPersona()
     ): String {
         if (!camouflage.isActive) {
-            return buildString(256) {
+            return buildString(320) {
                 append("GET ").append(pathAndQuery).append(" HTTP/1.1\r\n")
                 append("Host: ").append(hostHeader).append("\r\n")
+                append("User-Agent: ").append(BROWSER_PERSONAS[0].userAgent).append("\r\n")
                 append("Upgrade: websocket\r\n")
                 append("Connection: Upgrade\r\n")
                 append("Sec-WebSocket-Key: ").append(wsKey).append("\r\n")
@@ -240,10 +241,11 @@ object WebCamouflageEngine {
         rng: Random? = null
     ): Int {
         if (remainingBytes <= 0) return 0
-        if (!camouflage.isActive || !camouflage.shapePackets) {
+        if (!camouflage.isActive || (!camouflage.shapePackets && !camouflage.effectiveMssUploadShield)) {
             return minOf(AmirProtocol.CHUNK_SIZE, remainingBytes)
         }
-        val lo = camouflage.minFrameBytes.coerceAtLeast(4_096)
+        val floor = if (camouflage.effectiveMssUploadShield) 1_024 else 4_096
+        val lo = camouflage.minFrameBytes.coerceAtLeast(floor)
         val hi = camouflage.maxFrameBytes.coerceAtLeast(lo)
         val chosen = if (lo == hi) lo else nextInt(rng, lo, hi + 1)
         return minOf(chosen, remainingBytes)

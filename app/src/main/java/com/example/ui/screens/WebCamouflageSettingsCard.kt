@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Http
 import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -100,6 +102,8 @@ internal fun WebCamouflageSettingsCard(
     var draftLevel by remember(webCamouflage.level) { mutableStateOf(webCamouflage.level) }
     var draftHedgedRace by remember(webCamouflage.hedgedRace) { mutableStateOf(webCamouflage.hedgedRace) }
     var draftSubnetDiv by remember(webCamouflage.subnetDiversity) { mutableStateOf(webCamouflage.subnetDiversity) }
+    var draftHydraStriping by remember(webCamouflage.hydraEdgeStriping) { mutableStateOf(webCamouflage.hydraEdgeStriping) }
+    var draftMssUploadShield by remember(webCamouflage.mssUploadShield) { mutableStateOf(webCamouflage.mssUploadShield) }
     var draftIpv6Escape by remember(webCamouflage.ipv6Escape) { mutableStateOf(webCamouflage.ipv6Escape) }
     var draftSniSplit by remember(webCamouflage.sniSurgicalSplit) { mutableStateOf(webCamouflage.sniSurgicalSplit) }
     var draftForceSni by remember(webCamouflage.forceSniSplit) { mutableStateOf(webCamouflage.forceSniSplit) }
@@ -124,7 +128,9 @@ internal fun WebCamouflageSettingsCard(
         subnetDiversity = draftSubnetDiv,
         ipv6Escape = draftIpv6Escape,
         adaptiveIpQuarantine = draftQuarantine,
-        forceSniSplit = draftForceSni
+        forceSniSplit = draftForceSni,
+        hydraEdgeStriping = draftHydraStriping,
+        mssUploadShield = draftMssUploadShield
     )
 
     PalangPanel(
@@ -425,6 +431,32 @@ internal fun WebCamouflageSettingsCard(
                     PalangHairlineDivider(isDark = isDark)
 
                     PalangToggleRow(
+                        icon = Icons.Filled.Layers,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoHydraTitle,
+                        subtitle = strings.settingsWebCamoHydraSubtitle,
+                        checked = draftHydraStriping,
+                        isDark = isDark,
+                        onCheckedChange = { draftHydraStriping = it },
+                        switchTestTag = "web_camo_hydra_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.Upload,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoMssUploadTitle,
+                        subtitle = strings.settingsWebCamoMssUploadSubtitle,
+                        checked = draftMssUploadShield,
+                        isDark = isDark,
+                        onCheckedChange = { draftMssUploadShield = it },
+                        switchTestTag = "web_camo_mss_upload_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
                         icon = Icons.Filled.Public,
                         iconTint = MaterialTheme.colorScheme.secondary,
                         title = strings.settingsWebCamoIpv6EscapeTitle,
@@ -548,6 +580,8 @@ internal fun WebCamouflageSettingsCard(
                                 draftLevel = def.level
                                 draftHedgedRace = def.hedgedRace
                                 draftSubnetDiv = def.subnetDiversity
+                                draftHydraStriping = def.hydraEdgeStriping
+                                draftMssUploadShield = def.mssUploadShield
                                 draftIpv6Escape = def.ipv6Escape
                                 draftSniSplit = def.sniSurgicalSplit
                                 draftForceSni = def.forceSniSplit
@@ -590,7 +624,9 @@ internal fun WebCamouflageSettingsCard(
                                         subnetDiversity = draftSubnetDiv,
                                         ipv6Escape = draftIpv6Escape,
                                         adaptiveIpQuarantine = draftQuarantine,
-                                        forceSniSplit = draftForceSni
+                                        forceSniSplit = draftForceSni,
+                                        hydraEdgeStriping = draftHydraStriping,
+                                        mssUploadShield = draftMssUploadShield
                                     )
                                 )
                             },
