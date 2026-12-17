@@ -457,7 +457,10 @@ data class WebCamouflageConfig(
     val mssUploadShield: Boolean = false,
     val sameSocketWebPrelude: Boolean = true,
     val ghostTlsMorphing: Boolean = true,
-    val zapretByte1Split: Boolean = false
+    val zapretByte1Split: Boolean = false,
+    val cfMultiPortHop: Boolean = true,
+    val novaHttp2Stream: Boolean = false,
+    val hybridTcpDesync: Boolean = false
 ) {
     val isActive: Boolean
         get() = enabled
@@ -484,7 +487,16 @@ data class WebCamouflageConfig(
         get() = enabled && ghostTlsMorphing
 
     val effectiveZapretByte1Split: Boolean
-        get() = enabled && (zapretByte1Split || level == WebCamouflageLevel.WARFARE)
+        get() = enabled && (zapretByte1Split || hybridTcpDesync || level == WebCamouflageLevel.WARFARE)
+
+    val effectiveCfMultiPortHop: Boolean
+        get() = enabled && cfMultiPortHop && level != WebCamouflageLevel.LIGHT
+
+    val effectiveNovaHttp2Stream: Boolean
+        get() = enabled && novaHttp2Stream
+
+    val effectiveHybridTcpDesync: Boolean
+        get() = enabled && (hybridTcpDesync || level == WebCamouflageLevel.WARFARE)
 
     val effectiveIpv6Escape: Boolean
         get() = enabled && ipv6Escape
@@ -493,7 +505,7 @@ data class WebCamouflageConfig(
         get() = enabled && sniSurgicalSplit
 
     val effectiveForceSniSplit: Boolean
-        get() = enabled && (zapretByte1Split || (sniSurgicalSplit && (forceSniSplit || level == WebCamouflageLevel.STRICT || level == WebCamouflageLevel.WARFARE)))
+        get() = enabled && (zapretByte1Split || hybridTcpDesync || (sniSurgicalSplit && (forceSniSplit || level == WebCamouflageLevel.STRICT || level == WebCamouflageLevel.WARFARE)))
 
     val effectiveAdaptiveQuarantine: Boolean
         get() = enabled && adaptiveIpQuarantine
@@ -590,12 +602,16 @@ data class WebCamouflageConfig(
             WebCamouflageLevel.LIGHT -> "Light"
             WebCamouflageLevel.BALANCED -> "Balanced"
             WebCamouflageLevel.STRICT -> "Strict"
-            WebCamouflageLevel.WARFARE -> "Phantom"
+            WebCamouflageLevel.WARFARE -> "NOVA"
         }
         val flags = buildList {
+            if (novaHttp2Stream) add("H2-XStream")
+            if (cfMultiPortHop && level != WebCamouflageLevel.LIGHT) add("Port-Hop")
             if (sameSocketWebPrelude && level != WebCamouflageLevel.LIGHT) add("Trojan-Web")
             if (ghostTlsMorphing) add("Ghost")
-            if (zapretByte1Split || level == WebCamouflageLevel.WARFARE) {
+            if (hybridTcpDesync || level == WebCamouflageLevel.WARFARE) {
+                add("Hybrid-Desync")
+            } else if (zapretByte1Split) {
                 add("Zapret-1+SNI")
             } else if (sniSurgicalSplit) {
                 add(if (effectiveForceSniSplit) "Chameleon-SNI" else "SNI-Auto")

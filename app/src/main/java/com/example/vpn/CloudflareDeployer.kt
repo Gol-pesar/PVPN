@@ -467,6 +467,98 @@ object CloudflareDeployer {
         return script
     }
 
+    /**
+     * Non-invasively wraps an ES-module Worker's `export default` to add the NOVA HTTP/2 X-STREAM
+     * full-duplex POST route (`POST /api/v2/stream`, `x-palang-stream: 1`) directly bridged into
+     * the Worker's own WebSocket AMIR handler — 100% backwards-compatible with all WebSocket clients!
+     */
+    fun injectNovaXStreamBridge(patched: PatchedWorkerScript): PatchedWorkerScript {
+        val code = patched.code
+        if (code.contains("__palangNovaBridge") || !code.contains("export default")) {
+            return patched
+        }
+        val replaced = code.replaceFirst(
+            Regex("""export\s+default\s+"""),
+            "const __palangOrigWorker = "
+        )
+        if (replaced == code) return patched
+        val bridge = """
+
+// --- PalaNG NOVA HTTP/2 X-STREAM Dual-Mode Bridge (Zero-WebSocket POST /api/v2/stream) ---
+async function __palangNovaBridge(request, env, ctx) {
+  if (request.method === 'POST' && request.headers.get('x-palang-stream') === '1' && request.body) {
+    try {
+      const wsReq = new Request(request.url, {
+        method: 'GET',
+        headers: {
+          'Upgrade': 'websocket',
+          'Sec-WebSocket-Protocol': request.headers.get('sec-websocket-protocol') || 'amir2'
+        }
+      });
+      const origRes = await __palangOrigWorker.fetch(wsReq, env, ctx);
+      const ws = origRes && origRes.webSocket;
+      if (ws) {
+        ws.accept();
+        const { readable, writable } = new TransformStream();
+        const writer = writable.getWriter();
+        ws.addEventListener('message', async (ev) => {
+          try {
+            const raw = ev.data instanceof ArrayBuffer
+              ? new Uint8Array(ev.data)
+              : (ArrayBuffer.isView(ev.data) ? new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength) : new TextEncoder().encode(String(ev.data)));
+            const out = new Uint8Array(4 + raw.byteLength);
+            new DataView(out.buffer).setUint32(0, raw.byteLength, false);
+            out.set(raw, 4);
+            await writer.write(out);
+          } catch (_) { try { ws.close(); } catch (__) {} }
+        });
+        ws.addEventListener('close', () => { try { writer.close(); } catch (_) {} });
+        ws.addEventListener('error', () => { try { writer.abort(); } catch (_) {} });
+        const pumpIn = (async () => {
+          const reader = request.body.getReader();
+          let buf = new Uint8Array(0);
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!value || !value.byteLength) continue;
+              const merged = new Uint8Array(buf.byteLength + value.byteLength);
+              merged.set(buf, 0);
+              merged.set(value, buf.byteLength);
+              buf = merged;
+              while (buf.byteLength >= 4) {
+                const len = new DataView(buf.buffer, buf.byteOffset, 4).getUint32(0, false);
+                if (len <= 0 || len > 4194304) { ws.close(); return; }
+                if (buf.byteLength < 4 + len) break;
+                ws.send(buf.slice(4, 4 + len));
+                buf = buf.slice(4 + len);
+              }
+            }
+          } catch (_) {} finally { try { ws.close(); } catch (__) {} }
+        })();
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(pumpIn);
+        return new Response(readable, {
+          status: 200,
+          headers: {
+            'content-type': 'application/octet-stream',
+            'x-palang-stream': '1',
+            'cache-control': 'no-store'
+          }
+        });
+      }
+    } catch (_) {}
+  }
+  return __palangOrigWorker.fetch(request, env, ctx);
+}
+export default {
+  fetch(request, env, ctx) {
+    return __palangNovaBridge(request, env, ctx);
+  }
+};
+"""
+        return patched.copy(code = replaced + bridge)
+    }
+
     fun makeConfigKey(
         preset: DeployPreset,
         authValue: String,
@@ -609,11 +701,12 @@ object CloudflareDeployer {
         onStage(DeployStage.FETCHING_SCRIPT)
         val rawScript = fetchTextScript(safeRawUrl, isFa)
         val authPatched = injectAuthWithBindings(rawScript, preset, resolvedAuth, isFa)
-        val patched = if (preset.supportsWorkerNat64 && cleanNat64.isNotEmpty()) {
+        val nat64Patched = if (preset.supportsWorkerNat64 && cleanNat64.isNotEmpty()) {
             injectNat64Prefix(authPatched, cleanNat64)
         } else {
             authPatched
         }
+        val patched = injectNovaXStreamBridge(nat64Patched)
 
         onStage(DeployStage.PREPARING_SUBDOMAIN)
         val subdomain = ensureSubdomain(accountId, cleanToken)

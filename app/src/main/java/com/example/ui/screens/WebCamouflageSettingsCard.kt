@@ -100,6 +100,9 @@ internal fun WebCamouflageSettingsCard(
     onApplyAutoDetectResult: (AutoDetectProbeResult) -> Unit
 ) {
     var draftLevel by remember(webCamouflage.level) { mutableStateOf(webCamouflage.level) }
+    var draftMultiPortHop by remember(webCamouflage.cfMultiPortHop) { mutableStateOf(webCamouflage.cfMultiPortHop) }
+    var draftNovaH2Stream by remember(webCamouflage.novaHttp2Stream) { mutableStateOf(webCamouflage.novaHttp2Stream) }
+    var draftHybridDesync by remember(webCamouflage.hybridTcpDesync) { mutableStateOf(webCamouflage.hybridTcpDesync) }
     var draftTrojanPrelude by remember(webCamouflage.sameSocketWebPrelude) { mutableStateOf(webCamouflage.sameSocketWebPrelude) }
     var draftGhostMorph by remember(webCamouflage.ghostTlsMorphing) { mutableStateOf(webCamouflage.ghostTlsMorphing) }
     var draftZapretByte1 by remember(webCamouflage.zapretByte1Split) { mutableStateOf(webCamouflage.zapretByte1Split) }
@@ -136,7 +139,10 @@ internal fun WebCamouflageSettingsCard(
         mssUploadShield = draftMssUploadShield,
         sameSocketWebPrelude = draftTrojanPrelude,
         ghostTlsMorphing = draftGhostMorph,
-        zapretByte1Split = draftZapretByte1
+        zapretByte1Split = draftZapretByte1,
+        cfMultiPortHop = draftMultiPortHop,
+        novaHttp2Stream = draftNovaH2Stream,
+        hybridTcpDesync = draftHybridDesync
     )
 
     PalangPanel(
@@ -194,14 +200,14 @@ internal fun WebCamouflageSettingsCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(3.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
                 border = BorderStroke(
-                    width = 0.8.dp,
+                    width = 1.dp,
                     color = if (webCamouflage.enabled) {
-                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
                     } else {
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                     }
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -225,9 +231,9 @@ internal fun WebCamouflageSettingsCard(
 
             // Always-available 1-Tap Real-Ping Auto-Detect Runner inside Settings
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(3.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.56f else 0.72f),
-                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.48f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -257,7 +263,7 @@ internal fun WebCamouflageSettingsCard(
                     if (autoDetectScanState.isScanning) {
                         OutlinedButton(
                             onClick = onStopAutoDetect,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -284,7 +290,7 @@ internal fun WebCamouflageSettingsCard(
                     } else {
                         FilledTonalButton(
                             onClick = onStartAutoDetect,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -407,6 +413,45 @@ internal fun WebCamouflageSettingsCard(
                             )
                         }
                     }
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.AltRoute,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoMultiPortTitle,
+                        subtitle = strings.settingsWebCamoMultiPortSubtitle,
+                        checked = draftMultiPortHop,
+                        isDark = isDark,
+                        onCheckedChange = { draftMultiPortHop = it },
+                        switchTestTag = "web_camo_multi_port_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.Bolt,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoH2StreamTitle,
+                        subtitle = strings.settingsWebCamoH2StreamSubtitle,
+                        checked = draftNovaH2Stream,
+                        isDark = isDark,
+                        onCheckedChange = { draftNovaH2Stream = it },
+                        switchTestTag = "web_camo_h2_stream_switch"
+                    )
+
+                    PalangHairlineDivider(isDark = isDark)
+
+                    PalangToggleRow(
+                        icon = Icons.Filled.ContentCut,
+                        iconTint = MaterialTheme.colorScheme.secondary,
+                        title = strings.settingsWebCamoHybridDesyncTitle,
+                        subtitle = strings.settingsWebCamoHybridDesyncSubtitle,
+                        checked = draftHybridDesync,
+                        isDark = isDark,
+                        onCheckedChange = { draftHybridDesync = it },
+                        switchTestTag = "web_camo_hybrid_desync_switch"
+                    )
 
                     PalangHairlineDivider(isDark = isDark)
 
@@ -602,7 +647,7 @@ internal fun WebCamouflageSettingsCard(
                                 label = { Text(strings.settingsWebCamoCoverPathLabel) },
                                 placeholder = { Text(strings.settingsWebCamoCoverPathHint) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Uri,
                                     imeAction = ImeAction.Done
@@ -623,6 +668,9 @@ internal fun WebCamouflageSettingsCard(
                             onClick = {
                                 val def = WebCamouflageConfig(enabled = true)
                                 draftLevel = def.level
+                                draftMultiPortHop = def.cfMultiPortHop
+                                draftNovaH2Stream = def.novaHttp2Stream
+                                draftHybridDesync = def.hybridTcpDesync
                                 draftTrojanPrelude = def.sameSocketWebPrelude
                                 draftGhostMorph = def.ghostTlsMorphing
                                 draftZapretByte1 = def.zapretByte1Split
@@ -640,7 +688,7 @@ internal fun WebCamouflageSettingsCard(
                                 draftCoverPath = def.customCoverPath
                                 onSave(def)
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("web_camo_reset_button")
@@ -677,7 +725,10 @@ internal fun WebCamouflageSettingsCard(
                                         mssUploadShield = draftMssUploadShield,
                                         sameSocketWebPrelude = draftTrojanPrelude,
                                         ghostTlsMorphing = draftGhostMorph,
-                                        zapretByte1Split = draftZapretByte1
+                                        zapretByte1Split = draftZapretByte1,
+                                        cfMultiPortHop = draftMultiPortHop,
+                                        novaHttp2Stream = draftNovaH2Stream,
+                                        hybridTcpDesync = draftHybridDesync
                                     )
                                 )
                             },
@@ -685,7 +736,7 @@ internal fun WebCamouflageSettingsCard(
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary
                             ),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -720,18 +771,18 @@ private fun WarfareLevelChip(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(13.dp),
+        shape = RoundedCornerShape(3.dp),
         color = if (selected) {
             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.72f else 0.92f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
         },
         border = BorderStroke(
-            width = if (selected) 1.3.dp else 0.8.dp,
+            width = if (selected) 1.4.dp else 1.dp,
             color = if (selected) {
                 MaterialTheme.colorScheme.secondary
             } else {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
             }
         ),
         modifier = modifier

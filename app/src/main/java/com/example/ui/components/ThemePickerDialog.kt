@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -85,7 +84,7 @@ fun ThemePickerDialog(
                         val selected = currentThemePref == pref
                         Surface(
                             onClick = { onSelectThemePref(pref) },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = if (selected) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
@@ -149,7 +148,7 @@ fun ThemePickerDialog(
                         val swatchColor = if (isDark) palette.previewSwatchDark else palette.previewSwatchLight
                         Surface(
                             onClick = { onSelectColorTheme(theme) },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = if (selected) {
                                 MaterialTheme.colorScheme.secondaryContainer
                             } else {
@@ -178,12 +177,12 @@ fun ThemePickerDialog(
                                 Box(
                                     modifier = Modifier
                                         .size(26.dp)
-                                        .clip(CircleShape)
+                                        .clip(RoundedCornerShape(3.dp))
                                         .background(swatchColor)
                                         .border(
                                             width = 1.5.dp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
-                                            shape = CircleShape
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f),
+                                            shape = RoundedCornerShape(3.dp)
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {

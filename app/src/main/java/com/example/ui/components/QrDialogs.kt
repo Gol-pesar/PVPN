@@ -93,7 +93,7 @@ fun QrExportDialog(
                         modifier = Modifier
                             .fillMaxWidth(0.84f)
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(4.dp))
                             .background(Color.White)
                             .padding(12.dp)
                     ) {
@@ -183,7 +183,7 @@ fun QrScannerDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surface
         ) {
             Column(
@@ -205,7 +205,7 @@ fun QrScannerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(300.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(3.dp))
                         .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
@@ -272,7 +272,7 @@ fun QrScannerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("qr_pick_gallery_button"),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(3.dp)
                 ) {
                     Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
                     Spacer(Modifier.padding(horizontal = 4.dp))

@@ -102,6 +102,9 @@ class VpnPrefsRepo(private val context: Context) {
         val WEB_CAMO_SAME_SOCKET_PRELUDE = booleanPreferencesKey("web_camo_same_socket_prelude")
         val WEB_CAMO_GHOST_MORPHING = booleanPreferencesKey("web_camo_ghost_morphing")
         val WEB_CAMO_ZAPRET_BYTE1 = booleanPreferencesKey("web_camo_zapret_byte1")
+        val WEB_CAMO_CF_MULTI_PORT_HOP = booleanPreferencesKey("web_camo_cf_multi_port_hop")
+        val WEB_CAMO_NOVA_H2_STREAM = booleanPreferencesKey("web_camo_nova_h2_stream")
+        val WEB_CAMO_HYBRID_TCP_DESYNC = booleanPreferencesKey("web_camo_hybrid_tcp_desync")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -424,6 +427,12 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = camo.adaptiveIpQuarantine
             prefs[Keys.WEB_CAMO_HYDRA_STRIPING] = camo.hydraEdgeStriping
             prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] = camo.mssUploadShield
+            prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] = camo.sameSocketWebPrelude
+            prefs[Keys.WEB_CAMO_GHOST_MORPHING] = camo.ghostTlsMorphing
+            prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] = camo.zapretByte1Split
+            prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] = camo.cfMultiPortHop
+            prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] = camo.novaHttp2Stream
+            prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] = camo.hybridTcpDesync
             prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
             prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
             prefs[Keys.THEME_PREF] = decoded.themePref.id
@@ -492,6 +501,9 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] = config.sameSocketWebPrelude
             prefs[Keys.WEB_CAMO_GHOST_MORPHING] = config.ghostTlsMorphing
             prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] = config.zapretByte1Split
+            prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] = config.cfMultiPortHop
+            prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] = config.novaHttp2Stream
+            prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] = config.hybridTcpDesync
         }
     }
 
@@ -678,7 +690,10 @@ class VpnPrefsRepo(private val context: Context) {
             mssUploadShield = prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] ?: false,
             sameSocketWebPrelude = prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] ?: true,
             ghostTlsMorphing = prefs[Keys.WEB_CAMO_GHOST_MORPHING] ?: true,
-            zapretByte1Split = prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] ?: false
+            zapretByte1Split = prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] ?: false,
+            cfMultiPortHop = prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] ?: true,
+            novaHttp2Stream = prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] ?: false,
+            hybridTcpDesync = prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] ?: false
         )
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
@@ -773,6 +788,9 @@ class VpnPrefsRepo(private val context: Context) {
                     put("sameSocketWebPrelude", settings.webCamouflage.sameSocketWebPrelude)
                     put("ghostTlsMorphing", settings.webCamouflage.ghostTlsMorphing)
                     put("zapretByte1Split", settings.webCamouflage.zapretByte1Split)
+                    put("cfMultiPortHop", settings.webCamouflage.cfMultiPortHop)
+                    put("novaHttp2Stream", settings.webCamouflage.novaHttp2Stream)
+                    put("hybridTcpDesync", settings.webCamouflage.hybridTcpDesync)
                 }
             )
             root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
@@ -852,7 +870,10 @@ class VpnPrefsRepo(private val context: Context) {
                 mssUploadShield = camoObj?.optBoolean("mssUploadShield", false) ?: false,
                 sameSocketWebPrelude = camoObj?.optBoolean("sameSocketWebPrelude", true) ?: true,
                 ghostTlsMorphing = camoObj?.optBoolean("ghostTlsMorphing", true) ?: true,
-                zapretByte1Split = camoObj?.optBoolean("zapretByte1Split", false) ?: false
+                zapretByte1Split = camoObj?.optBoolean("zapretByte1Split", false) ?: false,
+                cfMultiPortHop = camoObj?.optBoolean("cfMultiPortHop", true) ?: true,
+                novaHttp2Stream = camoObj?.optBoolean("novaHttp2Stream", false) ?: false,
+                hybridTcpDesync = camoObj?.optBoolean("hybridTcpDesync", false) ?: false
             )
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)

@@ -84,9 +84,9 @@ fun AntiDpiAutoDetectDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp)
@@ -145,8 +145,9 @@ fun AntiDpiAutoDetectDialog(
 
                 // Auto-apply toggle row
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(3.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.70f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -181,7 +182,7 @@ fun AntiDpiAutoDetectDialog(
                 if (scanState.isScanning) {
                     OutlinedButton(
                         onClick = onStopScan,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -212,7 +213,7 @@ fun AntiDpiAutoDetectDialog(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -230,9 +231,9 @@ fun AntiDpiAutoDetectDialog(
                 // Auto-applied success banner
                 if (scanState.statusNote == "auto_applied" && scanState.winner != null) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = okAccent.copy(alpha = if (isDark) 0.16f else 0.12f),
-                        border = BorderStroke(0.9.dp, okAccent.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, okAccent.copy(alpha = 0.60f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -325,15 +326,15 @@ internal fun AutoDetectResultRow(
     onApply: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(3.dp),
         color = if (isWinner) {
             okAccent.copy(alpha = if (isDark) 0.15f else 0.10f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f)
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f)
         },
         border = BorderStroke(
-            width = if (isWinner) 1.2.dp else 0.8.dp,
-            color = if (isWinner) okAccent.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.30f)
+            width = if (isWinner) 1.3.dp else 1.dp,
+            color = if (isWinner) okAccent.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -416,7 +417,7 @@ internal fun AutoDetectResultRow(
                 FilledTonalButton(
                     onClick = onApply,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(11.dp),
+                    shape = RoundedCornerShape(3.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("auto_detect_apply_${probe.id}")

@@ -261,7 +261,7 @@ fun SettingsScreen(
                         val socksEndpoint = "$bindHostDisplay:$socksPort"
                         val httpEndpoint = "$bindHostDisplay:$httpPort"
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = if (allowLan) {
                                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.45f else 0.72f)
                             } else {
@@ -522,9 +522,9 @@ fun SettingsScreen(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 46.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("settings_export_backup_button"),
-                                shape = RoundedCornerShape(13.dp)
+                                shape = RoundedCornerShape(3.dp)
                             ) {
                                 Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -542,7 +542,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_import_backup_button"),
-                                shape = RoundedCornerShape(13.dp)
+                                shape = RoundedCornerShape(3.dp)
                             ) {
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -695,7 +695,7 @@ fun SettingsScreen(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
                             border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)),
                             modifier = Modifier.fillMaxWidth()
@@ -749,7 +749,7 @@ fun SettingsScreen(
                                     .weight(1.2f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_open_play_store_button"),
-                                shape = RoundedCornerShape(13.dp)
+                                shape = RoundedCornerShape(3.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -771,7 +771,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_share_play_store_button"),
-                                shape = RoundedCornerShape(13.dp)
+                                shape = RoundedCornerShape(3.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Share,

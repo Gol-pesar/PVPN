@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -133,11 +132,11 @@ fun GuideScreen(
                                         sections.map { it.id }.toSet()
                                     }
                                 },
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.9f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("guide_toggle_all_button")
                             ) {
                                 Text(
@@ -214,12 +213,12 @@ fun GuideScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(28.dp)
-                                            .clip(RoundedCornerShape(9.dp))
+                                            .clip(RoundedCornerShape(3.dp))
                                             .background(MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.18f else 0.12f))
                                             .border(
                                                 width = 1.dp,
-                                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f),
-                                                shape = RoundedCornerShape(9.dp)
+                                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.50f),
+                                                shape = RoundedCornerShape(3.dp)
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -328,15 +327,15 @@ private fun GuideQuickJumpPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(3.dp),
         color = if (isDark) {
             MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        border = BorderStroke(0.9.dp, accent.copy(alpha = if (isDark) 0.36f else 0.28f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.42f else 0.34f)),
         modifier = Modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 48.dp)
             .testTag(testTag)
     ) {
         Row(
@@ -428,7 +427,7 @@ private fun GuideSectionCard(
                 Box(
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(3.dp))
                         .background(
                             if (expanded) accent.copy(alpha = if (isDark) 0.18f else 0.12f)
                             else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
@@ -466,7 +465,7 @@ private fun GuideSectionCard(
                                 modifier = Modifier
                                     .padding(top = 7.dp)
                                     .size(7.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(1.dp))
                                     .background(accent)
                             )
                             Column(

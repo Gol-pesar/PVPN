@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Dns
@@ -113,9 +112,9 @@ fun CleanIpScannerDialog(
                             onClick = onStopScan,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("clean_ip_stop_button"),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(3.dp)
                         ) {
                             Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -126,9 +125,9 @@ fun CleanIpScannerDialog(
                             onClick = onStartScan,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 44.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("clean_ip_start_button"),
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(3.dp)
                         ) {
                             Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -162,7 +161,7 @@ fun CleanIpScannerDialog(
 
                 if (scanState.results.isEmpty() && !scanState.isScanning) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(3.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -198,7 +197,7 @@ fun CleanIpScannerDialog(
                                 else -> badColor
                             }
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -227,7 +226,7 @@ fun CleanIpScannerDialog(
                                             )
                                         }
                                         Surface(
-                                            shape = RoundedCornerShape(7.dp),
+                                            shape = RoundedCornerShape(2.dp),
                                             color = tint.copy(alpha = 0.16f)
                                         ) {
                                             Row(
@@ -238,7 +237,7 @@ fun CleanIpScannerDialog(
                                                 Box(
                                                     modifier = Modifier
                                                         .size(6.dp)
-                                                        .clip(CircleShape)
+                                                        .clip(RoundedCornerShape(1.dp))
                                                         .background(tint)
                                                 )
                                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -266,8 +265,8 @@ fun CleanIpScannerDialog(
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                                     modifier = Modifier
                                                         .weight(1f)
-                                                        .heightIn(min = 36.dp),
-                                                    shape = RoundedCornerShape(9.dp)
+                                                        .heightIn(min = 48.dp),
+                                                    shape = RoundedCornerShape(3.dp)
                                                 ) {
                                                     Text(
                                                         text = strings.cleanIpApplyActive,
@@ -281,8 +280,8 @@ fun CleanIpScannerDialog(
                                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .heightIn(min = 36.dp),
-                                                shape = RoundedCornerShape(9.dp)
+                                                    .heightIn(min = 48.dp),
+                                                shape = RoundedCornerShape(3.dp)
                                             ) {
                                                 Text(
                                                     text = strings.cleanIpApplyAll,

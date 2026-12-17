@@ -75,9 +75,9 @@ object AntiDpiAutoDetector {
 
     fun buildStrategySpecs(): List<StrategySpec> = listOf(
         StrategySpec(
-            id = "trojan_web_ghost",
-            labelEn = "Trojan-Web Prelude + Ghost + Hydra",
-            labelFa = "تروجان-وب (صفحه اول) + شبح + هایدرا",
+            id = "nova_port_hop_ghost",
+            labelEn = "NOVA Multi-Port Hop + Ghost + Hydra",
+            labelFa = "نووا پرش‌پورت (8443/2053) + شبح + هایدرا",
             isNativeFastPath = true,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -93,6 +93,9 @@ object AntiDpiAutoDetector {
                 sameSocketWebPrelude = true,
                 ghostTlsMorphing = true,
                 zapretByte1Split = false,
+                cfMultiPortHop = true,
+                novaHttp2Stream = false,
+                hybridTcpDesync = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -100,13 +103,13 @@ object AntiDpiAutoDetector {
             tlsFragment = TlsFragmentConfig(enabled = false)
         ),
         StrategySpec(
-            id = "ghost_hydra_native",
-            labelEn = "Ghost-Framing + Hydra Native",
-            labelFa = "فریم شبح ضد TLS + هایدرا بومی",
+            id = "nova_h2_xstream",
+            labelEn = "NOVA HTTP/2 X-STREAM (Zero-WS h2)",
+            labelFa = "نووا X-STREAM (HTTP/2 بدون WebSocket)",
             isNativeFastPath = true,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
-                level = WebCamouflageLevel.LIGHT,
+                level = WebCamouflageLevel.BALANCED,
                 hedgedRace = true,
                 subnetDiversity = true,
                 ipv6Escape = true,
@@ -118,6 +121,9 @@ object AntiDpiAutoDetector {
                 sameSocketWebPrelude = false,
                 ghostTlsMorphing = true,
                 zapretByte1Split = false,
+                cfMultiPortHop = true,
+                novaHttp2Stream = true,
+                hybridTcpDesync = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -125,9 +131,9 @@ object AntiDpiAutoDetector {
             tlsFragment = TlsFragmentConfig(enabled = false)
         ),
         StrategySpec(
-            id = "zapret_sni_ghost",
-            labelEn = "Zapret 1+SNI Desync + Ghost",
-            labelFa = "برش زاپرت 1+SNI + فریم شبح",
+            id = "nova_hybrid_desync",
+            labelEn = "NOVA Hybrid Record+TCP Desync + Port-Hop",
+            labelFa = "نووا دابل-دیسینک TLS+TCP + پرش‌پورت",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -143,6 +149,9 @@ object AntiDpiAutoDetector {
                 sameSocketWebPrelude = true,
                 ghostTlsMorphing = true,
                 zapretByte1Split = true,
+                cfMultiPortHop = true,
+                novaHttp2Stream = false,
+                hybridTcpDesync = true,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -151,8 +160,8 @@ object AntiDpiAutoDetector {
         ),
         StrategySpec(
             id = "trojan_sni_mss",
-            labelEn = "Trojan-Web + Chameleon SNI + UL-Shield",
-            labelFa = "تروجان-وب + آفتاب‌پرست SNI + سپر آپلود",
+            labelEn = "NOVA Port-Hop + Hybrid SNI + UL-Shield",
+            labelFa = "نووا پرش‌پورت + برش SNI + سپر آپلود MSS",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -168,6 +177,9 @@ object AntiDpiAutoDetector {
                 sameSocketWebPrelude = true,
                 ghostTlsMorphing = true,
                 zapretByte1Split = false,
+                cfMultiPortHop = true,
+                novaHttp2Stream = false,
+                hybridTcpDesync = true,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false
@@ -176,8 +188,8 @@ object AntiDpiAutoDetector {
         ),
         StrategySpec(
             id = "tcp_desync_frag",
-            labelEn = "TCP Frag (16-48B) + Ghost + Hydra",
-            labelFa = "فرگمنت TCP (۱۶ تا ۴۸) + شبح + هایدرا",
+            labelEn = "TCP Frag (16-48B) + Port-Hop + Ghost",
+            labelFa = "فرگمنت TCP (۱۶ تا ۴۸) + پرش‌پورت + شبح",
             isNativeFastPath = false,
             webCamouflage = WebCamouflageConfig(
                 enabled = true,
@@ -193,6 +205,9 @@ object AntiDpiAutoDetector {
                 sameSocketWebPrelude = false,
                 ghostTlsMorphing = true,
                 zapretByte1Split = false,
+                cfMultiPortHop = true,
+                novaHttp2Stream = false,
+                hybridTcpDesync = false,
                 shapePackets = true,
                 recycleIdlePool = true,
                 sendCoverTraffic = false

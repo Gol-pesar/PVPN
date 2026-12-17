@@ -174,7 +174,7 @@ internal fun UpstreamProxySettingsCard(
 
             if (!upstreamProxy.enabled && upstreamProxy.host.isNotBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(3.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
                     border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
@@ -248,7 +248,7 @@ internal fun UpstreamProxySettingsCard(
                                 label = { Text(strings.settingsUpstreamHostHint) },
                                 placeholder = { Text("127.0.0.1") },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Uri,
                                     imeAction = ImeAction.Next
@@ -265,7 +265,7 @@ internal fun UpstreamProxySettingsCard(
                                 },
                                 label = { Text(strings.settingsUpstreamPortHint) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Number,
                                     imeAction = ImeAction.Next
@@ -294,7 +294,7 @@ internal fun UpstreamProxySettingsCard(
                                 onValueChange = { draftUser = it },
                                 label = { Text(strings.settingsUpstreamUserHint) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 modifier = Modifier
                                     .weight(1f)
@@ -305,7 +305,7 @@ internal fun UpstreamProxySettingsCard(
                                 onValueChange = { draftPass = it },
                                 label = { Text(strings.settingsUpstreamPassHint) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 visualTransformation = if (showPassword) {
                                     VisualTransformation.None
                                 } else {
@@ -361,7 +361,7 @@ internal fun UpstreamProxySettingsCard(
                             containerColor = MaterialTheme.colorScheme.secondary,
                             contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)

@@ -271,7 +271,7 @@ fun CloudflareWebViewDialog(
                             )
                             Button(
                                 onClick = { onOpenExternalBrowser(currentUrl.ifBlank { initialUrl }) },
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(3.dp)
                             ) {
                                 Text(strings.signupOpenExternalBrowser)
                             }
@@ -406,7 +406,7 @@ fun CloudflareWebViewDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("cf_web_done_paste_button"),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(3.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ContentPaste,
@@ -456,7 +456,7 @@ fun AzureRegionPickerDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 24.dp),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(4.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
         ) {
@@ -487,7 +487,7 @@ fun AzureRegionPickerDialog(
                     placeholder = { Text(strings.signupAzureSearchHint) },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(3.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("azure_region_search_input")
@@ -504,7 +504,7 @@ fun AzureRegionPickerDialog(
                         val isSelected = region.code == selectedCode
                         val label = if (lang == AppLang.FA) region.nameFa else region.nameEn
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = if (isSelected) {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
                             } else {

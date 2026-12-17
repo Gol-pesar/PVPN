@@ -61,14 +61,24 @@ object AntiDpiFlowGuard {
         "2606:4700::6811:460e"
     )
 
+    /**
+     * Official Cloudflare Anycast HTTPS ports (all 6 accept full TLS + HTTP/2 + WebSocket on
+     * every Cloudflare Clean IP). Non-443 ports frequently bypass port-443 ISP DPI throttlers!
+     */
+    val CF_HTTPS_HOP_PORTS: List<Int> = listOf(8443, 2053, 2083, 2087, 2096, 443)
+
     private const val BASE_QUARANTINE_MS = 30_000L
     private const val MAX_QUARANTINE_MS = 240_000L
+    private const val PORT_QUARANTINE_MS = 180_000L
     private const val SNI_SENSE_TTL_MS = 15 * 60_000L
     private const val IPV6_CHECK_TTL_MS = 90_000L
 
     private val healthBySubnet = ConcurrentHashMap<String, SubnetHealth>()
     private val sniSplitByHost = ConcurrentHashMap<String, BoolCacheEntry>()
     private val webPreludeUnsupportedByHost = ConcurrentHashMap<String, BoolCacheEntry>()
+    private val h2StreamUnsupportedByHost = ConcurrentHashMap<String, BoolCacheEntry>()
+    private val portQuarantineUntil = ConcurrentHashMap<Int, Long>()
+    private val portFailCount = ConcurrentHashMap<Int, Int>()
     @Volatile
     private var ipv6StatusCache: BoolCacheEntry? = null
 
@@ -76,6 +86,9 @@ object AntiDpiFlowGuard {
         healthBySubnet.clear()
         sniSplitByHost.clear()
         webPreludeUnsupportedByHost.clear()
+        h2StreamUnsupportedByHost.clear()
+        portQuarantineUntil.clear()
+        portFailCount.clear()
         ipv6StatusCache = null
     }
 
@@ -481,5 +494,104 @@ object AntiDpiFlowGuard {
             value = unsupported,
             expiresAtMs = nowMs + SNI_SENSE_TTL_MS
         )
+    }
+
+    fun isH2StreamUnsupported(hostKey: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val entry = h2StreamUnsupportedByHost[hostKey] ?: return false
+        if (nowMs >= entry.expiresAtMs) {
+            h2StreamUnsupportedByHost.remove(hostKey)
+            return false
+        }
+        return entry.value
+    }
+
+    fun markH2StreamUnsupported(
+        hostKey: String,
+        unsupported: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (h2StreamUnsupportedByHost.size > 64) h2StreamUnsupportedByHost.clear()
+        h2StreamUnsupportedByHost[hostKey] = BoolCacheEntry(
+            value = unsupported,
+            expiresAtMs = nowMs + SNI_SENSE_TTL_MS
+        )
+    }
+
+    fun isPortQuarantined(port: Int, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (port == 443) return false // Never quarantine fallback port 443
+        val until = portQuarantineUntil[port] ?: return false
+        if (nowMs >= until) {
+            portQuarantineUntil.remove(port)
+            return false
+        }
+        return true
+    }
+
+    fun recordPortSuccess(port: Int) {
+        portFailCount[port] = 0
+        portQuarantineUntil.remove(port)
+    }
+
+    fun recordPortFailure(port: Int, nowMs: Long = System.currentTimeMillis()) {
+        if (port == 443) return
+        val fails = (portFailCount[port] ?: 0) + 1
+        portFailCount[port] = fails
+        if (fails >= 2) {
+            portQuarantineUntil[port] = nowMs + PORT_QUARANTINE_MS
+            portFailCount[port] = 0
+        }
+    }
+
+    /**
+     * Picks a non-quarantined Cloudflare HTTPS port for Hydra pool slot [slotIndex].
+     * Spreads pool slots across `8443, 2053, 2083, 2087, 2096, 443` so parallel flows escape
+     * port-443 ISP stateful DPI tables! Automatically falls back to [defaultPort] if non-443
+     * ports are blocked on the current carrier or if [defaultPort] is already non-443.
+     */
+    fun pickHopPortForSlot(
+        slotIndex: Int,
+        defaultPort: Int,
+        multiPortEnabled: Boolean,
+        isTls: Boolean,
+        viaCleanIp: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (!multiPortEnabled || !isTls || !viaCleanIp || defaultPort != 443) {
+            return defaultPort
+        }
+        val healthy = CF_HTTPS_HOP_PORTS.filter { !isPortQuarantined(it, nowMs) }
+        if (healthy.isEmpty()) return defaultPort
+        return healthy[slotIndex.coerceAtLeast(0) % healthy.size]
+    }
+
+    /**
+     * Picks up to [count] distinct Cloudflare HTTPS ports for parallel racing — ALWAYS ensuring
+     * [defaultPort] (`443`) is present as a safety net while racing non-443 ports (`8443`, `2053`, etc.)!
+     */
+    fun pickHopPortsForRace(
+        defaultPort: Int,
+        count: Int,
+        multiPortEnabled: Boolean,
+        isTls: Boolean,
+        viaCleanIp: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<Int> {
+        val safeCount = count.coerceAtLeast(1)
+        if (!multiPortEnabled || !isTls || !viaCleanIp || defaultPort != 443) {
+            return List(safeCount) { defaultPort }
+        }
+        val healthyAlt = CF_HTTPS_HOP_PORTS.filter { it != defaultPort && !isPortQuarantined(it, nowMs) }
+        if (healthyAlt.isEmpty()) {
+            return List(safeCount) { defaultPort }
+        }
+        val startOffset = ThreadLocalRandom.current().nextInt(healthyAlt.size)
+        val out = ArrayList<Int>(safeCount)
+        // Racer 0 gets a rotated non-443 CF HTTPS port; Racer 1 always keeps 443 safety net; Racer 2 gets another non-443 port!
+        out.add(healthyAlt[startOffset % healthyAlt.size])
+        if (safeCount >= 2) out.add(defaultPort)
+        for (i in 2 until safeCount) {
+            out.add(healthyAlt[(startOffset + i - 1) % healthyAlt.size])
+        }
+        return out
     }
 }

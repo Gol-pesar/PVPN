@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -103,11 +102,11 @@ fun LogsScreen(
                         if (onBack != null) {
                             Surface(
                                 onClick = onBack,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.72f else 0.9f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .testTag("logs_back_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -150,11 +149,11 @@ fun LogsScreen(
                                     }
                                     onCopyLogs(text)
                                 },
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.92f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                                 modifier = Modifier
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("copy_logs_button")
                             ) {
                                 Row(
@@ -179,11 +178,11 @@ fun LogsScreen(
                         }
                         Surface(
                             onClick = onClearLogs,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = errColor.copy(alpha = if (isDark) 0.14f else 0.10f),
-                            border = BorderStroke(0.8.dp, errColor.copy(alpha = 0.35f)),
+                            border = BorderStroke(1.dp, errColor.copy(alpha = 0.45f)),
                             modifier = Modifier
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("clear_logs_button")
                         ) {
                             Row(
@@ -236,19 +235,19 @@ fun LogsScreen(
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(1.dp))
                                     .background(errColor.copy(alpha = 0.85f))
                             )
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(1.dp))
                                     .background(warnColor.copy(alpha = 0.85f))
                             )
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(1.dp))
                                     .background(okColor.copy(alpha = 0.85f))
                             )
                             Spacer(Modifier.width(6.dp))
@@ -317,15 +316,15 @@ fun LogsScreen(
                                 }
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(3.dp),
                                     color = if (isDark) {
                                         Color(0xFF0E141F)
                                     } else {
                                         Color.White.copy(alpha = 0.88f)
                                     },
                                     border = BorderStroke(
-                                        0.7.dp,
-                                        tagColor.copy(alpha = if (isDark) 0.24f else 0.20f)
+                                        0.9.dp,
+                                        tagColor.copy(alpha = if (isDark) 0.32f else 0.28f)
                                     )
                                 ) {
                                     Column(
@@ -341,7 +340,7 @@ fun LogsScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .clip(RoundedCornerShape(2.dp))
                                                     .background(tagColor.copy(alpha = if (isDark) 0.18f else 0.13f))
                                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                                             ) {

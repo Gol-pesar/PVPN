@@ -374,6 +374,12 @@ interface AppStrings {
     val settingsWebCamoGhostMorphSubtitle: String
     val settingsWebCamoZapretByte1Title: String
     val settingsWebCamoZapretByte1Subtitle: String
+    val settingsWebCamoMultiPortTitle: String
+    val settingsWebCamoMultiPortSubtitle: String
+    val settingsWebCamoH2StreamTitle: String
+    val settingsWebCamoH2StreamSubtitle: String
+    val settingsWebCamoHybridDesyncTitle: String
+    val settingsWebCamoHybridDesyncSubtitle: String
     val autoDetectAction: String
     val autoDetectTitle: String
     val autoDetectSubtitle: String
@@ -737,8 +743,8 @@ private object FaStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "امکان باز کردن صفحه گوگل پلی وجود ندارد"
     override val settingsPlayStoreShareChooser = "اشتراک‌گذاری لینک نصب PalaNG"
     override val guideOpenPlayStoreChip = "نصب از گوگل پلی"
-    override val settingsWebCamoTitle = "موتور فریب واقعی ضد DPI (تروجان-وب و شبح)"
-    override val settingsWebCamoSubtitle = "فریب صفحه وب روی همان سوکت (Trojan-Web)، فریم شبح ضد تشخیص TLS-در-TLS، برش زاپرت 1+SNI، توزیع هایدرا /24 و تست واقعی دانلود و آپلود"
+    override val settingsWebCamoTitle = "موتور انقلابی ضد DPI پالنگ نوا (PalaNG NOVA)"
+    override val settingsWebCamoSubtitle = "جریان تمام‌دوپلکس HTTP/2 X-STREAM (بدون WebSocket)، پرش چندپورت HTTPS کلودفلر، برش دوگانه رکورد+TCP، تروجان-وب و فریم شبح"
     override val settingsWebCamoLevelLabel = "حالت عملکرد موتور ضد DPI"
     override val settingsWebCamoLevelAuto = "تشخیص خودکار دانلود و آپلود (Auto)"
     override val settingsWebCamoLevelLight = "سبک (سریع)"
@@ -783,9 +789,15 @@ private object FaStrings : AppStrings {
     override val settingsWebCamoGhostMorphSubtitle = "فریم‌های کنترلی PONG تصادفی و شکست نامتقارن ۴ بسته اول را درون همان بافر ارسال ادغام می‌کند تا الگوی سایز TLS-در-TLS کاملاً نابود شود (بدون ۱ میلی‌ثانیه تاخیر)"
     override val settingsWebCamoZapretByte1Title = "برش زاپرت 1+SNI (Zapret Desync)"
     override val settingsWebCamoZapretByte1Subtitle = "علاوه بر برش نام دامنه SNI، بایت اول ClientHello را در رکورد جداگانه و اتمیک می‌شکند تا فیلترهای سخت‌گیر SNI را خنثی کند"
-    override val autoDetectAction = "تست خودکار سرعت و DPI"
-    override val autoDetectTitle = "تشخیص خودکار بر اساس سرعت دانلود و آپلود"
-    override val autoDetectSubtitle = "۶ استراتژی واقعی (تروجان-وب+شبح، شبح بومی، زاپرت 1+SNI، سپر آپلود MSS، فرگمنت TCP و مستقیم پایه) را با دانلود و آپلود واقعی می‌سنجد و سریع‌ترین را انتخاب می‌کند"
+    override val settingsWebCamoMultiPortTitle = "پرش چندپورت HTTPS کلودفلر (Multi-Port Hop)"
+    override val settingsWebCamoMultiPortSubtitle = "اتصال‌ها را روی پورت‌های رسمی کلودفلر (8443، 2053، 2083، 2087، 2096 و 443) پخش می‌کند تا از محدودکننده هوشمند پورت ۴۴۳ اپراتور فرار کند"
+    override val settingsWebCamoH2StreamTitle = "تونل تمام‌دوپلکس HTTP/2 X-STREAM (بدون WebSocket)"
+    override val settingsWebCamoH2StreamSubtitle = "به‌جای WebSocket 101، با ALPN h2 واقعی و درخواست عادی POST /api/v2/stream با پدینگ تصادفی HTTP/2 متصل می‌شود (نیازمند ورکر ساخته‌شده با نسخه جدید؛ در غیر این صورت خودکار به WebSocket برمی‌گردد)"
+    override val settingsWebCamoHybridDesyncTitle = "برش دوگانه رکورد TLS + سگمنت TCP (Hybrid Desync)"
+    override val settingsWebCamoHybridDesyncSubtitle = "رکورد ClientHello را هم در لایه TLS و هم در میانه SNI روی دو سگمنت مجزای TCP با تاخیر ۱-۲ میلی‌ثانیه می‌شکند بدون تغییر بایت‌های TLS 1.3"
+    override val autoDetectAction = "تست خودکار سرعت و NOVA"
+    override val autoDetectTitle = "تشخیص خودکار بر اساس سرعت دانلود و آپلود (NOVA)"
+    override val autoDetectSubtitle = "۶ استراتژی انقلابی (پرش چندپورت+تروجان+شبح، جریان HTTP/2 X-STREAM، برش دوگانه رکورد+TCP، سپر آپلود MSS، فرگمنت TCP و مستقیم پایه) را با دانلود و آپلود واقعی می‌سنجد و سریع‌ترین را انتخاب می‌کند"
     override val autoDetectStartAction = "شروع تست دانلود، آپلود و انتخاب خودکار"
     override val autoDetectStopAction = "توقف تست"
     override val autoDetectScanning = "در حال تست واقعی پینگ، دانلود و آپلود ۶ حالت..."
@@ -1133,8 +1145,8 @@ private object EnStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "Could not open Google Play"
     override val settingsPlayStoreShareChooser = "Share PalaNG install link"
     override val guideOpenPlayStoreChip = "Google Play"
-    override val settingsWebCamoTitle = "Trojan-Web & Ghost Anti-DPI Engine"
-    override val settingsWebCamoSubtitle = "Same-socket HTTP-first Trojan-Web prelude, Ghost-Framing anti-TLS-in-TLS morphing, Zapret 1+SNI atomic desync, Hydra /24 striping, and Download + Upload Auto-Detect"
+    override val settingsWebCamoTitle = "PalaNG NOVA Anti-DPI Engine"
+    override val settingsWebCamoSubtitle = "HTTP/2 Full-Duplex X-STREAM (zero WebSocket), Cloudflare Multi-Port HTTPS Hopping, Hybrid Record+TCP Desync, Trojan-Web & Ghost-Framing"
     override val settingsWebCamoLevelLabel = "Anti-DPI Engine Mode"
     override val settingsWebCamoLevelAuto = "Auto-Detect Speed (DL + UL)"
     override val settingsWebCamoLevelLight = "Light (Fast)"
@@ -1179,9 +1191,15 @@ private object EnStrings : AppStrings {
     override val settingsWebCamoGhostMorphSubtitle = "Coalesces random RFC 6455 PONG chaff and splits the first 4 packets inside the same write buffer to destroy TLS-in-TLS size fingerprints with zero sleep"
     override val settingsWebCamoZapretByte1Title = "Zapret 1+SNI Atomic Desync"
     override val settingsWebCamoZapretByte1Subtitle = "Splits ClientHello at byte 1-2 plus inside the SNI hostname using single-write atomic TLS records to defeat strict SNI DPI"
-    override val autoDetectAction = "Auto-Detect Speed"
-    override val autoDetectTitle = "Speed-Verified Auto-Detect (DL + UL)"
-    override val autoDetectSubtitle = "Benchmarks 6 distinct wire strategies (Trojan-Web+Ghost, Ghost Native, Zapret 1+SNI, Trojan+MSS Upload Shield, TCP Frag, Direct Baseline) with real Download + Upload + Ping"
+    override val settingsWebCamoMultiPortTitle = "Cloudflare Multi-Port HTTPS Hopping"
+    override val settingsWebCamoMultiPortSubtitle = "Rotates across official Cloudflare HTTPS ports (8443, 2053, 2083, 2087, 2096, 443) to escape port-443 carrier stateful DPI throttlers"
+    override val settingsWebCamoH2StreamTitle = "NOVA HTTP/2 Full-Duplex X-STREAM (Zero-WS)"
+    override val settingsWebCamoH2StreamSubtitle = "Negotiates real ALPN h2 and streams over a standard padded HTTP/2 POST /api/v2/stream with zero WebSocket Upgrade (requires newly deployed Worker; auto-falls back to WS if older)"
+    override val settingsWebCamoHybridDesyncTitle = "Hybrid TLS Record + TCP Segment Desync"
+    override val settingsWebCamoHybridDesyncSubtitle = "Splits ClientHello at both the TLS record layer and across 2 TCP segments inside the SNI with 1-2ms micro-jitter while keeping TLS 1.3 transcript hashes 100% valid"
+    override val autoDetectAction = "Auto-Detect NOVA Speed"
+    override val autoDetectTitle = "NOVA Speed-Verified Auto-Detect (DL + UL)"
+    override val autoDetectSubtitle = "Benchmarks 6 breakthrough strategies (Multi-Port+Trojan+Ghost, HTTP/2 X-STREAM, Hybrid Record+TCP Desync, MSS Upload Shield, TCP Frag, Direct Baseline) with real Download + Upload + Ping"
     override val autoDetectStartAction = "Test Download, Upload & Auto-Select"
     override val autoDetectStopAction = "Stop Test"
     override val autoDetectScanning = "Testing real Ping, Download & Upload across 6 modes..."

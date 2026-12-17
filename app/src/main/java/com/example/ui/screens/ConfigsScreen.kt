@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -188,11 +187,11 @@ fun ConfigsScreen(
                             Surface(
                                 onClick = { onTestAllLatencies(filteredProfiles) },
                                 enabled = !isTestingAllLatencies && !isFindingFastest,
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                                 modifier = Modifier
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("test_all_real_delay_button")
                             ) {
                                 Row(
@@ -280,7 +279,7 @@ fun ConfigsScreen(
                     PalangPanel(
                         isDark = isDark,
                         contentPadding = PaddingValues(8.dp),
-                        shape = RoundedCornerShape(18.dp)
+                        shape = RoundedCornerShape(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -290,11 +289,11 @@ fun ConfigsScreen(
                             Surface(
                                 onClick = { onConnectFastest(filteredProfiles) },
                                 enabled = !isFindingFastest && !isTestingAllLatencies,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier
                                     .weight(1.05f)
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("connect_fastest_button")
                             ) {
                                 Row(
@@ -337,12 +336,12 @@ fun ConfigsScreen(
 
                             Surface(
                                 onClick = onOpenCleanIpScanner,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 46.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("configs_clean_ip_scanner_button")
                             ) {
                                 Row(
@@ -370,11 +369,11 @@ fun ConfigsScreen(
                             if (failedCount > 0) {
                                 Surface(
                                     onClick = { onRemoveFailedConfigs(filteredProfiles.map { it.id }.toSet()) },
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(3.dp),
                                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                                     modifier = Modifier
-                                        .heightIn(min = 42.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("remove_failed_configs_button")
                                 ) {
                                     Row(
@@ -453,11 +452,11 @@ fun ConfigsScreen(
                     item(key = "add_sub_chip") {
                         Surface(
                             onClick = { showCreateSubDialog = true },
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                             border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
                             modifier = Modifier
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("add_subscription_button")
                         ) {
                             Row(
@@ -489,7 +488,7 @@ fun ConfigsScreen(
                     val isUpdating = updatingSubscriptionId == activeSub.id
                     PalangPanel(
                         isDark = isDark,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(4.dp),
                         accentRailColor = MaterialTheme.colorScheme.secondary,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
@@ -728,10 +727,10 @@ private fun FolderPillTab(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(3.dp),
         color = bg,
         border = BorderStroke(1.dp, borderColor),
-        modifier = modifier.heightIn(min = 38.dp)
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -753,7 +752,7 @@ private fun FolderPillTab(
                 color = fg
             )
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(2.dp),
                 color = if (selected) {
                     MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.22f)
                 } else {
@@ -792,7 +791,7 @@ private fun SlimProfileCard(
 
     PalangPanel(
         isDark = isDark,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(4.dp),
         accentBorder = if (isSelected) activeAccent else null,
         accentRailColor = if (isSelected) activeAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
         containerColor = if (isSelected) {
@@ -933,8 +932,8 @@ private fun ProfileActionChip(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .size(48.dp)
+            .clip(RoundedCornerShape(3.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f))
             .clickable(onClick = onClick)
     ) {
@@ -972,11 +971,11 @@ private fun ConfigRealDelayPill(
     Surface(
         onClick = onClick,
         enabled = state !is ConfigLatencyState.Testing,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(3.dp),
         color = tint.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.42f)),
         modifier = Modifier
-            .heightIn(min = 30.dp)
+            .heightIn(min = 36.dp)
             .testTag("config_delay_$profileId")
     ) {
         Row(
@@ -1001,7 +1000,7 @@ private fun ConfigRealDelayPill(
                     Box(
                         modifier = Modifier
                             .size(6.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(1.dp))
                             .background(tint)
                     )
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1283,7 +1282,7 @@ private fun ProfileEditorDialog(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("editor_pick_amir2_proxy_button"),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(3.dp)
                     ) {
                         Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))

@@ -56,7 +56,8 @@ class DirectAmirSession(
     val routeLabel: String,
     private val webCamouflage: WebCamouflageConfig = WebCamouflageConfig(),
     private val dialIp: String? = null,
-    private val onSubnetStall: ((String) -> Unit)? = null
+    private val onSubnetStall: ((String) -> Unit)? = null,
+    private val h2Stream: NovaHttp2Stream? = null
 ) {
     private val closed = AtomicBoolean(false)
     private val countedAsTunnel = AtomicBoolean(false)
@@ -104,6 +105,21 @@ class DirectAmirSession(
 
     fun sendPlaintext(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): Boolean {
         if (closed.get() || length <= 0) return false
+        val h2 = h2Stream
+        if (h2 != null) {
+            return try {
+                val enc = AmirProtocol.xorCopy(data, offset, length, key)
+                h2.writeFramedMessage(enc, 0, enc.size)
+                sessionTxBytes += length
+                txSinceLastRx += length
+                VpnStateStore.addTx(length.toLong())
+                true
+            } catch (_: IOException) {
+                reportUnexpectedDrop()
+                close()
+                false
+            }
+        }
         val ghostActive = webCamouflage.effectiveGhostTlsMorphing
         val writeIndex = outgoingDataWrites++
         val rng = ThreadLocalRandom.current()
@@ -232,6 +248,11 @@ class DirectAmirSession(
     }
 
     internal fun sendRawBinary(payload: ByteArray) {
+        val h2 = h2Stream
+        if (h2 != null) {
+            h2.writeFramedMessage(payload, 0, payload.size)
+            return
+        }
         val leadingChaff = if (webCamouflage.effectiveGhostTlsMorphing) {
             // Morph the telltale 35-60B AMIR init packet into a random 200-460B TLS record
             // by prepending 1-3 RFC 6455 unsolicited PONG frames in the exact same write syscall!
@@ -345,6 +366,15 @@ class DirectAmirSession(
     }
 
     private fun readBinaryMessage(decryptWithKey: ByteArray?): ByteArray? {
+        val h2 = h2Stream
+        if (h2 != null) {
+            val payload = h2.readFramedMessage() ?: return null
+            if (decryptWithKey != null && payload.isNotEmpty()) {
+                AmirProtocol.xorInPlace(payload, 0, payload.size, decryptWithKey)
+                VpnStateStore.addRx(payload.size.toLong())
+            }
+            return payload
+        }
         var fragmented: ByteArrayOutputStream? = null
         while (!closed.get()) {
             val b0 = input.read()
@@ -451,7 +481,11 @@ class DirectAmirSession(
                     adaptiveGuard = true
                 )
             }
-            runCatching { socket.close() }
+            if (h2Stream != null) {
+                h2Stream.sendRstAndClose()
+            } else {
+                runCatching { socket.close() }
+            }
             if (countedAsTunnel.compareAndSet(true, false)) {
                 VpnStateStore.onTunnelClosed()
             }
@@ -466,6 +500,7 @@ private data class PreWarmedWs(
     val viaCleanIp: Boolean,
     val routeLabel: String,
     val dialIp: String? = null,
+    val h2Stream: NovaHttp2Stream? = null,
     val createdAtMs: Long = System.currentTimeMillis()
 )
 
@@ -769,7 +804,7 @@ class DirectAmirDialer(
     private fun profilePoolKey(profile: VpnProfile): String {
         val frag = tlsFragment.normalized()
         val camo = webCamouflage
-        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}|${camo.enabled}|${camo.level.id}|${camo.sendCoverTraffic}|${camo.shapePackets}|${camo.recycleIdlePool}|${camo.sniSurgicalSplit}|${camo.forceSniSplit}|${camo.hedgedRace}|${camo.subnetDiversity}|${camo.ipv6Escape}|${camo.adaptiveIpQuarantine}|${camo.hydraEdgeStriping}|${camo.mssUploadShield}|${camo.sameSocketWebPrelude}|${camo.ghostTlsMorphing}|${camo.zapretByte1Split}|${camo.normalizedCoverPath()}"
+        return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}|${camo.enabled}|${camo.level.id}|${camo.sendCoverTraffic}|${camo.shapePackets}|${camo.recycleIdlePool}|${camo.sniSurgicalSplit}|${camo.forceSniSplit}|${camo.hedgedRace}|${camo.subnetDiversity}|${camo.ipv6Escape}|${camo.adaptiveIpQuarantine}|${camo.hydraEdgeStriping}|${camo.mssUploadShield}|${camo.sameSocketWebPrelude}|${camo.ghostTlsMorphing}|${camo.zapretByte1Split}|${camo.cfMultiPortHop}|${camo.novaHttp2Stream}|${camo.hybridTcpDesync}|${camo.normalizedCoverPath()}"
     }
 
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
@@ -924,7 +959,8 @@ class DirectAmirDialer(
                         subprotocol = subproto,
                         connectTimeoutMs = connectTimeoutMs,
                         viaCleanIp = true,
-                        staggerMs = webCamouflage.raceStaggerMs
+                        staggerMs = webCamouflage.raceStaggerMs,
+                        preferredHydraSlot = preferredHydraSlot
                     )
                 } catch (e: Exception) {
                     cleanError = e
@@ -1138,29 +1174,75 @@ class DirectAmirDialer(
         subprotocol: String,
         connectTimeoutMs: Int,
         viaCleanIp: Boolean,
-        staggerMs: Long
+        staggerMs: Long,
+        preferredHydraSlot: Int? = null
     ): PreWarmedWs {
+        val multiPortActive = webCamouflage.effectiveCfMultiPortHop && !upstreamProxy.isUsable
+        val racePorts = if (preferredHydraSlot != null && candidates.size == 1) {
+            listOf(
+                AntiDpiFlowGuard.pickHopPortForSlot(
+                    slotIndex = preferredHydraSlot,
+                    defaultPort = port,
+                    multiPortEnabled = multiPortActive,
+                    isTls = isTls,
+                    viaCleanIp = viaCleanIp
+                )
+            )
+        } else if (preferredHydraSlot != null) {
+            val primaryPort = AntiDpiFlowGuard.pickHopPortForSlot(
+                slotIndex = preferredHydraSlot,
+                defaultPort = port,
+                multiPortEnabled = multiPortActive,
+                isTls = isTls,
+                viaCleanIp = viaCleanIp
+            )
+            val rest = AntiDpiFlowGuard.pickHopPortsForRace(
+                defaultPort = port,
+                count = candidates.size,
+                multiPortEnabled = multiPortActive,
+                isTls = isTls,
+                viaCleanIp = viaCleanIp
+            )
+            buildList(candidates.size) {
+                add(primaryPort)
+                for (i in 1 until candidates.size) {
+                    add(if (i == 1) port else rest.getOrElse(i) { port })
+                }
+            }
+        } else {
+            AntiDpiFlowGuard.pickHopPortsForRace(
+                defaultPort = port,
+                count = candidates.size,
+                multiPortEnabled = multiPortActive,
+                isTls = isTls,
+                viaCleanIp = viaCleanIp
+            )
+        }
+
         if (candidates.size == 1) {
             val ip = candidates.first()
+            val dialPort = racePorts.first()
             val startNs = System.nanoTime()
             return try {
                 val ws = dialWsEndpoint(
                     dialHost = ip,
                     sniHost = sniHost,
-                    port = port,
+                    port = dialPort,
                     pathAndQuery = pathAndQuery,
                     isTls = isTls,
                     subprotocol = subprotocol,
                     connectTimeoutMs = connectTimeoutMs,
                     viaCleanIp = viaCleanIp,
-                    routeLabel = buildEndpointRouteLabel(ip, viaCleanIp, sniHost)
+                    routeLabel = buildEndpointRouteLabel(ip, dialPort, viaCleanIp, sniHost)
                 )
                 val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 AntiDpiFlowGuard.recordSuccess(ip, dialMs)
+                AntiDpiFlowGuard.recordPortSuccess(dialPort)
                 if (AntiDpiFlowGuard.isIpv6Literal(ip)) VpnStateStore.recordIpv6Escape()
                 ws
             } catch (e: Exception) {
                 AntiDpiFlowGuard.recordDialFailure(ip, webCamouflage.effectiveAdaptiveQuarantine)
+                AntiDpiFlowGuard.recordPortFailure(dialPort)
                 throw e
             }
         }
@@ -1173,7 +1255,7 @@ class DirectAmirDialer(
         val doneLatch = CountDownLatch(1)
         val cancelled = AtomicBoolean(false)
 
-        fun launchRacer(idx: Int, ip: String) {
+        fun launchRacer(idx: Int, ip: String, dialPort: Int) {
             raceExecutor.execute {
                 if (cancelled.get() || winnerRef.get() != null) {
                     if (finishedCount.incrementAndGet() >= totalToLaunch) doneLatch.countDown()
@@ -1184,16 +1266,17 @@ class DirectAmirDialer(
                     val ws = dialWsEndpoint(
                         dialHost = ip,
                         sniHost = sniHost,
-                        port = port,
+                        port = dialPort,
                         pathAndQuery = pathAndQuery,
                         isTls = isTls,
                         subprotocol = subprotocol,
                         connectTimeoutMs = connectTimeoutMs,
                         viaCleanIp = viaCleanIp,
-                        routeLabel = buildEndpointRouteLabel(ip, viaCleanIp, sniHost)
+                        routeLabel = buildEndpointRouteLabel(ip, dialPort, viaCleanIp, sniHost)
                     )
                     val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                     AntiDpiFlowGuard.recordSuccess(ip, dialMs)
+                    AntiDpiFlowGuard.recordPortSuccess(dialPort)
                     if (winnerRef.compareAndSet(null, ws)) {
                         winnerIdxRef.set(idx)
                         cancelled.set(true)
@@ -1206,6 +1289,7 @@ class DirectAmirDialer(
                 } catch (e: Exception) {
                     if (!cancelled.get()) {
                         AntiDpiFlowGuard.recordDialFailure(ip, webCamouflage.effectiveAdaptiveQuarantine)
+                        AntiDpiFlowGuard.recordPortFailure(dialPort)
                         lastErrorRef.set(e)
                     }
                 } finally {
@@ -1219,7 +1303,7 @@ class DirectAmirDialer(
         val safeStagger = staggerMs.coerceIn(80L, 1_000L)
         for ((idx, ip) in candidates.withIndex()) {
             if (winnerRef.get() != null) break
-            launchRacer(idx, ip)
+            launchRacer(idx, ip, racePorts.getOrElse(idx) { port })
             if (idx < candidates.lastIndex) {
                 try {
                     if (doneLatch.await(safeStagger, TimeUnit.MILLISECONDS)) {
@@ -1248,13 +1332,14 @@ class DirectAmirDialer(
             ?: throw (lastErrorRef.get() ?: IOException("All ${candidates.size} raced endpoints failed"))
     }
 
-    private fun buildEndpointRouteLabel(ip: String, viaCleanIp: Boolean, sniHost: String): String {
+    private fun buildEndpointRouteLabel(ip: String, port: Int, viaCleanIp: Boolean, sniHost: String): String {
         val isV6 = AntiDpiFlowGuard.isIpv6Literal(ip)
+        val portSuffix = if (port != 443 && port != 80) ":$port" else ""
         return when {
-            isV6 && viaCleanIp -> "IPv6 Escape ($ip)"
-            isV6 -> "Direct IPv6 ($sniHost)"
-            viaCleanIp -> "Clean IP ($ip)"
-            else -> "Direct ($sniHost)"
+            isV6 && viaCleanIp -> "IPv6 Escape ($ip$portSuffix)"
+            isV6 -> "Direct IPv6 ($sniHost$portSuffix)"
+            viaCleanIp -> "Clean IP ($ip$portSuffix)"
+            else -> "Direct ($sniHost$portSuffix)"
         }
     }
 
@@ -1277,13 +1362,18 @@ class DirectAmirDialer(
         routeLabel: String,
         forceSurgicalSni: Boolean = false,
         allowAutoSniRetry: Boolean = true,
-        allowWebPrelude: Boolean = true
+        allowWebPrelude: Boolean = true,
+        allowH2Stream: Boolean = true
     ): PreWarmedWs {
         val rawSocket = Socket()
         var activeSocket: Socket = rawSocket
         val sniHostKey = "$sniHost:$port"
         var usedSurgicalSni = false
         var usedWebPrelude = false
+        val wantH2Stream = allowH2Stream &&
+            webCamouflage.effectiveNovaHttp2Stream &&
+            !AntiDpiFlowGuard.isH2StreamUnsupported(sniHost)
+        var negotiatedH2 = false
         try {
             socketProtector?.invoke(rawSocket)
             // Keep Android Linux kernel TCP buffer auto-tuning enabled (never hardcode SO_SNDBUF/SO_RCVBUF!)
@@ -1343,12 +1433,15 @@ class DirectAmirDialer(
                         fragmentConfig = tlsFragment,
                         surgicalSniSplit = usedSurgicalSni,
                         surgicalRecordCount = chameleonRecords,
-                        chromeTlsAlignment = webCamouflage.isActive
+                        hybridTcpDesync = webCamouflage.effectiveHybridTcpDesync,
+                        chromeTlsAlignment = webCamouflage.isActive,
+                        advertiseH2Alpn = wantH2Stream
                     )
                     activeSocket = fragTls
                     fragTls.tcpNoDelay = true
                     fragTls.soTimeout = connectTimeoutMs
                     fragTls.startHandshake()
+                    negotiatedH2 = wantH2Stream && fragTls.negotiatedApplicationProtocol == "h2"
                 } else {
                     // Full-speed native Android BoringSSL SSLSocket (zero Java buffer copies!)
                     val sslSocket = sslSocketFactory.createSocket(rawSocket, cleanSni, port, true) as SSLSocket
@@ -1364,11 +1457,18 @@ class DirectAmirDialer(
                         params.endpointIdentificationAlgorithm = "HTTPS"
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        params.applicationProtocols = arrayOf("http/1.1")
+                        params.applicationProtocols = if (wantH2Stream) {
+                            arrayOf("h2", "http/1.1")
+                        } else {
+                            arrayOf("http/1.1")
+                        }
                     }
                     sslSocket.sslParameters = params
                     try {
                         sslSocket.startHandshake()
+                        if (wantH2Stream && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            negotiatedH2 = runCatching { sslSocket.applicationProtocol }.getOrNull() == "h2"
+                        }
                     } catch (tlsErr: Exception) {
                         if (webCamouflage.effectiveAutoSniSplit &&
                             allowAutoSniRetry &&
@@ -1389,7 +1489,8 @@ class DirectAmirDialer(
                                 routeLabel = routeLabel,
                                 forceSurgicalSni = true,
                                 allowAutoSniRetry = false,
-                                allowWebPrelude = allowWebPrelude
+                                allowWebPrelude = allowWebPrelude,
+                                allowH2Stream = allowH2Stream
                             )
                         }
                         throw tlsErr
@@ -1401,6 +1502,57 @@ class DirectAmirDialer(
             val rawOutput = activeSocket.getOutputStream()
             val hostHeader = if ((isTls && port == 443) || (!isTls && port == 80)) sniHost else "$sniHost:$port"
             val persona = WebCamouflageEngine.pickPersona()
+
+            // NOVA HTTP/2 Full-Duplex X-STREAM (ALPN h2, ZERO WebSocket!):
+            // Runs when TLS negotiated `h2` (or plaintext loopback with novaHttp2Stream enabled).
+            // Self-healing: if Worker does not expose POST /api/v2/stream yet, caches host as
+            // h2StreamUnsupported for 15 min and transparently redials over WebSocket!
+            if (wantH2Stream && (negotiatedH2 || !isTls)) {
+                try {
+                    val h2 = NovaHttp2Stream.openStream(
+                        socket = activeSocket,
+                        input = input,
+                        rawOutput = rawOutput,
+                        hostHeader = hostHeader,
+                        isTls = isTls,
+                        persona = persona,
+                        ghostPadding = webCamouflage.effectiveGhostTlsMorphing
+                    )
+                    val h2Label = if (usedSurgicalSni) {
+                        "$withFragLabel • NOVA H2+Desync"
+                    } else {
+                        "$withFragLabel • NOVA H2 X-Stream"
+                    }
+                    return PreWarmedWs(
+                        socket = activeSocket,
+                        input = input,
+                        rawOutput = rawOutput,
+                        viaCleanIp = viaCleanIp,
+                        routeLabel = h2Label,
+                        dialIp = if (viaCleanIp || AntiDpiFlowGuard.isIpv6Literal(dialHost) || AmirProtocol.parseIpv4Literal(dialHost) != null) dialHost else null,
+                        h2Stream = h2
+                    )
+                } catch (_: NovaHttp2UnsupportedException) {
+                    AntiDpiFlowGuard.markH2StreamUnsupported(sniHost, true)
+                    runCatching { activeSocket.close() }
+                    runCatching { rawSocket.close() }
+                    return dialWsEndpoint(
+                        dialHost = dialHost,
+                        sniHost = sniHost,
+                        port = port,
+                        pathAndQuery = pathAndQuery,
+                        isTls = isTls,
+                        subprotocol = subprotocol,
+                        connectTimeoutMs = connectTimeoutMs,
+                        viaCleanIp = viaCleanIp,
+                        routeLabel = routeLabel,
+                        forceSurgicalSni = forceSurgicalSni,
+                        allowAutoSniRetry = allowAutoSniRetry,
+                        allowWebPrelude = allowWebPrelude,
+                        allowH2Stream = false
+                    )
+                }
+            }
 
             // Trojan-Web Same-Socket HTTP Prelude:
             // Fetch a real Chrome `GET / HTTP/1.1` (keep-alive) on this EXACT TLS socket first so
@@ -1586,7 +1738,8 @@ class DirectAmirDialer(
             routeLabel = effectiveRoute,
             webCamouflage = webCamouflage,
             dialIp = rawWs.dialIp,
-            onSubnetStall = { subnetKey -> evictPoolBySubnet(subnetKey) }
+            onSubnetStall = { subnetKey -> evictPoolBySubnet(subnetKey) },
+            h2Stream = rawWs.h2Stream
         )
         rawWs.socket.soTimeout = if (isAmir2) AmirProtocol.AMIR2_ACK_TIMEOUT_MS else ACK_TIMEOUT_MS
         session.sendRawBinary(initFrame.payload)

@@ -84,6 +84,7 @@ class TlsFragmentOutputStream(
     config: TlsFragmentConfig,
     private val surgicalSniSplit: Boolean = false,
     private val surgicalRecordCount: Int = 2,
+    private val hybridTcpDesync: Boolean = false,
     private val random: Random = Random.Default,
     private val sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) },
 ) : FilterOutputStream(delegate) {
@@ -161,6 +162,9 @@ class TlsFragmentOutputStream(
 
             // Atomic single-write TLS record: header(5) + payload(chunkSize) sent in ONE write()
             // syscall so TCP_NODELAY emits ONE clean segment per TLS record (never an anomalous 5B segment).
+            // When Hybrid Record+TCP Double-Desync is enabled, the mid-SNI TLS record is additionally
+            // sliced into 2 TCP segments (first segment > 5 bytes so never a bare header write) to
+            // defeat BOTH TLS-record parsers AND TCP-segment SNI extractors simultaneously!
             val recordPkt = ByteArray(5 + chunkSize)
             recordPkt[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
             recordPkt[1] = versionMajor
@@ -168,8 +172,17 @@ class TlsFragmentOutputStream(
             recordPkt[3] = ((chunkSize ushr 8) and 0xFF).toByte()
             recordPkt[4] = (chunkSize and 0xFF).toByte()
             System.arraycopy(b, payloadStart + cursor, recordPkt, 5, chunkSize)
-            out.write(recordPkt)
-            out.flush()
+            if (hybridTcpDesync && idx >= 1 && recordPkt.size >= 16) {
+                val tcpCut = random.nextInt(7, recordPkt.size - 4)
+                out.write(recordPkt, 0, tcpCut)
+                out.flush()
+                sleepFn(random.nextInt(1, 3).toLong())
+                out.write(recordPkt, tcpCut, recordPkt.size - tcpCut)
+                out.flush()
+            } else {
+                out.write(recordPkt)
+                out.flush()
+            }
 
             cursor = segEnd
             if (cursor < recordLen) {
@@ -438,7 +451,9 @@ class TlsFragmentEngineSocket(
     verifyHostname: Boolean = true,
     surgicalSniSplit: Boolean = false,
     surgicalRecordCount: Int = 2,
+    hybridTcpDesync: Boolean = false,
     chromeTlsAlignment: Boolean = false,
+    advertiseH2Alpn: Boolean = false,
     random: Random = Random.Default,
     sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) }
 ) : Socket(null as SocketImpl?) {
@@ -450,6 +465,7 @@ class TlsFragmentEngineSocket(
         config = fragmentConfig,
         surgicalSniSplit = surgicalSniSplit,
         surgicalRecordCount = surgicalRecordCount,
+        hybridTcpDesync = hybridTcpDesync,
         random = random,
         sleepFn = sleepFn
     )
@@ -496,7 +512,11 @@ class TlsFragmentEngineSocket(
                 params.endpointIdentificationAlgorithm = "HTTPS"
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                params.applicationProtocols = arrayOf("http/1.1")
+                params.applicationProtocols = if (advertiseH2Alpn) {
+                    arrayOf("h2", "http/1.1")
+                } else {
+                    arrayOf("http/1.1")
+                }
             }
             sslParameters = params
         }
@@ -506,6 +526,13 @@ class TlsFragmentEngineSocket(
         netOutBuf = ByteBuffer.allocate(packetSize)
         appInBuf = ByteBuffer.allocate(appSize)
     }
+
+    val negotiatedApplicationProtocol: String?
+        get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { engine.applicationProtocol }.getOrNull()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
 
     /**
      * Performs the full TLS handshake while fragmenting the initial ClientHello / TCP packets.

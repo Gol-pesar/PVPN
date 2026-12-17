@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -347,7 +346,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(3.dp))
                                     .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
                             ) {
                                 CircularProgressIndicator(
@@ -421,7 +420,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(3.dp))
                                     .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
                             ) {
                                 CircularProgressIndicator(
@@ -558,7 +557,7 @@ fun HomeScreen(
                             OutlinedButton(
                                 onClick = onStopSpeedTest,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("home_speed_test_stop_button")
@@ -580,7 +579,7 @@ fun HomeScreen(
                                 onClick = onRunSpeedTest,
                                 enabled = activeProfile != null,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(3.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("home_speed_test_button")
@@ -687,10 +686,10 @@ fun HomeScreen(
                     FilledTonalButton(
                         onClick = onOpenCleanIpScanner,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 46.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("home_clean_ip_scanner_button")
                     ) {
                         Icon(
@@ -771,10 +770,10 @@ fun HomeScreen(
                     FilledTonalButton(
                         onClick = onOpenTlsFragmentScanner,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(3.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 46.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("home_tls_fragment_scanner_button")
                     ) {
                         Icon(
@@ -869,9 +868,9 @@ fun HomeScreen(
                     // Live Phantom Engine Telemetry Strip when active & connected
                     if (webCamouflage.enabled && isConnected && stats.antiDpi.totalActions > 0L) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(3.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.72f else 0.88f),
-                            border = BorderStroke(0.8.dp, connectedAccent.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, connectedAccent.copy(alpha = 0.50f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("home_anti_dpi_telemetry")
@@ -949,7 +948,7 @@ fun HomeScreen(
                                 contentColor = MaterialTheme.colorScheme.onSecondary
                             ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier
                                 .weight(1.15f)
                                 .heightIn(min = 48.dp)
@@ -972,7 +971,7 @@ fun HomeScreen(
                         OutlinedButton(
                             onClick = onOpenWebCamouflageSettings,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -1089,7 +1088,7 @@ private fun SpeedMeterCell(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(24.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(2.dp))
                     .background(tint.copy(alpha = if (isDark) 0.18f else 0.12f))
             ) {
                 Icon(
@@ -1123,15 +1122,15 @@ private fun SpeedMeterCell(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(3.5.dp)
-                .clip(CircleShape)
+                .height(4.dp)
+                .clip(RoundedCornerShape(1.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(barFraction)
                     .fillMaxHeight()
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(1.dp))
                     .background(tint.copy(alpha = 0.88f))
             )
         }
@@ -1214,7 +1213,7 @@ private fun ActiveProfileBoardingCard(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(2.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                                     ) {
                                         Text(
@@ -1225,7 +1224,7 @@ private fun ActiveProfileBoardingCard(
                                         )
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
+                                        shape = RoundedCornerShape(2.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                                     ) {
                                         Text(
@@ -1258,9 +1257,9 @@ private fun ActiveProfileBoardingCard(
 
             if (activeProfile != null && activeProfile.protocol.isV2Family) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(3.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.80f else 0.92f),
-                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1292,9 +1291,9 @@ private fun ActiveProfileBoardingCard(
                         FilledTonalButton(
                             onClick = onPickAmir2Proxy,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            shape = RoundedCornerShape(11.dp),
+                            shape = RoundedCornerShape(3.dp),
                             modifier = Modifier
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("home_amir2_proxy_button")
                         ) {
                             Icon(
@@ -1335,7 +1334,7 @@ private fun GeoHopInlineSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(2.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .weight(1f)
@@ -1367,7 +1366,7 @@ private fun GeoHopInlineSection(
                 if (isTestingGeo) strings.geoTesting else strings.geoUnavailable
             }
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(2.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .weight(1f)

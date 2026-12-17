@@ -107,7 +107,7 @@ fun PerAppProxyDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(3.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                 ) {
                     Row(
@@ -192,9 +192,9 @@ fun PerAppProxyDialog(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("per_app_iran_preset_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(3.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AccountBalance,
@@ -224,7 +224,7 @@ fun PerAppProxyDialog(
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         placeholder = { Text(strings.searchAppsHint) },
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(3.dp)
                     )
                     if (loading) {
                         Box(

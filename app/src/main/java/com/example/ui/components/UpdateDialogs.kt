@@ -40,7 +40,7 @@ fun UpdateBannerCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("update_banner_card"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(4.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
         )

@@ -1,14 +1,15 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -17,14 +18,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.model.AppColorTheme
 import com.example.model.ThemePref
+
+/**
+ * Crisp architectural square & rectangular shapes applied globally across Material 3 components
+ * (Buttons, OutlinedTextFields, Dialogs, Cards, FilterChips, Sheets).
+ */
+val PalangShapes = Shapes(
+    extraSmall = RoundedCornerShape(2.dp),
+    small = RoundedCornerShape(3.dp),
+    medium = RoundedCornerShape(4.dp),
+    large = RoundedCornerShape(4.dp),
+    extraLarge = RoundedCornerShape(6.dp)
+)
 
 private fun buildLightColorScheme(colorTheme: AppColorTheme): ColorScheme {
     val p = accentPaletteFor(colorTheme)
@@ -103,14 +111,15 @@ fun PalangTheme(
     MaterialTheme(
         colorScheme = scheme,
         typography = PalangTypography,
+        shapes = PalangShapes,
         content = content
     )
 }
 
 /**
- * Couture Silk Aurora Veil backdrop:
- * clean velvet noir / ivory pearl canvas bathed in a smooth dual-node silk aurora glow
- * and a single ultra-fine horizon halo — zero visual noise so typography shines effortlessly.
+ * PALANG MONOLITH Architectural Blueprint Square Grid Backdrop:
+ * crisp orthogonal square drafting matrix + clean top linear light wash + subtle corner framing ticks.
+ * Zero circular blobs, zero round arcs — pure rectangular Swiss-industrial geometry.
  */
 @Composable
 fun LeopardBackdrop(
@@ -120,81 +129,103 @@ fun LeopardBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val bg = MaterialTheme.colorScheme.background
-    val glowColor = ambientAccent ?: MaterialTheme.colorScheme.secondary
-    val secondaryGlow = MaterialTheme.colorScheme.secondary
-    val spotTint = if (isDark) LeopardSpotDark else LeopardSpotLight
-    val spotAlpha = if (isDark) 0.015f else 0.026f
+    val accent = ambientAccent ?: MaterialTheme.colorScheme.secondary
+    val gridColor = MaterialTheme.colorScheme.outline
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(bg)
     ) {
-        // Ultra-subtle heritage texture watermark
-        Image(
-            painter = painterResource(id = R.drawable.img_leopard_pattern_mask),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alpha = spotAlpha,
-            colorFilter = ColorFilter.tint(spotTint),
-            modifier = Modifier.fillMaxSize()
+        // Linear architectural top light wash (strictly rectangular gradient, no circular blobs)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to accent.copy(alpha = if (isDark) 0.11f else 0.07f),
+                        0.28f to accent.copy(alpha = if (isDark) 0.03f else 0.02f),
+                        0.60f to Color.Transparent,
+                        1.0f to Color.Transparent
+                    )
+                )
         )
 
+        // Precision orthogonal square drafting grid
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
 
-            // Primary upper-center silky aurora bloom
-            val topAuraCenter = Offset(w * 0.50f, h * 0.14f)
-            val topAuraRadius = maxOf(w, h) * 0.68f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.0f to glowColor.copy(alpha = if (isDark) 0.22f else 0.13f),
-                    0.36f to glowColor.copy(alpha = if (isDark) 0.08f else 0.045f),
-                    0.74f to glowColor.copy(alpha = if (isDark) 0.02f else 0.01f),
-                    1.0f to Color.Transparent,
-                    center = topAuraCenter,
-                    radius = topAuraRadius
-                ),
-                radius = topAuraRadius,
-                center = topAuraCenter
-            )
+            val stepPx = 32.dp.toPx()
+            val minorColor = gridColor.copy(alpha = if (isDark) 0.16f else 0.24f)
+            val majorColor = gridColor.copy(alpha = if (isDark) 0.30f else 0.38f)
+            val thinStroke = 0.65.dp.toPx()
+            val majorStroke = 0.9.dp.toPx()
 
-            // Secondary lower-corner warm satin counter-bloom for depth
-            val bottomAuraCenter = Offset(w * 0.88f, h * 0.86f)
-            val bottomAuraRadius = maxOf(w, h) * 0.55f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0.0f to secondaryGlow.copy(alpha = if (isDark) 0.10f else 0.07f),
-                    0.50f to secondaryGlow.copy(alpha = if (isDark) 0.03f else 0.02f),
-                    1.0f to Color.Transparent,
-                    center = bottomAuraCenter,
-                    radius = bottomAuraRadius
-                ),
-                radius = bottomAuraRadius,
-                center = bottomAuraCenter
-            )
+            var col = 0
+            var x = 0f
+            while (x <= w) {
+                val isMajor = col % 4 == 0
+                drawLine(
+                    color = if (isMajor) majorColor else minorColor,
+                    start = Offset(x, 0f),
+                    end = Offset(x, h),
+                    strokeWidth = if (isMajor) majorStroke else thinStroke
+                )
+                x += stepPx
+                col++
+            }
 
-            // Single gossamer luxury horizon arc behind the upper cockpit
-            val arcCenter = Offset(w * 0.50f, h * 0.20f)
-            drawCircle(
-                color = glowColor.copy(alpha = if (isDark) 0.075f else 0.085f),
-                radius = w * 0.62f,
-                center = arcCenter,
-                style = Stroke(width = 0.85.dp.toPx())
-            )
+            var row = 0
+            var y = 0f
+            while (y <= h) {
+                val isMajor = row % 4 == 0
+                drawLine(
+                    color = if (isMajor) majorColor else minorColor,
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
+                    strokeWidth = if (isMajor) majorStroke else thinStroke
+                )
+                y += stepPx
+                row++
+            }
+
+            // Crisp architectural accent crosshair ticks at major grid intersections in upper viewport
+            val tickLen = 3.5.dp.toPx()
+            val tickColor = accent.copy(alpha = if (isDark) 0.30f else 0.24f)
+            val majorStep = stepPx * 4f
+            var gx = majorStep
+            while (gx < w) {
+                var gy = majorStep
+                while (gy < h * 0.42f) {
+                    drawLine(
+                        color = tickColor,
+                        start = Offset(gx - tickLen, gy),
+                        end = Offset(gx + tickLen, gy),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    drawLine(
+                        color = tickColor,
+                        start = Offset(gx, gy - tickLen),
+                        end = Offset(gx, gy + tickLen),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    gy += majorStep
+                }
+                gx += majorStep
+            }
         }
 
-        // Smooth bottom anchor veil so bottom navigation floats effortlessly
+        // Subtle bottom grounding fade for the rectangular bottom bar
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.76f to Color.Transparent,
-                        1.0f to bg.copy(alpha = if (isDark) 0.90f else 0.72f)
+                        0.80f to Color.Transparent,
+                        1.0f to bg.copy(alpha = if (isDark) 0.92f else 0.78f)
                     )
                 )
         )
@@ -204,17 +235,18 @@ fun LeopardBackdrop(
 }
 
 /**
- * Satin metallic top-lit hairline border for sculpted couture panels.
+ * Crisp machined-edge vertical border gradient for square & rectangular Monolith panels.
  */
 fun specularBorderBrush(
     isDark: Boolean,
     outline: Color,
     accent: Color? = null
 ): Brush {
-    val top = accent?.copy(alpha = if (isDark) 0.68f else 0.52f)
-        ?: if (isDark) Color.White.copy(alpha = 0.16f) else outline.copy(alpha = 0.82f)
-    val mid = accent?.copy(alpha = if (isDark) 0.26f else 0.24f)
-        ?: outline.copy(alpha = if (isDark) 0.42f else 0.48f)
-    val bottom = outline.copy(alpha = if (isDark) 0.18f else 0.28f)
+    val top = accent?.copy(alpha = if (isDark) 0.85f else 0.72f)
+        ?: if (isDark) outline.copy(alpha = 0.95f) else outline.copy(alpha = 0.95f)
+    val mid = accent?.copy(alpha = if (isDark) 0.55f else 0.48f)
+        ?: outline.copy(alpha = if (isDark) 0.72f else 0.78f)
+    val bottom = accent?.copy(alpha = if (isDark) 0.38f else 0.34f)
+        ?: outline.copy(alpha = if (isDark) 0.52f else 0.62f)
     return Brush.verticalGradient(listOf(top, mid, bottom))
 }

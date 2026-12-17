@@ -2439,7 +2439,7 @@ class AmirEngineTest {
                             routeLabel = "104.16.132.229"
                         )
                     )
-                    "trojan_web_ghost" -> Result.success(
+                    "nova_port_hop_ghost" -> Result.success(
                         com.example.model.TunnelSpeedTestResult(
                             pingMs = 110L,
                             downloadKbps = 1800L,
@@ -2447,7 +2447,7 @@ class AmirEngineTest {
                             routeLabel = "172.67.70.244"
                         )
                     )
-                    "zapret_sni_ghost" -> Result.success(
+                    "nova_hybrid_desync" -> Result.success(
                         com.example.model.TunnelSpeedTestResult(
                             pingMs = 150L,
                             downloadKbps = 1900L,
@@ -2493,7 +2493,7 @@ class AmirEngineTest {
         val cached = com.example.vpn.AntiDpiAutoDetector.getCachedWinner(profile.id)
         assertEquals("trojan_sni_mss", cached?.id)
 
-        // Scenario B: Legacy ping-only probe fallback still prefers native fast path within 45ms
+        // Scenario B: Legacy ping-only probe fallback picks nova_hybrid_desync when higher-priority modes fail
         com.example.vpn.AntiDpiAutoDetector.invalidateWinner(profile.id)
         assertEquals(null, com.example.vpn.AntiDpiAutoDetector.getCachedWinner(profile.id))
 
@@ -2501,17 +2501,18 @@ class AmirEngineTest {
             profile = profile,
             customProbeFn = { spec ->
                 when (spec.id) {
-                    "direct_native", "trojan_web_ghost", "ghost_hydra_native" ->
+                    "direct_native", "nova_port_hop_ghost", "nova_h2_xstream" ->
                         Result.failure(java.io.IOException("Connection reset by peer"))
-                    "zapret_sni_ghost" -> Result.success(com.example.model.PingResult(142L, true, "104.16.132.229"))
+                    "nova_hybrid_desync" -> Result.success(com.example.model.PingResult(142L, true, "104.16.132.229"))
                     "tcp_desync_frag" -> Result.success(com.example.model.PingResult(215L, true, "104.16.132.229"))
                     else -> Result.failure(java.io.IOException("Timeout"))
                 }
             }
         )
         assertTrue("Fallback winner must be found when native modes fail", winnerB != null)
-        assertEquals("zapret_sni_ghost", winnerB!!.id)
+        assertEquals("nova_hybrid_desync", winnerB!!.id)
         assertTrue(winnerB.webCamouflage.effectiveZapretByte1Split)
+        assertTrue(winnerB.webCamouflage.effectiveHybridTcpDesync)
         assertTrue(winnerB.webCamouflage.effectiveForceSniSplit)
         assertFalse(winnerB.tlsFragment.enabled)
 
@@ -3086,6 +3087,342 @@ class AmirEngineTest {
         assertEquals("Slow IP (180ms) must be second", "104.17.2.2", ordered[1])
         assertEquals("Penalized failed IP must move to the back", "104.16.1.1", ordered[2])
         com.example.vpn.DirectAmirDialer.resetBaselineRttForTest()
+    }
+
+    @Test
+    fun `novaHttp2Stream completes full-duplex HTTP2 X-STREAM handshake padded DATA echo and detects 404 fallback`() {
+        val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val sawPaddedClientData = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sawClientPreface = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun buildH2ResponseHeaders(statusByte: Int, includeXStream: Boolean): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            out.write(statusByte) // 0x88 = :status 200, 0x8D = :status 404
+            if (includeXStream) {
+                val name = "x-palang-stream".toByteArray(Charsets.US_ASCII)
+                val value = "1".toByteArray(Charsets.US_ASCII)
+                out.write(0x00)
+                out.write(name.size)
+                out.write(name)
+                out.write(value.size)
+                out.write(value)
+            }
+            return out.toByteArray()
+        }
+
+        fun sendH2Frame(out: java.io.OutputStream, type: Int, flags: Int, streamId: Int, payload: ByteArray) {
+            val hdr = ByteArray(9)
+            com.example.vpn.NovaHttp2Stream.writeFrameHeader(hdr, 0, payload.size, type, flags, streamId)
+            out.write(hdr)
+            if (payload.isNotEmpty()) out.write(payload)
+            out.flush()
+        }
+
+        // Part A: Full-duplex HTTP/2 X-STREAM echo with RFC 7540 PADDED DATA frames
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val srvThread = Thread {
+                try {
+                    srv.accept().use { sock ->
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+
+                        val preface = ByteArray(24)
+                        java.io.DataInputStream(inp).readFully(preface)
+                        sawClientPreface.set(String(preface, Charsets.US_ASCII) == "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+
+                        // Read client SETTINGS, WINDOW_UPDATE, and Stream-1 POST HEADERS
+                        var gotHeaders = false
+                        while (!gotHeaders) {
+                            val f = com.example.vpn.NovaHttp2Stream.readRawFrame(inp) ?: error("EOF before HEADERS")
+                            if (f.type == com.example.vpn.NovaHttp2Stream.TYPE_HEADERS && f.streamId == 1) {
+                                gotHeaders = true
+                            }
+                        }
+
+                        // Reply server SETTINGS + Stream-1 200 OK + x-palang-stream: 1 (no END_STREAM)
+                        sendH2Frame(out, com.example.vpn.NovaHttp2Stream.TYPE_SETTINGS, 0, 0, ByteArray(0))
+                        val respHdrs = buildH2ResponseHeaders(0x88, includeXStream = true)
+                        sendH2Frame(
+                            out,
+                            com.example.vpn.NovaHttp2Stream.TYPE_HEADERS,
+                            com.example.vpn.NovaHttp2Stream.FLAG_END_HEADERS,
+                            1,
+                            respHdrs
+                        )
+
+                        // Read client's padded DATA frame carrying 4-byte length + payload
+                        var clientPayload: ByteArray? = null
+                        while (clientPayload == null) {
+                            val f = com.example.vpn.NovaHttp2Stream.readRawFrame(inp) ?: error("EOF before DATA")
+                            if (f.type == com.example.vpn.NovaHttp2Stream.TYPE_DATA && f.streamId == 1) {
+                                if ((f.flags and com.example.vpn.NovaHttp2Stream.FLAG_PADDED) != 0) {
+                                    sawPaddedClientData.set(true)
+                                    val padLen = f.payload[0].toInt() and 0xFF
+                                    clientPayload = f.payload.copyOfRange(1, f.payload.size - padLen)
+                                } else {
+                                    clientPayload = f.payload
+                                }
+                            }
+                        }
+                        val len = ((clientPayload[0].toInt() and 0xFF) shl 24) or
+                            ((clientPayload[1].toInt() and 0xFF) shl 16) or
+                            ((clientPayload[2].toInt() and 0xFF) shl 8) or
+                            (clientPayload[3].toInt() and 0xFF)
+                        val body = clientPayload.copyOfRange(4, 4 + len)
+
+                        // Echo back "H2:" + body inside a length-prefixed HTTP/2 DATA frame
+                        val reply = ("H2:" + String(body, Charsets.US_ASCII)).toByteArray(Charsets.US_ASCII)
+                        val framed = ByteArray(4 + reply.size)
+                        framed[0] = ((reply.size ushr 24) and 0xFF).toByte()
+                        framed[1] = ((reply.size ushr 16) and 0xFF).toByte()
+                        framed[2] = ((reply.size ushr 8) and 0xFF).toByte()
+                        framed[3] = (reply.size and 0xFF).toByte()
+                        System.arraycopy(reply, 0, framed, 4, reply.size)
+                        sendH2Frame(out, com.example.vpn.NovaHttp2Stream.TYPE_DATA, 0, 1, framed)
+                    }
+                } catch (t: Throwable) {
+                    serverErr.set(t)
+                }
+            }.apply { start() }
+
+            java.net.Socket("127.0.0.1", srv.localPort).use { client ->
+                client.soTimeout = 5_000
+                val h2 = com.example.vpn.NovaHttp2Stream.openStream(
+                    socket = client,
+                    input = java.io.BufferedInputStream(client.getInputStream()),
+                    rawOutput = client.getOutputStream(),
+                    hostHeader = "worker.example.workers.dev",
+                    isTls = false,
+                    persona = com.example.vpn.WebCamouflageEngine.pickPersona(),
+                    ghostPadding = true
+                )
+                val msg = "NOVA-XSTREAM-TEST".toByteArray(Charsets.US_ASCII)
+                h2.writeFramedMessage(msg)
+                val echoed = h2.readFramedMessage()
+                assertNotNull(echoed)
+                assertEquals("H2:NOVA-XSTREAM-TEST", String(echoed!!, Charsets.US_ASCII))
+            }
+            srvThread.join(5_000)
+            assertEquals("NOVA HTTP/2 server error", null, serverErr.get())
+            assertTrue("Client must send RFC 7540 HTTP/2 Preface", sawClientPreface.get())
+            assertTrue("Client must pad initial DATA frames with FLAG_PADDED", sawPaddedClientData.get())
+        }
+
+        // Part B: Legacy Worker replying HTTP/2 404 triggers NovaHttp2UnsupportedException for instant fallback
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val srvThread = Thread {
+                runCatching {
+                    srv.accept().use { sock ->
+                        sock.soTimeout = 3_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val preface = ByteArray(24)
+                        java.io.DataInputStream(inp).readFully(preface)
+                        while (true) {
+                            val f = com.example.vpn.NovaHttp2Stream.readRawFrame(inp) ?: break
+                            if (f.type == com.example.vpn.NovaHttp2Stream.TYPE_HEADERS && f.streamId == 1) {
+                                val resp404 = buildH2ResponseHeaders(0x8D, includeXStream = false)
+                                sendH2Frame(
+                                    out,
+                                    com.example.vpn.NovaHttp2Stream.TYPE_HEADERS,
+                                    com.example.vpn.NovaHttp2Stream.FLAG_END_HEADERS or com.example.vpn.NovaHttp2Stream.FLAG_END_STREAM,
+                                    1,
+                                    resp404
+                                )
+                                break
+                            }
+                        }
+                    }
+                }
+            }.apply { start() }
+
+            var unsupportedCaught = false
+            java.net.Socket("127.0.0.1", srv.localPort).use { client ->
+                client.soTimeout = 3_000
+                try {
+                    com.example.vpn.NovaHttp2Stream.openStream(
+                        socket = client,
+                        input = java.io.BufferedInputStream(client.getInputStream()),
+                        rawOutput = client.getOutputStream(),
+                        hostHeader = "legacy.example.workers.dev",
+                        isTls = false,
+                        persona = com.example.vpn.WebCamouflageEngine.pickPersona(),
+                        ghostPadding = true
+                    )
+                } catch (_: com.example.vpn.NovaHttp2UnsupportedException) {
+                    unsupportedCaught = true
+                }
+            }
+            srvThread.join(3_000)
+            assertTrue("404 response must raise NovaHttp2UnsupportedException", unsupportedCaught)
+        }
+    }
+
+    @Test
+    fun `cfMultiPortHopping rotates non-443 ports preserves 443 safety net and quarantines blocked ports`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+
+        // 1. Hydra slots spread across distinct Cloudflare HTTPS ports
+        val slotPorts = (0 until 6).map { slot ->
+            com.example.vpn.AntiDpiFlowGuard.pickHopPortForSlot(
+                slotIndex = slot,
+                defaultPort = 443,
+                multiPortEnabled = true,
+                isTls = true,
+                viaCleanIp = true
+            )
+        }
+        assertEquals(6, slotPorts.toSet().size)
+        assertTrue(slotPorts.contains(443))
+        assertTrue(slotPorts.contains(8443))
+        assertTrue(slotPorts.contains(2053))
+
+        // 2. Race port selection ALWAYS includes 443 safety net + non-443 stealth ports
+        val racePorts = com.example.vpn.AntiDpiFlowGuard.pickHopPortsForRace(
+            defaultPort = 443,
+            count = 3,
+            multiPortEnabled = true,
+            isTls = true,
+            viaCleanIp = true
+        )
+        assertTrue("Race ports must always contain 443 safety net: $racePorts", racePorts.contains(443))
+        assertTrue("Race ports must include at least one non-443 stealth port: $racePorts", racePorts.any { it != 443 })
+
+        // 3. Repeated failures on a non-443 port quarantine it, while port 443 is NEVER quarantined
+        com.example.vpn.AntiDpiFlowGuard.recordPortFailure(8443)
+        com.example.vpn.AntiDpiFlowGuard.recordPortFailure(8443)
+        assertTrue("Non-443 port 8443 should be quarantined after 2 failures", com.example.vpn.AntiDpiFlowGuard.isPortQuarantined(8443))
+
+        com.example.vpn.AntiDpiFlowGuard.recordPortFailure(443)
+        com.example.vpn.AntiDpiFlowGuard.recordPortFailure(443)
+        com.example.vpn.AntiDpiFlowGuard.recordPortFailure(443)
+        assertFalse("Port 443 safety net must never be quarantined", com.example.vpn.AntiDpiFlowGuard.isPortQuarantined(443))
+
+        // 4. Disabled Multi-Port Hop always returns defaultPort unchanged
+        assertEquals(
+            443,
+            com.example.vpn.AntiDpiFlowGuard.pickHopPortForSlot(
+                slotIndex = 1,
+                defaultPort = 443,
+                multiPortEnabled = false,
+                isTls = true,
+                viaCleanIp = true
+            )
+        )
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+    }
+
+    @Test
+    fun `hybridRecordPlusTcpDesync splits SNI TLS record across multiple TCP writes while preserving exact handshake bytes`() {
+        val host = "nova-worker.example.workers.dev"
+        val hostBytes = host.toByteArray(Charsets.US_ASCII)
+        val sniEntryLen = 1 + 2 + hostBytes.size
+        val sniExtDataLen = 2 + sniEntryLen
+        val extsTotalLen = 4 + sniExtDataLen
+        val chOut = java.io.ByteArrayOutputStream()
+        chOut.write(0x01)
+        chOut.write(byteArrayOf(0x00, 0x00, 0x00))
+        chOut.write(byteArrayOf(0x03, 0x03))
+        chOut.write(ByteArray(32) { (it * 3).toByte() })
+        chOut.write(0x00)
+        chOut.write(byteArrayOf(0x00, 0x04, 0x13, 0x01, 0x13, 0x02))
+        chOut.write(byteArrayOf(0x01, 0x00))
+        chOut.write((extsTotalLen ushr 8) and 0xFF)
+        chOut.write(extsTotalLen and 0xFF)
+        chOut.write(byteArrayOf(0x00, 0x00))
+        chOut.write((sniExtDataLen ushr 8) and 0xFF)
+        chOut.write(sniExtDataLen and 0xFF)
+        chOut.write((sniEntryLen ushr 8) and 0xFF)
+        chOut.write(sniEntryLen and 0xFF)
+        chOut.write(0x00)
+        chOut.write((hostBytes.size ushr 8) and 0xFF)
+        chOut.write(hostBytes.size and 0xFF)
+        chOut.write(hostBytes)
+        val body = chOut.toByteArray()
+
+        val tlsRecord = ByteArray(5 + body.size)
+        tlsRecord[0] = 0x16
+        tlsRecord[1] = 0x03
+        tlsRecord[2] = 0x01
+        tlsRecord[3] = ((body.size ushr 8) and 0xFF).toByte()
+        tlsRecord[4] = (body.size and 0xFF).toByte()
+        System.arraycopy(body, 0, tlsRecord, 5, body.size)
+
+        val wireBytes = java.io.ByteArrayOutputStream()
+        val writeSizes = mutableListOf<Int>()
+        val recorder = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                writeSizes.add(1)
+                wireBytes.write(b)
+            }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                writeSizes.add(len)
+                wireBytes.write(b, off, len)
+            }
+        }
+
+        val hybridOut = com.example.vpn.TlsFragmentOutputStream(
+            delegate = recorder,
+            config = com.example.model.TlsFragmentConfig(enabled = false),
+            surgicalSniSplit = true,
+            surgicalRecordCount = 5,
+            hybridTcpDesync = true
+        )
+        hybridOut.write(tlsRecord)
+
+        // Parse reassembled wire stream back into TLS records and reconstruct handshake payload
+        val raw = wireBytes.toByteArray()
+        val reassembledBody = java.io.ByteArrayOutputStream()
+        var pos = 0
+        var recordCount = 0
+        while (pos < raw.size) {
+            assertEquals("TLS content type must be Handshake (0x16)", 0x16, raw[pos].toInt() and 0xFF)
+            val recLen = ((raw[pos + 3].toInt() and 0xFF) shl 8) or (raw[pos + 4].toInt() and 0xFF)
+            reassembledBody.write(raw, pos + 5, recLen)
+            pos += 5 + recLen
+            recordCount++
+        }
+        assertEquals("Reassembled TLS handshake payload must match original byte-for-byte", body.size, reassembledBody.size())
+        assertArrayEquals(body, reassembledBody.toByteArray())
+        assertTrue("Hybrid Double-Desync must emit more TCP writes (${writeSizes.size}) than TLS records ($recordCount)", writeSizes.size > recordCount)
+        assertTrue("Every TCP write must be > 5 bytes (no 5-byte header-only anomaly): $writeSizes", writeSizes.all { it > 5 })
+    }
+
+    @Test
+    fun `cloudflareDeployer injects NOVA X-STREAM HTTP2 bridge cleanly and idempotently`() {
+        val sampleWorker = """
+            const UUID = "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd";
+            export default {
+                async fetch(request, env, ctx) {
+                    return new Response("hello");
+                }
+            };
+        """.trimIndent()
+
+        val patchedInput = com.example.vpn.PatchedWorkerScript(code = sampleWorker, envBindings = emptyMap())
+        val bridged = com.example.vpn.CloudflareDeployer.injectNovaXStreamBridge(patchedInput)
+        assertTrue("Bridge must rename original export default", bridged.code.contains("const __palangOrigWorker = {"))
+        assertTrue("Bridge must intercept x-palang-stream POST stream", bridged.code.contains("x-palang-stream") && bridged.code.contains("__palangNovaBridge"))
+        assertTrue("Bridge must expose new export default wrapper", bridged.code.contains("export default {\n  fetch(request, env, ctx)"))
+
+        // Idempotent when called twice
+        val bridgedTwice = com.example.vpn.CloudflareDeployer.injectNovaXStreamBridge(bridged)
+        assertEquals("injectNovaXStreamBridge must be idempotent", bridged.code, bridgedTwice.code)
+
+        // WebCamouflageConfig summary badge reflects NOVA & Port-Hop features
+        val warfare = com.example.model.WebCamouflageConfig(
+            enabled = true,
+            level = com.example.model.WebCamouflageLevel.WARFARE,
+            novaHttp2Stream = true
+        )
+        assertTrue(warfare.effectiveCfMultiPortHop)
+        assertTrue(warfare.effectiveNovaHttp2Stream)
+        assertTrue(warfare.effectiveHybridTcpDesync)
+        assertTrue(warfare.summaryBadgeText().contains("NOVA"))
+        assertTrue(warfare.summaryBadgeText().contains("H2-XStream"))
+        assertTrue(warfare.summaryBadgeText().contains("Port-Hop"))
+        assertTrue(warfare.summaryBadgeText().contains("Hybrid-Desync"))
     }
 
 }
