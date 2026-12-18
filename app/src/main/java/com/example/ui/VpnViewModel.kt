@@ -1345,10 +1345,14 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectSignupPreset(preset: DeployPreset) {
         _signupState.update { current ->
-            val nextUrl = CloudflareDeployer.PRESET_URLS[preset] ?: current.workerUrl
+            val nextUrl = if (preset.usesBundledWorkerScript) {
+                ""
+            } else {
+                CloudflareDeployer.PRESET_URLS[preset] ?: current.workerUrl
+            }
             val curAuth = current.authValue.trim()
             val nextAuth = when (preset) {
-                DeployPreset.AMIR2, DeployPreset.AMIR2_1, DeployPreset.AMIR4 -> {
+                DeployPreset.AMIR2, DeployPreset.AMIR2_1, DeployPreset.AMIR4, DeployPreset.RFTP_V1 -> {
                     if (curAuth.isEmpty() || curAuth.contains('-')) CloudflareDeployer.DEFAULT_AMIR2_SECRET else curAuth
                 }
                 DeployPreset.AMIR1, DeployPreset.CUSTOM -> {

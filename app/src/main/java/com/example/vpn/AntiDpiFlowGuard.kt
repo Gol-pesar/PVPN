@@ -98,6 +98,22 @@ object AntiDpiFlowGuard {
     }
 
     /**
+     * Clears transient /24 subnet & port quarantines on fresh user connect or network switch,
+     * while preserving learned fast RTT baselines and per-host capability caches.
+     */
+    fun clearTransientQuarantines() {
+        for (h in healthBySubnet.values) {
+            h.quarantineUntilMs = 0L
+            h.quarantineLevel = 0
+            h.consecutiveFailures = 0
+            h.prematureDrops = 0
+        }
+        portQuarantineUntil.clear()
+        portFailCount.clear()
+        ipv6StatusCache = null
+    }
+
+    /**
      * Normalizes an IPv4 address to its /24 prefix (`a.b.c`) or IPv6 to its first 3 hextets (`/48`).
      */
     fun subnetKey(ip: String): String {

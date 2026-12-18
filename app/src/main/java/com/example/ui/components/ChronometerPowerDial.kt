@@ -57,10 +57,9 @@ import com.example.ui.theme.MonoFont
 import com.example.ui.theme.specularBorderBrush
 
 /**
- * PALANG MONOLITH Square Command Core:
- * Bold architectural square power slab framed by 4 precision L-brackets,
- * straight-edge millimeter ticks, an animated square perimeter energy track,
- * and a full-width bottom status LED bar — zero circles, pure square geometry.
+ * PALANG EXECUTIVE MONOLITH Square Power Control:
+ * Clean, understated machined square slab framed by hairline L-brackets and a restrained
+ * perimeter indicator — authoritative, calm, and completely free of visual clutter.
  */
 @Composable
 fun ChronometerPowerDial(
@@ -80,16 +79,16 @@ fun ChronometerPowerDial(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "square_perimeter_trace"
     )
     val breathAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.20f,
-        targetValue = 0.45f,
+        initialValue = 0.25f,
+        targetValue = 0.55f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "square_breath"
@@ -109,34 +108,19 @@ fun ChronometerPowerDial(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(208.dp)
+        modifier = modifier.size(182.dp)
     ) {
-        // Outer Precision Square Reticle + 4 L-Brackets + Straight Perimeter Energy Track
+        // Minimal precision square frame + 4 corner L-brackets
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val pad = 6.dp.toPx()
-            val bracketLen = 20.dp.toPx()
-            val bracketStroke = 2.4.dp.toPx()
+            val pad = 4.dp.toPx()
+            val bracketLen = 14.dp.toPx()
+            val bracketStroke = 1.6.dp.toPx()
 
-            // Subtle square ambient glow plate behind the slab
-            val plateInset = 18.dp.toPx()
-            val plateAlpha = when {
-                isConnected -> breathAlpha * 0.42f
-                isConnecting -> 0.16f
-                isError -> 0.14f
-                else -> if (isDark) 0.06f else 0.04f
-            }
-            drawRect(
-                color = accentColor.copy(alpha = plateAlpha),
-                topLeft = Offset(plateInset, plateInset),
-                size = Size(w - plateInset * 2f, h - plateInset * 2f)
-            )
-
-            // 4 Precision Corner L-Brackets (┌ ┐ └ ┘)
             val bracketColor = when {
-                isConnected || isConnecting || isError -> accentColor
-                else -> outlineColor.copy(alpha = if (isDark) 0.85f else 0.90f)
+                isConnected || isConnecting || isError -> accentColor.copy(alpha = 0.85f)
+                else -> outlineColor.copy(alpha = if (isDark) 0.72f else 0.85f)
             }
             drawCornerBrackets(
                 left = pad,
@@ -148,81 +132,59 @@ fun ChronometerPowerDial(
                 strokeWidth = bracketStroke
             )
 
-            // Subtle millimeter ticks centered along each of the 4 straight outer edges
-            val tickColor = if (isConnected) {
-                accentColor.copy(alpha = 0.55f)
-            } else {
-                outlineColor.copy(alpha = if (isDark) 0.48f else 0.56f)
-            }
-            val tickStep = 10.dp.toPx()
-            val tickLen = 4.dp.toPx()
-            for (k in -2..2) {
-                val tx = w / 2f + k * tickStep
-                val ty = h / 2f + k * tickStep
-                val len = if (k == 0) tickLen * 1.45f else tickLen
-                // Top & Bottom ticks
-                drawLine(tickColor, Offset(tx, pad), Offset(tx, pad + len), strokeWidth = 1.1.dp.toPx())
-                drawLine(tickColor, Offset(tx, h - pad), Offset(tx, h - pad - len), strokeWidth = 1.1.dp.toPx())
-                // Left & Right ticks
-                drawLine(tickColor, Offset(pad, ty), Offset(pad + len, ty), strokeWidth = 1.1.dp.toPx())
-                drawLine(tickColor, Offset(w - pad, ty), Offset(w - pad - len, ty), strokeWidth = 1.1.dp.toPx())
-            }
-
-            // Inner Square Energy Track
-            val trackInset = 16.dp.toPx()
+            val trackInset = 13.dp.toPx()
             val trackRectSize = Size(w - trackInset * 2f, h - trackInset * 2f)
             drawRect(
-                color = outlineColor.copy(alpha = if (isDark) 0.42f else 0.52f),
+                color = outlineColor.copy(alpha = if (isDark) 0.35f else 0.45f),
                 topLeft = Offset(trackInset, trackInset),
                 size = trackRectSize,
-                style = Stroke(width = 1.5.dp.toPx())
+                style = Stroke(width = 1.dp.toPx())
             )
 
             if (isConnected) {
                 drawRect(
-                    color = accentColor.copy(alpha = 0.45f + breathAlpha * 0.55f),
+                    color = accentColor.copy(alpha = 0.45f + breathAlpha * 0.45f),
                     topLeft = Offset(trackInset, trackInset),
                     size = trackRectSize,
-                    style = Stroke(width = 2.8.dp.toPx())
+                    style = Stroke(width = 2.dp.toPx())
                 )
             } else if (isConnecting) {
-                // Animated straight-edge square perimeter beam tracing all 4 edges clockwise
                 drawSquarePerimeterSegment(
                     left = trackInset,
                     top = trackInset,
                     right = w - trackInset,
                     bottom = h - trackInset,
                     startFraction = perimeterProgress,
-                    lengthFraction = 0.30f,
+                    lengthFraction = 0.28f,
                     color = accentColor,
-                    strokeWidth = 3.dp.toPx()
+                    strokeWidth = 2.4.dp.toPx()
                 )
             } else if (isError) {
                 drawRect(
-                    color = accentColor.copy(alpha = 0.72f),
+                    color = accentColor.copy(alpha = 0.70f),
                     topLeft = Offset(trackInset, trackInset),
                     size = trackRectSize,
-                    style = Stroke(width = 2.2.dp.toPx())
+                    style = Stroke(width = 1.8.dp.toPx())
                 )
             }
         }
 
-        // Inner Square Command Slab Button (152.dp × 152.dp, crisp 4.dp corners)
+        // Inner Square Monolith Button (142.dp × 142.dp)
         val slabShape = RoundedCornerShape(4.dp)
         val slabBorder = specularBorderBrush(
             isDark = isDark,
             outline = outlineColor,
-            accent = if (isConnected || isConnecting || isError) accentColor else MaterialTheme.colorScheme.secondary
+            accent = if (isConnected || isConnecting || isError) accentColor else null
         )
         val interactionSource = remember { MutableInteractionSource() }
 
         Surface(
             shape = slabShape,
             color = Color.Transparent,
-            border = BorderStroke(if (isConnected) 1.8.dp else 1.3.dp, slabBorder),
-            shadowElevation = if (isDark) 8.dp else 4.dp,
+            border = BorderStroke(if (isConnected) 1.5.dp else 1.dp, slabBorder),
+            shadowElevation = if (isDark) 4.dp else 2.dp,
             modifier = Modifier
-                .size(152.dp)
+                .size(142.dp)
                 .clip(slabShape)
                 .clickable(
                     interactionSource = interactionSource,
@@ -237,7 +199,7 @@ fun ChronometerPowerDial(
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)))
             ) {
-                // Top linear highlight wash inside the square slab
+                // Whisper-subtle tonal sheen
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -245,26 +207,14 @@ fun ChronometerPowerDial(
                             Brush.verticalGradient(
                                 0.0f to accentColor.copy(
                                     alpha = when {
-                                        isConnected -> if (isDark) 0.22f else 0.14f
-                                        isConnecting -> if (isDark) 0.15f else 0.10f
-                                        else -> if (isDark) 0.08f else 0.05f
+                                        isConnected -> if (isDark) 0.14f else 0.09f
+                                        isConnecting -> if (isDark) 0.10f else 0.07f
+                                        else -> if (isDark) 0.04f else 0.02f
                                     }
                                 ),
-                                0.65f to Color.Transparent,
+                                0.60f to Color.Transparent,
                                 1.0f to Color.Transparent
                             )
-                        )
-                )
-
-                // Crisp top-edge architectural bar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .align(Alignment.TopCenter)
-                        .background(
-                            if (isConnected || isConnecting || isError) accentColor
-                            else outlineColor.copy(alpha = 0.65f)
                         )
                 )
 
@@ -279,17 +229,17 @@ fun ChronometerPowerDial(
                     Icon(
                         imageVector = if (isConnected) Icons.Filled.Shield else Icons.Filled.PowerSettingsNew,
                         contentDescription = if (isConnected) strings.disconnectAction else strings.connectAction,
-                        tint = accentColor,
-                        modifier = Modifier.size(38.dp)
+                        tint = if (isConnected || isConnecting || isError) accentColor else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(34.dp)
                     )
                     Spacer(Modifier.height(10.dp))
                     if (isConnecting) {
                         LinearProgressIndicator(
                             color = accentColor,
-                            trackColor = accentColor.copy(alpha = 0.22f),
+                            trackColor = accentColor.copy(alpha = 0.20f),
                             modifier = Modifier
-                                .width(64.dp)
-                                .height(4.dp)
+                                .width(56.dp)
+                                .height(3.dp)
                                 .clip(RoundedCornerShape(1.dp))
                         )
                         Spacer(Modifier.height(7.dp))
@@ -301,26 +251,26 @@ fun ChronometerPowerDial(
                             else -> strings.connectAction
                         },
                         style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            letterSpacing = 0.3.sp
+                            letterSpacing = 0.2.sp
                         ),
                         color = if (isConnected || isConnecting) accentColor else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
                         text = when {
-                            isConnected -> "ACTIVE"
-                            isConnecting -> "SYNC"
+                            isConnected -> "PROTECTED"
+                            isConnecting -> "CONNECTING"
                             isError -> "RETRY"
                             else -> "STANDBY"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = MonoFont,
                             fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.6.sp
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 1.4.sp
                         ),
                         color = if (isConnected || isConnecting || isError) {
                             accentColor.copy(alpha = 0.85f)
@@ -330,15 +280,15 @@ fun ChronometerPowerDial(
                     )
                 }
 
-                // Bottom full-width solid rectangular LED bar
+                // Bottom hairline status accent bar
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .height(3.dp)
                         .align(Alignment.BottomCenter)
                         .background(
                             if (isConnected || isConnecting || isError) accentColor
-                            else MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f)
+                            else outlineColor.copy(alpha = 0.55f)
                         )
                 )
             }
@@ -355,24 +305,16 @@ private fun DrawScope.drawCornerBrackets(
     color: Color,
     strokeWidth: Float
 ) {
-    // Top-Left ┌
     drawLine(color, Offset(left, top), Offset(left + length, top), strokeWidth, StrokeCap.Square)
     drawLine(color, Offset(left, top), Offset(left, top + length), strokeWidth, StrokeCap.Square)
-    // Top-Right ┐
     drawLine(color, Offset(right, top), Offset(right - length, top), strokeWidth, StrokeCap.Square)
     drawLine(color, Offset(right, top), Offset(right, top + length), strokeWidth, StrokeCap.Square)
-    // Bottom-Left └
     drawLine(color, Offset(left, bottom), Offset(left + length, bottom), strokeWidth, StrokeCap.Square)
     drawLine(color, Offset(left, bottom), Offset(left, bottom - length), strokeWidth, StrokeCap.Square)
-    // Bottom-Right ┘
     drawLine(color, Offset(right, bottom), Offset(right - length, bottom), strokeWidth, StrokeCap.Square)
     drawLine(color, Offset(right, bottom), Offset(right, bottom - length), strokeWidth, StrokeCap.Square)
 }
 
-/**
- * Draws a crisp straight-edged beam along the 4 edges of a square perimeter clockwise,
- * wrapping cleanly around corners without allocations.
- */
 private fun DrawScope.drawSquarePerimeterSegment(
     left: Float,
     top: Float,

@@ -333,7 +333,7 @@ object TunnelDiagnostics {
         } else {
             "Direct (${profile.workerHost.trim()})"
         }
-        return if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
+        return if (profile.protocol.supportsProxyIp && profile.proxyIp.isNotBlank()) {
             "$base • Proxy ${profile.proxyIp.trim()}"
         } else {
             base

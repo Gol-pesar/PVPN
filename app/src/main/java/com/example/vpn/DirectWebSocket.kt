@@ -59,7 +59,8 @@ class DirectAmirSession(
     private val webCamouflage: WebCamouflageConfig = WebCamouflageConfig(),
     private val dialIp: String? = null,
     private val onSubnetStall: ((String) -> Unit)? = null,
-    private val h2Stream: NovaHttp2Stream? = null
+    private val h2Stream: NovaHttp2Stream? = null,
+    private val rftpStream: RftpMuxStream? = null
 ) {
     private val closed = AtomicBoolean(false)
     private val countedAsTunnel = AtomicBoolean(false)
@@ -86,13 +87,21 @@ class DirectAmirSession(
     }
 
     val isOpen: Boolean
-        get() = !closed.get() && !socket.isClosed
+        get() = !closed.get() && (rftpStream?.isOpen ?: !socket.isClosed)
 
-    fun hasBufferedInput(): Boolean = runCatching { input.available() > 0 }.getOrDefault(false)
+    fun hasBufferedInput(): Boolean =
+        rftpStream?.hasBufferedInput() ?: runCatching { input.available() > 0 }.getOrDefault(false)
 
     fun setReadTimeout(timeoutMs: Int) {
-        runCatching { socket.soTimeout = timeoutMs }
+        val rftp = rftpStream
+        if (rftp != null) {
+            rftp.setReadTimeout(timeoutMs)
+        } else {
+            runCatching { socket.soTimeout = timeoutMs }
+        }
     }
+
+    internal fun pingRftpCarrier(timeoutMs: Long = 3_000L): Long? = rftpStream?.pingCarrier(timeoutMs)
 
     private fun reportUnexpectedDrop() {
         if (dropReported.compareAndSet(false, true)) {
@@ -107,6 +116,18 @@ class DirectAmirSession(
 
     fun sendPlaintext(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): Boolean {
         if (closed.get() || length <= 0) return false
+        val rftp = rftpStream
+        if (rftp != null) {
+            val ok = rftp.sendPlaintext(data, offset, length)
+            if (ok) {
+                sessionTxBytes += length
+                txSinceLastRx += length
+            } else {
+                reportUnexpectedDrop()
+                close()
+            }
+            return ok
+        }
         val h2 = h2Stream
         if (h2 != null) {
             return try {
@@ -239,7 +260,12 @@ class DirectAmirSession(
     }
 
     fun readPlaintext(): ByteArray? = try {
-        val data = readBinaryMessage(decryptWithKey = key)
+        val rftp = rftpStream
+        val data = if (rftp != null) {
+            rftp.readPlaintext()
+        } else {
+            readBinaryMessage(decryptWithKey = key)
+        }
         if (data == null && !closed.get()) {
             reportUnexpectedDrop()
         } else if (data != null) {
@@ -491,7 +517,9 @@ class DirectAmirSession(
                     adaptiveGuard = true
                 )
             }
-            if (h2Stream != null) {
+            if (rftpStream != null) {
+                rftpStream.close()
+            } else if (h2Stream != null) {
                 h2Stream.sendRstAndClose()
             } else {
                 runCatching { socket.close() }
@@ -555,6 +583,14 @@ class DirectAmirDialer(
 
         internal fun resetBaselineRttForTest() {
             baselineIpRttMs.clear()
+        }
+
+        internal fun clearTransientPenalties() {
+            for (entry in baselineIpRttMs.entries) {
+                if (entry.value >= 1_500L) {
+                    baselineIpRttMs.remove(entry.key)
+                }
+            }
         }
 
         internal fun orderBaselineIps(ips: List<String>): List<String> {
@@ -686,6 +722,9 @@ class DirectAmirDialer(
 
     @Volatile
     private var wsPool: LinkedBlockingQueue<PreWarmedWs>? = null
+    private val rftpCarriers = CopyOnWriteArrayList<RftpMuxCarrier>()
+    private val rftpCarrierCursor = AtomicInteger(0)
+    private val rftpDialLock = Any()
     private val poolRunning = AtomicBoolean(false)
     private val poolThreads = CopyOnWriteArrayList<Thread>()
     @Volatile
@@ -704,9 +743,6 @@ class DirectAmirDialer(
         }
     ) {
         stopPool()
-        val count = poolSize.coerceAtLeast(1)
-        val queue = LinkedBlockingQueue<PreWarmedWs>(count)
-        wsPool = queue
         poolProfileKey = profilePoolKey(profile)
         poolRunning.set(true)
 
@@ -720,6 +756,46 @@ class DirectAmirDialer(
                 socketProtector = socketProtector
             ).also { it.start() }
         }
+
+        // RFTPv1 multiplexes dozens of streams over 1-2 live binary WebSocket carriers:
+        // pre-warming persistent carriers gives 0ms TCP + 0ms TLS + 0ms WS upgrade on every flow!
+        if (profile.protocol.isRftpV1) {
+            val carrierTarget = if (webCamouflage.effectiveHydraStriping) 2 else 1
+            for (idx in 0 until carrierTarget) {
+                val hydraSlot = if (webCamouflage.effectiveHydraStriping) idx else null
+                val t = Thread({
+                    if (idx > 0) {
+                        try {
+                            Thread.sleep(220L * idx)
+                        } catch (_: InterruptedException) {
+                            return@Thread
+                        }
+                    }
+                    if (!poolRunning.get()) return@Thread
+                    runCatching {
+                        synchronized(rftpDialLock) {
+                            if (!poolRunning.get()) return@synchronized
+                            if (rftpCarriers.count { it.isAlive } >= carrierTarget) return@synchronized
+                            val carrier = dialRftpCarrier(profile, preferredHydraSlot = hydraSlot)
+                            if (poolRunning.get()) {
+                                rftpCarriers.add(carrier)
+                            } else {
+                                carrier.close()
+                            }
+                        }
+                    }
+                }, "palang-rftp-warm-${idx + 1}").apply {
+                    isDaemon = true
+                    start()
+                }
+                poolThreads.add(t)
+            }
+            return
+        }
+
+        val count = poolSize.coerceAtLeast(1)
+        val queue = LinkedBlockingQueue<PreWarmedWs>(count)
+        wsPool = queue
 
         val retryBackoffMs = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_POOL_RETRY_MS
@@ -783,6 +859,11 @@ class DirectAmirDialer(
             t.interrupt()
         }
         poolThreads.clear()
+        val carriersSnapshot = rftpCarriers.toList()
+        rftpCarriers.clear()
+        for (carrier in carriersSnapshot) {
+            runCatching { carrier.close() }
+        }
         val queue = wsPool
         wsPool = null
         if (queue != null) {
@@ -794,6 +875,13 @@ class DirectAmirDialer(
     }
 
     private fun evictPoolBySubnet(subnetKey: String) {
+        for (carrier in rftpCarriers) {
+            val ip = carrier.dialIp
+            if (ip != null && AntiDpiFlowGuard.subnetKey(ip) == subnetKey) {
+                rftpCarriers.remove(carrier)
+                runCatching { carrier.close() }
+            }
+        }
         val queue = wsPool ?: return
         val kept = ArrayList<PreWarmedWs>(8)
         while (true) {
@@ -850,6 +938,134 @@ class DirectAmirDialer(
         return connectRawWs(profile) to false
     }
 
+    private fun dialRftpCarrier(profile: VpnProfile, preferredHydraSlot: Int? = null): RftpMuxCarrier {
+        val rawWs = connectRawWs(profile, preferredHydraSlot = preferredHydraSlot)
+        return RftpMuxCarrier(
+            socket = rawWs.socket,
+            input = rawWs.input,
+            rawOutput = rawWs.rawOutput,
+            viaCleanIp = rawWs.viaCleanIp,
+            routeLabel = "${rawWs.routeLabel} • RFTPv1",
+            dialIp = rawWs.dialIp,
+            enablePadding = true,
+            onCarrierDead = { dead -> rftpCarriers.remove(dead) }
+        )
+    }
+
+    private fun acquireRftpCarrier(profile: VpnProfile): Pair<RftpMuxCarrier, Boolean> {
+        val alive = rftpCarriers.filter { it.isAlive }
+        if (alive.isNotEmpty()) {
+            val picked = alive[Math.floorMod(rftpCarrierCursor.getAndIncrement(), alive.size)]
+            return picked to true
+        }
+        synchronized(rftpDialLock) {
+            val recheck = rftpCarriers.filter { it.isAlive }
+            if (recheck.isNotEmpty()) {
+                return recheck[Math.floorMod(rftpCarrierCursor.getAndIncrement(), recheck.size)] to true
+            }
+            val fresh = dialRftpCarrier(profile)
+            if (poolRunning.get() && poolProfileKey == profilePoolKey(profile)) {
+                rftpCarriers.add(fresh)
+            }
+            return fresh to false
+        }
+    }
+
+    private fun openRftpTunnel(
+        profile: VpnProfile,
+        targetHost: String,
+        targetPort: Int,
+        countAsActiveTunnel: Boolean,
+        usePool: Boolean,
+        initialPayload: ByteArray
+    ): DirectAmirSession {
+        val secret = profile.uuid.trim()
+        val proxyIp = profile.proxyIp.trim()
+        if (!usePool || !poolRunning.get() || poolProfileKey != profilePoolKey(profile)) {
+            val dedicated = dialRftpCarrier(profile)
+            return try {
+                val stream = dedicated.openStream(
+                    secret = secret,
+                    targetHost = targetHost,
+                    targetPort = targetPort,
+                    proxyIp = proxyIp,
+                    initialPayload = initialPayload,
+                    ackTimeoutMs = ACK_TIMEOUT_MS.toLong(),
+                    closeCarrierOnStreamClose = true
+                )
+                wrapRftpSession(dedicated, stream, countAsActiveTunnel)
+            } catch (e: Exception) {
+                dedicated.close()
+                throw e
+            }
+        }
+
+        val (carrier, fromPool) = acquireRftpCarrier(profile)
+        return try {
+            val stream = carrier.openStream(
+                secret = secret,
+                targetHost = targetHost,
+                targetPort = targetPort,
+                proxyIp = proxyIp,
+                initialPayload = initialPayload,
+                ackTimeoutMs = ACK_TIMEOUT_MS.toLong(),
+                closeCarrierOnStreamClose = false
+            )
+            wrapRftpSession(carrier, stream, countAsActiveTunnel)
+        } catch (e: Exception) {
+            if (!carrier.isAlive) {
+                rftpCarriers.remove(carrier)
+                runCatching { carrier.close() }
+            }
+            if (fromPool) {
+                val fresh = synchronized(rftpDialLock) {
+                    val created = dialRftpCarrier(profile)
+                    if (poolRunning.get() && poolProfileKey == profilePoolKey(profile)) {
+                        rftpCarriers.add(created)
+                    }
+                    created
+                }
+                val stream = fresh.openStream(
+                    secret = secret,
+                    targetHost = targetHost,
+                    targetPort = targetPort,
+                    proxyIp = proxyIp,
+                    initialPayload = initialPayload,
+                    ackTimeoutMs = ACK_TIMEOUT_MS.toLong(),
+                    closeCarrierOnStreamClose = false
+                )
+                wrapRftpSession(fresh, stream, countAsActiveTunnel)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun wrapRftpSession(
+        carrier: RftpMuxCarrier,
+        stream: RftpMuxStream,
+        countAsActiveTunnel: Boolean
+    ): DirectAmirSession {
+        val dummyIn = BufferedInputStream(ByteArray(0).inputStream())
+        val dummyOut = ByteArrayOutputStream(0)
+        val session = DirectAmirSession(
+            socket = Socket(),
+            input = dummyIn,
+            rawOutput = dummyOut,
+            key = stream.cipher.key,
+            viaCleanIp = carrier.viaCleanIp,
+            routeLabel = carrier.routeLabel,
+            webCamouflage = webCamouflage,
+            dialIp = carrier.dialIp,
+            onSubnetStall = { subnet -> evictPoolBySubnet(subnet) },
+            rftpStream = stream
+        )
+        if (countAsActiveTunnel) {
+            session.markActiveTunnel()
+        }
+        return session
+    }
+
     fun openTunnel(
         profile: VpnProfile,
         targetHost: String,
@@ -858,6 +1074,16 @@ class DirectAmirDialer(
         usePool: Boolean = true,
         initialPayload: ByteArray = ByteArray(0)
     ): DirectAmirSession {
+        if (profile.protocol.isRftpV1) {
+            return openRftpTunnel(
+                profile = profile,
+                targetHost = targetHost,
+                targetPort = targetPort,
+                countAsActiveTunnel = countAsActiveTunnel,
+                usePool = usePool,
+                initialPayload = initialPayload
+            )
+        }
         val (rawWs, fromPool) = acquireRawWs(profile, usePool)
         return try {
             handshakeAmir(
@@ -945,13 +1171,14 @@ class DirectAmirDialer(
         }
         val rng = ThreadLocalRandom.current()
         val isAmir2 = profile.protocol.isV2Family
+        val isRftp = profile.protocol.isRftpV1
         val subprotos = profile.subprotocolList
-        val subproto = if (isAmir2) {
-            if (subprotos.size == 1) subprotos.first() else AmirProtocol.AMIR2_SUBPROTOCOL
-        } else {
-            subprotos[rng.nextInt(subprotos.size)]
+        val subproto = when {
+            isRftp -> RftpProtocol.RFTP_SUBPROTOCOL
+            isAmir2 -> if (subprotos.size == 1) subprotos.first() else AmirProtocol.AMIR2_SUBPROTOCOL
+            else -> subprotos[rng.nextInt(subprotos.size)]
         }
-        val connectTimeoutMs = if (isAmir2) AmirProtocol.AMIR2_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
+        val connectTimeoutMs = if (isAmir2 || isRftp) AmirProtocol.AMIR2_CONNECT_TIMEOUT_MS else CONNECT_TIMEOUT_MS
         val cleanIps = profile.cleanIpList
 
         var cleanError: Exception? = null
@@ -1483,6 +1710,7 @@ class DirectAmirDialer(
             webCamouflage.effectiveDirectFronting &&
             !AntiDpiFlowGuard.isFrontingUnsupported(sniHostKey)
         val wantH2Stream = allowH2Stream &&
+            subprotocol != RftpProtocol.RFTP_SUBPROTOCOL &&
             webCamouflage.effectiveNovaHttp2Stream &&
             !AntiDpiFlowGuard.isH2StreamUnsupported(sniHost)
         val strictSpeedtestTls = webCamouflage.effectiveSpeedtestTlsMimic

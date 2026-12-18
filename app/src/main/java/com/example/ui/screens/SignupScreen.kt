@@ -539,15 +539,29 @@ fun SignupScreen(
                                     .testTag("signup_preset_amir4")
                             )
                         }
-                        PresetChip(
-                            label = strings.signupPresetCustom,
-                            selected = state.preset == DeployPreset.CUSTOM,
-                            isDark = isDark,
-                            onClick = { onSelectPreset(DeployPreset.CUSTOM) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("signup_preset_custom")
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PresetChip(
+                                label = strings.signupPresetRftp1,
+                                selected = state.preset == DeployPreset.RFTP_V1,
+                                isDark = isDark,
+                                onClick = { onSelectPreset(DeployPreset.RFTP_V1) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("signup_preset_rftp1")
+                            )
+                            PresetChip(
+                                label = strings.signupPresetCustom,
+                                selected = state.preset == DeployPreset.CUSTOM,
+                                isDark = isDark,
+                                onClick = { onSelectPreset(DeployPreset.CUSTOM) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("signup_preset_custom")
+                            )
+                        }
                     }
 
                     AnimatedVisibility(visible = state.preset.supportsWorkerNat64) {
@@ -576,37 +590,39 @@ fun SignupScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    if (!state.preset.usesBundledWorkerScript) {
+                        Spacer(Modifier.height(10.dp))
 
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = state.workerUrl,
-                            onValueChange = onUpdateWorkerUrl,
-                            label = { Text(strings.signupWorkerUrlLabel) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                            shape = RoundedCornerShape(3.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("signup_worker_url_input")
-                        )
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            OutlinedTextField(
+                                value = state.workerUrl,
+                                onValueChange = onUpdateWorkerUrl,
+                                label = { Text(strings.signupWorkerUrlLabel) },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                                shape = RoundedCornerShape(3.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("signup_worker_url_input")
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(10.dp))
 
-                    val isAmir2 = state.preset.usesAmir2Worker
+                    val isSecretPreset = state.preset.usesSecretAuth
                     val supportsNat64 = state.preset.supportsWorkerNat64
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(
                             value = state.authValue,
                             onValueChange = onUpdateAuthValue,
-                            label = { Text(if (isAmir2) strings.signupSecretLabel else strings.signupUuidLabel) },
+                            label = { Text(if (isSecretPreset) strings.signupSecretLabel else strings.signupUuidLabel) },
                             placeholder = {
-                                Text(if (isAmir2) CloudflareDeployer.DEFAULT_AMIR2_SECRET else "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd")
+                                Text(if (isSecretPreset) CloudflareDeployer.DEFAULT_AMIR2_SECRET else "63ae8279-fafa-4dd0-b2ef-9d6a4ec3ffdd")
                             },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
-                            trailingIcon = if (!isAmir2) {
+                            trailingIcon = if (!isSecretPreset) {
                                 {
                                     IconButton(
                                         onClick = onGenerateUuid,
@@ -627,12 +643,12 @@ fun SignupScreen(
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (isAmir2) strings.signupSecretHint else strings.signupUuidHint,
+                        text = if (isSecretPreset) strings.signupSecretHint else strings.signupUuidHint,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    AnimatedVisibility(visible = isAmir2) {
+                    AnimatedVisibility(visible = isSecretPreset) {
                         Column {
                             Spacer(Modifier.height(10.dp))
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1165,7 +1181,7 @@ private fun DeployResultCard(
                     ResultMetaRow(strings.signupAccountId, result.accountId)
                     ResultMetaRow(strings.signupPlacementLabel, result.placement)
                     ResultMetaRow(
-                        if (result.preset.usesAmir2Worker) strings.secretHint else strings.uuidHint,
+                        if (result.preset.usesSecretAuth) strings.secretHint else strings.uuidHint,
                         result.authValue
                     )
                     if (result.nat64Prefix.isNotBlank()) {

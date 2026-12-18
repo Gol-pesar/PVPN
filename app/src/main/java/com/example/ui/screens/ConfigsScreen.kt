@@ -858,7 +858,7 @@ private fun SlimProfileCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    val proxySuffix = if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
+                    val proxySuffix = if (profile.protocol.supportsProxyIp && profile.proxyIp.isNotBlank()) {
                         "  •  ${profile.proxyIp}"
                     } else {
                         ""
@@ -1208,6 +1208,15 @@ private fun ProfileEditorDialog(
                                 .testTag("proto_amir4_chip")
                         )
                     }
+                    FilterChip(
+                        selected = protocol == AmirProtocolType.RFTP_V1,
+                        onClick = { protocol = AmirProtocolType.RFTP_V1 },
+                        label = { Text(strings.protocolRftp1Name, maxLines = 1) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("proto_rftp1_chip")
+                    )
                 }
 
                 if (subscriptions.isNotEmpty()) {
@@ -1248,7 +1257,7 @@ private fun ProfileEditorDialog(
                     value = uuid,
                     onValueChange = { uuid = it },
                     label = {
-                        Text(if (protocol.isV2Family) strings.secretHint else strings.uuidHint)
+                        Text(if (protocol.supportsProxyIp) strings.secretHint else strings.uuidHint)
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1261,14 +1270,16 @@ private fun ProfileEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (protocol.isV2Family) {
-                    OutlinedTextField(
-                        value = proxyDomain,
-                        onValueChange = { proxyDomain = it },
-                        label = { Text(strings.proxyDomainHint) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                if (protocol.supportsProxyIp) {
+                    if (protocol.isV2Family) {
+                        OutlinedTextField(
+                            value = proxyDomain,
+                            onValueChange = { proxyDomain = it },
+                            label = { Text(strings.proxyDomainHint) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     OutlinedTextField(
                         value = proxyIp,
                         onValueChange = { proxyIp = it },
@@ -1342,7 +1353,7 @@ private fun ProfileEditorDialog(
                             subprotocol = initial?.subprotocol ?: VpnProfile.DEFAULT_SUBPROTO,
                             dnsServer = initial?.dnsServer ?: VpnProfile.DEFAULT_DNS,
                             protocol = protocol,
-                            proxyIp = if (protocol.isV2Family) proxyIp.trim() else "",
+                            proxyIp = if (protocol.supportsProxyIp) proxyIp.trim() else "",
                             proxyDomain = proxyDomain.trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
                             nat64Prefix = "",
                             subscriptionId = selectedSubId

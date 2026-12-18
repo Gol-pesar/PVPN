@@ -6,14 +6,22 @@ enum class AmirProtocolType(val id: String, val displayName: String) {
     AMIR("amir", "AMIR"),
     AMIR2("amir2", "AMIR2"),
     AMIR2_1("amir2.1", "AMIR2.1"),
-    AMIR4("amir4", "AMIR4");
+    AMIR4("amir4", "AMIR4"),
+    RFTP_V1("rftp1", "RFTPv1");
 
     val isV2Family: Boolean
         get() = this == AMIR2 || this == AMIR2_1 || this == AMIR4
 
+    val isRftpV1: Boolean
+        get() = this == RFTP_V1
+
+    val supportsProxyIp: Boolean
+        get() = isV2Family || isRftpV1
+
     companion object {
         fun fromId(id: String?): AmirProtocolType {
             return when (id?.trim()?.lowercase().orEmpty()) {
+                "rftp", "rftp1", "rftpv1", "rftp-v1", "rftp_v1" -> RFTP_V1
                 "amir4", "amir-4", "amir_4" -> AMIR4
                 "amir2.1", "amir21", "amir2_1", "amir2-1" -> AMIR2_1
                 "amir2" -> AMIR2
@@ -455,7 +463,7 @@ data class WebCamouflageConfig(
     val forceSniSplit: Boolean = false,
     val hydraEdgeStriping: Boolean = true,
     val mssUploadShield: Boolean = false,
-    val sameSocketWebPrelude: Boolean = true,
+    val sameSocketWebPrelude: Boolean = false,
     val ghostTlsMorphing: Boolean = true,
     val zapretByte1Split: Boolean = false,
     val cfMultiPortHop: Boolean = true,

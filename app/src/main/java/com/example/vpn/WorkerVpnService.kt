@@ -236,7 +236,10 @@ class WorkerVpnService : VpnService() {
             listOf(activeProfile)
         }
 
-        if (isRestart) {
+        if (!isRestart) {
+            AntiDpiFlowGuard.clearTransientQuarantines()
+            DirectAmirDialer.clearTransientPenalties()
+        } else {
             VpnStateStore.log(LogLevel.INFO, "VPN", "Restarting tunnel with updated settings...")
         }
 
@@ -253,7 +256,11 @@ class WorkerVpnService : VpnService() {
             publishState(VpnState.Connecting(candidate.name, mode))
 
             val rustReady = runCatching { RustCoreBridge.isAvailable }.getOrDefault(false)
-            val useRust = rustReady && !settings.bypassIran && !settings.tlsFragment.isUsable && !settings.webCamouflage.isActive
+            val useRust = rustReady &&
+                !candidate.protocol.isRftpV1 &&
+                !settings.bypassIran &&
+                !settings.tlsFragment.isUsable &&
+                !settings.webCamouflage.isActive
             val connected = if (useRust) {
                 val rustAttempt = try {
                     tryStartNativeRustVpn(candidate, settings, mode)

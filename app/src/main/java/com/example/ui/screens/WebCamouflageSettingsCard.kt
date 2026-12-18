@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Http
 import androidx.compose.material.icons.filled.Hub
@@ -122,6 +124,7 @@ internal fun WebCamouflageSettingsCard(
     var draftShapePackets by remember(webCamouflage.shapePackets) { mutableStateOf(webCamouflage.shapePackets) }
     var draftRecyclePool by remember(webCamouflage.recycleIdlePool) { mutableStateOf(webCamouflage.recycleIdlePool) }
     var draftCoverPath by remember(webCamouflage.customCoverPath) { mutableStateOf(webCamouflage.customCoverPath) }
+    var showAdvancedEngine by remember { mutableStateOf(false) }
 
     val okAccent = if (isDark) StatusConnectedDark else StatusConnectedLight
     val errAccent = if (isDark) StatusErrorDark else StatusErrorLight
@@ -547,8 +550,61 @@ internal fun WebCamouflageSettingsCard(
 
                     PalangHairlineDivider(isDark = isDark)
 
-                    PalangToggleRow(
-                        icon = Icons.Filled.AltRoute,
+                    // Collapsible Advanced Engine Parameters drawer (keeps Settings clean & focused)
+                    Surface(
+                        shape = RoundedCornerShape(3.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.52f else 0.78f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clickable { showAdvancedEngine = !showAdvancedEngine }
+                            .testTag("web_camo_advanced_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = strings.settingsAdvancedEngineTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = strings.settingsAdvancedEngineSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = if (showAdvancedEngine) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = strings.settingsAdvancedEngineTitle,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = showAdvancedEngine,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PalangToggleRow(
+                                icon = Icons.Filled.AltRoute,
                         iconTint = MaterialTheme.colorScheme.secondary,
                         title = strings.settingsWebCamoMultiPortTitle,
                         subtitle = strings.settingsWebCamoMultiPortSubtitle,
@@ -788,6 +844,8 @@ internal fun WebCamouflageSettingsCard(
                                     .fillMaxWidth()
                                     .testTag("web_camo_cover_path_input")
                             )
+                        }
+                    }
                         }
                     }
 

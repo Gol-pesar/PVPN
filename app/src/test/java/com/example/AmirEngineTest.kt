@@ -1843,7 +1843,8 @@ class AmirEngineTest {
         assertFalse(defaultCfg.forceSniSplit)
         assertEquals("", defaultCfg.normalizedCoverPath())
         assertTrue(defaultCfg.summaryBadgeText().contains("AUTO"))
-        assertTrue(defaultCfg.summaryBadgeText().contains("Trojan-Web"))
+        assertFalse(defaultCfg.sameSocketWebPrelude)
+        assertTrue(defaultCfg.copy(sameSocketWebPrelude = true).summaryBadgeText().contains("Trojan-Web"))
         assertTrue(defaultCfg.summaryBadgeText().contains("Ghost"))
         assertTrue(defaultCfg.summaryBadgeText().contains("IPv6"))
         assertTrue(defaultCfg.summaryBadgeText().contains("SNI-Auto"))
@@ -3651,9 +3652,377 @@ class AmirEngineTest {
         assertTrue(bridged.code.contains("p === '/cdn-cgi/health'"))
         com.example.vpn.AntiDpiFlowGuard.resetForTest()
     }
+
+    @Test
+    fun `rftpV1 10-byte frame codec roundtrips header flags padding and independent tx-rx SHA-256 stream XOR`() {
+        assertEquals("RFTPv1 wire header must be exactly 10 bytes", 10, com.example.vpn.RftpProtocol.HEADER_SIZE)
+
+        val secret = "rftp-unit-secret-key"
+        val nonceA = com.example.vpn.RftpProtocol.generateNonce()
+        val nonceB = com.example.vpn.RftpProtocol.generateNonce()
+        assertEquals(16, nonceA.size)
+        assertFalse("Fresh per-stream nonces must differ", nonceA.contentEquals(nonceB))
+
+        val keyA = com.example.vpn.RftpProtocol.deriveStreamKey(nonceA)
+        val keyB = com.example.vpn.RftpProtocol.deriveStreamKey(nonceB)
+        assertEquals(32, keyA.size)
+        assertFalse("SHA-256 keys from distinct nonces must differ", keyA.contentEquals(keyB))
+
+        // OPEN payload roundtrip with HMAC-SHA256 auth tag and proxyIp
+        val authTag = com.example.vpn.RftpProtocol.computeOpenAuthTag(secret, nonceA)
+        assertEquals(16, authTag.size)
+        val openBytes = com.example.vpn.RftpProtocol.encodeOpenPayload(
+            nonce = nonceA,
+            authTag = authTag,
+            targetHost = "api.telegram.org",
+            targetPort = 443,
+            proxyIp = "104.18.32.7:443"
+        )
+        val decodedOpen = com.example.vpn.RftpProtocol.decodeOpenPayload(openBytes)
+        assertTrue("OPEN payload must decode cleanly", decodedOpen != null)
+        assertTrue(nonceA.contentEquals(decodedOpen!!.nonce))
+        assertTrue(authTag.contentEquals(decodedOpen.authTag))
+        assertEquals("api.telegram.org", decodedOpen.targetHost)
+        assertEquals(443, decodedOpen.targetPort)
+        assertEquals("104.18.32.7:443", decodedOpen.proxyIp)
+
+        // 10-byte header + FLAG_PADDED roundtrip
+        val rawFrame = com.example.vpn.RftpProtocol.encodeFrame(
+            type = com.example.vpn.RftpProtocol.TYPE_DATA,
+            flags = 0,
+            streamId = 1337,
+            payload = openBytes,
+            padLen = 37
+        )
+        assertEquals(10 + openBytes.size + 37, rawFrame.size)
+        assertEquals(com.example.vpn.RftpProtocol.VERSION, rawFrame[0].toInt() and 0xFF)
+        assertEquals(com.example.vpn.RftpProtocol.TYPE_DATA, rawFrame[1].toInt() and 0xFF)
+        assertEquals(com.example.vpn.RftpProtocol.FLAG_PADDED, rawFrame[2].toInt() and 0xFF)
+        assertEquals(37, rawFrame[9].toInt() and 0xFF)
+
+        val decodedFrame = com.example.vpn.RftpProtocol.decodeFrame(rawFrame)
+        assertTrue("Padded RFTPv1 frame must decode", decodedFrame != null)
+        assertEquals(1337, decodedFrame!!.streamId)
+        assertTrue(decodedFrame.isPadded)
+        assertEquals(37, decodedFrame.padLen)
+        assertTrue("Decoded payload must strip trailing padding", openBytes.contentEquals(decodedFrame.payload))
+
+        // Independent txOffset and rxOffset across asymmetric chunk sizes
+        val clientCipher = com.example.vpn.RftpProtocol.StreamXorCipher(keyA)
+        val serverCipher = com.example.vpn.RftpProtocol.StreamXorCipher(keyA)
+        val msg1 = "First chunk with 29 bytes!!!!".toByteArray(Charsets.US_ASCII)
+        val msg2 = "Second chunk crossing 32-byte keystream wraparound boundary seamlessly!".toByteArray(Charsets.US_ASCII)
+
+        val c1 = clientCipher.xorTxCopy(msg1)
+        val c2 = clientCipher.xorTxCopy(msg2)
+        assertEquals((msg1.size + msg2.size).toLong(), clientCipher.currentTxOffset)
+        assertEquals(0L, clientCipher.currentRxOffset)
+
+        // Server receives combined stream in different chunk split (e.g. 17 bytes then remainder)
+        val wireCombined = c1 + c2
+        val rxPart1 = wireCombined.copyOfRange(0, 17)
+        val rxPart2 = wireCombined.copyOfRange(17, wireCombined.size)
+        serverCipher.xorRxInPlace(rxPart1)
+        serverCipher.xorRxInPlace(rxPart2)
+        assertEquals(String(msg1 + msg2, Charsets.US_ASCII), String(rxPart1 + rxPart2, Charsets.US_ASCII))
+        assertEquals(0L, serverCipher.currentTxOffset)
+        assertEquals(wireCombined.size.toLong(), serverCipher.currentRxOffset)
+
+        // Server replies while TX offset is independent of RX offset
+        val srvReply = "Server independent TX keystream check!".toByteArray(Charsets.US_ASCII)
+        val encReply = serverCipher.xorTxCopy(srvReply)
+        clientCipher.xorRxInPlace(encReply)
+        assertEquals(String(srvReply, Charsets.US_ASCII), String(encReply, Charsets.US_ASCII))
+    }
+
+    @Test
+    fun `rftpV1 multiplexed carrier runs concurrent streams with per-stream RST isolation and PING-PONG over single WebSocket`() {
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+        val secret = "rftp-mux-e2e-secret-999"
+        val serverErr = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
+        val acceptedSockets = java.util.concurrent.atomic.AtomicInteger(0)
+        val seenSubprotocol = java.util.concurrent.atomic.AtomicReference<String>("")
+        val openedStreamIds = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val openedProxyIps = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val sawRstStreamId = java.util.concurrent.atomic.AtomicInteger(-1)
+        val pongRepliesSent = java.util.concurrent.atomic.AtomicInteger(0)
+
+        fun b64NoWrap(data: ByteArray): String {
+            val alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            val sb = StringBuilder()
+            var i = 0
+            while (i < data.size) {
+                val b0 = data[i++].toInt() and 0xFF
+                val has1 = i < data.size
+                val b1 = if (has1) data[i++].toInt() and 0xFF else 0
+                val has2 = i < data.size
+                val b2 = if (has2) data[i++].toInt() and 0xFF else 0
+                sb.append(alpha[b0 ushr 2])
+                sb.append(alpha[((b0 and 0x03) shl 4) or (b1 ushr 4)])
+                sb.append(if (has1) alpha[((b1 and 0x0F) shl 2) or (b2 ushr 6)] else '=')
+                sb.append(if (has2) alpha[b2 and 0x3F] else '=')
+            }
+            return sb.toString()
+        }
+
+        fun readHttp(inp: java.io.BufferedInputStream): Pair<String, Map<String, String>> {
+            fun readLine(): String {
+                val sb = StringBuilder()
+                while (true) {
+                    val c = inp.read()
+                    if (c == -1) break
+                    if (c == '\n'.code) {
+                        if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
+                        break
+                    }
+                    sb.append(c.toChar())
+                }
+                return sb.toString()
+            }
+            val line = readLine()
+            val hdrs = mutableMapOf<String, String>()
+            while (true) {
+                val h = readLine()
+                if (h.isEmpty()) break
+                val idx = h.indexOf(':')
+                if (idx > 0) hdrs[h.substring(0, idx).trim().lowercase()] = h.substring(idx + 1).trim()
+            }
+            return line to hdrs
+        }
+
+        fun readWsFrame(inp: java.io.BufferedInputStream): Pair<Int, ByteArray>? {
+            val b0 = inp.read()
+            if (b0 == -1) return null
+            val b1 = inp.read()
+            if (b1 == -1) return null
+            val op = b0 and 0x0F
+            var len = b1 and 0x7F
+            if (len == 126) {
+                val hi = inp.read()
+                val lo = inp.read()
+                if (hi == -1 || lo == -1) return null
+                len = (hi shl 8) or lo
+            }
+            val mask = if ((b1 and 0x80) != 0) ByteArray(4) { inp.read().toByte() } else null
+            val payload = ByteArray(len)
+            var off = 0
+            while (off < len) {
+                val n = inp.read(payload, off, len - off)
+                if (n <= 0) return null
+                off += n
+            }
+            if (mask != null) {
+                for (i in 0 until len) payload[i] = (payload[i].toInt() xor mask[i and 3].toInt()).toByte()
+            }
+            return op to payload
+        }
+
+        fun writeServerWsBinary(out: java.io.OutputStream, payload: ByteArray) {
+            out.write(0x82)
+            if (payload.size < 126) {
+                out.write(payload.size)
+            } else {
+                out.write(126)
+                out.write((payload.size ushr 8) and 0xFF)
+                out.write(payload.size and 0xFF)
+            }
+            out.write(payload)
+            out.flush()
+        }
+
+        java.net.ServerSocket(0, 4, java.net.InetAddress.getByName("127.0.0.1")).use { srv ->
+            val serverThread = Thread {
+                try {
+                    srv.accept().use { sock ->
+                        acceptedSockets.incrementAndGet()
+                        sock.soTimeout = 5_000
+                        val inp = java.io.BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+
+                        val (_, hdrs) = readHttp(inp)
+                        val wsKey = hdrs["sec-websocket-key"] ?: error("Missing WS key")
+                        val subproto = hdrs["sec-websocket-protocol"] ?: ""
+                        seenSubprotocol.set(subproto)
+                        val accept = b64NoWrap(
+                            java.security.MessageDigest.getInstance("SHA-1")
+                                .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
+                        )
+                        out.write(
+                            ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+                                "Sec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: $subproto\r\n\r\n")
+                                .toByteArray(Charsets.US_ASCII)
+                        )
+                        out.flush()
+
+                        val streamCiphers = HashMap<Int, com.example.vpn.RftpProtocol.StreamXorCipher>()
+                        while (true) {
+                            val (op, rawWs) = readWsFrame(inp) ?: break
+                            if (op == 0x8) break
+                            if (op != 0x2) continue
+                            val frame = com.example.vpn.RftpProtocol.decodeFrame(rawWs) ?: continue
+                            when (frame.type) {
+                                com.example.vpn.RftpProtocol.TYPE_PING -> {
+                                    pongRepliesSent.incrementAndGet()
+                                    val pong = com.example.vpn.RftpProtocol.encodeFrame(
+                                        type = com.example.vpn.RftpProtocol.TYPE_PONG,
+                                        flags = 0,
+                                        streamId = 0,
+                                        payload = frame.payload,
+                                        padLen = 12
+                                    )
+                                    writeServerWsBinary(out, pong)
+                                }
+                                com.example.vpn.RftpProtocol.TYPE_OPEN -> {
+                                    val open = com.example.vpn.RftpProtocol.decodeOpenPayload(frame.payload)
+                                        ?: error("Invalid OPEN payload")
+                                    val expectedTag = com.example.vpn.RftpProtocol.computeOpenAuthTag(secret, open.nonce)
+                                    assertTrue("OPEN HMAC auth tag must match secret", expectedTag.contentEquals(open.authTag))
+                                    openedStreamIds.add(frame.streamId)
+                                    openedProxyIps.add(open.proxyIp)
+                                    val key = com.example.vpn.RftpProtocol.deriveStreamKey(open.nonce)
+                                    streamCiphers[frame.streamId] = com.example.vpn.RftpProtocol.StreamXorCipher(key)
+                                    val ack = com.example.vpn.RftpProtocol.encodeFrame(
+                                        type = com.example.vpn.RftpProtocol.TYPE_ACK,
+                                        flags = 0,
+                                        streamId = frame.streamId,
+                                        payload = byteArrayOf(com.example.vpn.RftpProtocol.ACK_OK.toByte()),
+                                        padLen = 8
+                                    )
+                                    writeServerWsBinary(out, ack)
+                                }
+                                com.example.vpn.RftpProtocol.TYPE_DATA -> {
+                                    val cipher = streamCiphers[frame.streamId] ?: continue
+                                    val plain = frame.payload.copyOf()
+                                    cipher.xorRxInPlace(plain)
+                                    val text = String(plain, Charsets.US_ASCII)
+                                    if (text == "TRIGGER_RST") {
+                                        sawRstStreamId.set(frame.streamId)
+                                        streamCiphers.remove(frame.streamId)
+                                        val rst = com.example.vpn.RftpProtocol.encodeFrame(
+                                            type = com.example.vpn.RftpProtocol.TYPE_RST,
+                                            flags = 0,
+                                            streamId = frame.streamId
+                                        )
+                                        writeServerWsBinary(out, rst)
+                                    } else {
+                                        val echoPlain = ("RFTP-ECHO:" + text).toByteArray(Charsets.US_ASCII)
+                                        val echoEnc = cipher.xorTxCopy(echoPlain)
+                                        val resp = com.example.vpn.RftpProtocol.encodeFrame(
+                                            type = com.example.vpn.RftpProtocol.TYPE_DATA,
+                                            flags = 0,
+                                            streamId = frame.streamId,
+                                            payload = echoEnc,
+                                            padLen = 11
+                                        )
+                                        writeServerWsBinary(out, resp)
+                                    }
+                                }
+                                com.example.vpn.RftpProtocol.TYPE_FIN,
+                                com.example.vpn.RftpProtocol.TYPE_RST -> {
+                                    streamCiphers.remove(frame.streamId)
+                                }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    serverErr.set(t)
+                }
+            }.apply { isDaemon = true; start() }
+
+            val profile = VpnProfile(
+                name = "RFTPv1 Loopback",
+                uuid = secret,
+                workerHost = "127.0.0.1",
+                workerUrl = "ws://127.0.0.1:${srv.localPort}/rftp",
+                cleanIp = "",
+                useCleanIp = false,
+                proxyIp = "104.21.55.9:443",
+                protocol = com.example.model.AmirProtocolType.RFTP_V1
+            )
+            val dialer = com.example.vpn.DirectAmirDialer(
+                socketProtector = null,
+                webCamouflage = com.example.model.WebCamouflageConfig(enabled = false)
+            )
+            try {
+                dialer.startPool(profile, poolSize = 1)
+                // Open 2 concurrent streams on the SAME single multiplexed WebSocket carrier
+                val s1 = dialer.openTunnel(profile, "first.example", 443, countAsActiveTunnel = false, usePool = true)
+                val s2 = dialer.openTunnel(profile, "second.example", 443, countAsActiveTunnel = false, usePool = true)
+
+                // Verify stream 1 and stream 2 both work simultaneously
+                val p1 = "STREAM-ONE-HELLO".toByteArray(Charsets.US_ASCII)
+                val p2 = "STREAM-TWO-WORLD".toByteArray(Charsets.US_ASCII)
+                assertTrue(s1.sendPlaintext(p1, 0, p1.size))
+                assertTrue(s2.sendPlaintext(p2, 0, p2.size))
+                assertEquals("RFTP-ECHO:STREAM-ONE-HELLO", s1.readPlaintext()?.toString(Charsets.US_ASCII))
+                assertEquals("RFTP-ECHO:STREAM-TWO-WORLD", s2.readPlaintext()?.toString(Charsets.US_ASCII))
+
+                // Trigger server-side RST on stream 1 and verify stream 2 survives completely unharmed!
+                val rstCmd = "TRIGGER_RST".toByteArray(Charsets.US_ASCII)
+                assertTrue(s1.sendPlaintext(rstCmd, 0, rstCmd.size))
+                assertEquals("RST stream 1 must return EOF", null, s1.readPlaintext())
+
+                val p2After = "SURVIVED-RST-ISOLATION".toByteArray(Charsets.US_ASCII)
+                assertTrue("Stream 2 must remain writable after stream 1 RST", s2.sendPlaintext(p2After, 0, p2After.size))
+                assertEquals("RFTP-ECHO:SURVIVED-RST-ISOLATION", s2.readPlaintext()?.toString(Charsets.US_ASCII))
+
+                // Verify carrier-level PING -> PONG roundtrip
+                val rtt = s2.pingRftpCarrier(3_000L)
+                assertTrue("PING/PONG RTT must be non-negative, got $rtt", rtt != null && rtt >= 0L)
+
+                s1.close()
+                s2.close()
+            } finally {
+                dialer.stopPool()
+            }
+
+            serverThread.join(5_000)
+            assertEquals("RFTPv1 mock server error", null, serverErr.get())
+            assertEquals("Both concurrent streams MUST multiplex over 1 single WebSocket", 1, acceptedSockets.get())
+            assertEquals(com.example.vpn.RftpProtocol.RFTP_SUBPROTOCOL, seenSubprotocol.get())
+            assertEquals(2, openedStreamIds.size)
+            assertTrue("Concurrent streams must have distinct streamIds", openedStreamIds[0] != openedStreamIds[1])
+            assertEquals(listOf("104.21.55.9:443", "104.21.55.9:443"), openedProxyIps)
+            assertEquals(openedStreamIds[0], sawRstStreamId.get())
+            assertTrue("Expected at least 1 carrier PONG", pongRepliesSent.get() >= 1)
+        }
+        com.example.vpn.AntiDpiFlowGuard.resetForTest()
+    }
+
+    @Test
+    fun `rftpV1 config codec and bundled Cloudflare Worker script generation`() {
+        val original = VpnProfile(
+            name = "RFTP Edge",
+            uuid = "rftp-secret-token-777",
+            workerHost = "edge-mux.example.workers.dev",
+            workerUrl = "wss://edge-mux.example.workers.dev/",
+            cleanIp = "104.16.132.229",
+            useCleanIp = true,
+            proxyIp = "172.67.70.244:443",
+            protocol = com.example.model.AmirProtocolType.RFTP_V1
+        )
+        val uri = com.example.model.AmirConfigCodec.encode(original)
+        assertTrue("RFTPv1 URI must use rftp:// scheme, got $uri", uri.startsWith("rftp://"))
+        val decoded = com.example.model.AmirConfigCodec.decode(uri).getOrThrow()
+        assertEquals(com.example.model.AmirProtocolType.RFTP_V1, decoded.protocol)
+        assertEquals("rftp-secret-token-777", decoded.uuid)
+        assertEquals("edge-mux.example.workers.dev", decoded.workerHost)
+        assertEquals("104.16.132.229", decoded.cleanIp)
+        assertEquals("172.67.70.244:443", decoded.proxyIp)
+
+        val workerScript = com.example.vpn.CloudflareDeployer.buildRftpV1WorkerScript(
+            secret = "rftp-secret-token-777",
+            defaultProxyIp = "172.67.70.244:443"
+        )
+        assertTrue(workerScript.code.contains("import { connect } from 'cloudflare:sockets'"))
+        assertTrue(workerScript.code.contains("const HDR_LEN = 10"))
+        assertTrue(workerScript.code.contains("const FLAG_PADDED = 1"))
+        assertTrue(workerScript.code.contains("crypto.subtle.digest('SHA-256'"))
+        assertTrue(workerScript.code.contains("rxOff"))
+        assertTrue(workerScript.code.contains("txOff"))
+        assertTrue(workerScript.code.contains("PROXY_IP"))
+        assertTrue(workerScript.code.contains("'x-frame-options': 'DENY'"))
+        assertEquals("rftp-secret-token-777", workerScript.envBindings["SECRET"])
+        assertEquals("172.67.70.244:443", workerScript.envBindings["PROXY_IP"])
+    }
 }
-
-
-
-
-

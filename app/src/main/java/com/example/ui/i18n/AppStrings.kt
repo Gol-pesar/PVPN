@@ -53,6 +53,7 @@ interface AppStrings {
     val protocolAmir2Name: String
     val protocolAmir21Name: String
     val protocolAmir4Name: String
+    val protocolRftp1Name: String
     val protocolSelectorTitle: String
     val secretHint: String
     val proxyDomainHint: String
@@ -166,6 +167,7 @@ interface AppStrings {
     val signupPresetAmir2: String
     val signupPresetAmir21: String
     val signupPresetAmir4: String
+    val signupPresetRftp1: String
     val signupPresetCustom: String
     val signupWorkerNameLabel: String
     val signupWorkerUrlLabel: String
@@ -388,6 +390,10 @@ interface AppStrings {
     val settingsWebCamoFrontingSubtitle: String
     val settingsWebCamoFrontingSniLabel: String
     val settingsWebCamoFrontingSniHint: String
+    val homeQuickToolsTitle: String
+    val homeMoreToolsLabel: String
+    val settingsAdvancedEngineTitle: String
+    val settingsAdvancedEngineSubtitle: String
     val autoDetectAction: String
     val autoDetectTitle: String
     val autoDetectSubtitle: String
@@ -476,6 +482,7 @@ private object FaStrings : AppStrings {
     override val protocolAmir2Name = "AMIR2"
     override val protocolAmir21Name = "AMIR2.1"
     override val protocolAmir4Name = "AMIR4"
+    override val protocolRftp1Name = "RFTPv1"
     override val protocolSelectorTitle = "نوع پروتکل"
     override val secretHint = "کلید رمز (Secret)"
     override val proxyDomainHint = "دامنه دریافت Proxy IP (DoH)"
@@ -505,11 +512,11 @@ private object FaStrings : AppStrings {
     override val themeModeSystem = "خودکار سیستم"
     override val themeModeLight = "روشن"
     override val themeModeDark = "تاریک"
-    override val themePumpkinName = "زرد کدوحلوایی"
-    override val themeEmeraldName = "سبز زمردی"
-    override val themeCobaltName = "آبی یاقوتی"
-    override val themeCrimsonName = "قرمز یاقوتی"
-    override val themeAmethystName = "بنفش سلطنتی"
+    override val themePumpkinName = "تیتانیوم کلاسیک"
+    override val themeEmeraldName = "زمرد مات"
+    override val themeCobaltName = "فولاد آبی"
+    override val themeCrimsonName = "زرشکی سنگین"
+    override val themeAmethystName = "برنز اصیل"
     override val closeAction = "بستن"
     override val themeSystemDesc = "تم مطابق تنظیمات سیستم"
     override val themeDarkDesc = "حالت تاریک"
@@ -588,7 +595,8 @@ private object FaStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (رمز)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
-    override val signupPresetAmir4 = "AMIR4 (جدید)"
+    override val signupPresetAmir4 = "AMIR4"
+    override val signupPresetRftp1 = "RFTPv1 (مالتی‌پلکس)"
     override val signupPresetCustom = "لینک دلخواه"
     override val signupWorkerNameLabel = "نام ورکر"
     override val signupWorkerUrlLabel = "لینک فایل ورکر در GitHub"
@@ -811,6 +819,10 @@ private object FaStrings : AppStrings {
     override val settingsWebCamoFrontingSubtitle = "در TLS ClientHello نام دامنه مجاز کلودفلر (مثل www.speedtest.net) را می‌فرستد و آدرس ورکر را داخل HTTP رمزنگاری‌شده پنهان می‌کند (در صورت خطای ۴۰۳ روی ورکر رایگان، خودکار و بدون قطعی برمی‌گردد)"
     override val settingsWebCamoFrontingSniLabel = "دامنه مجاز فریب SNI / Mirror-Decoy"
     override val settingsWebCamoFrontingSniHint = "مثلاً www.speedtest.net"
+    override val homeQuickToolsTitle = "کنترل سریع مسیر"
+    override val homeMoreToolsLabel = "ابزارهای تکمیلی (فرگمنت و تلگرام)"
+    override val settingsAdvancedEngineTitle = "تنظیمات پیشرفته موتور"
+    override val settingsAdvancedEngineSubtitle = "پارامترهای تخصصی شبکه، پورت، هدر و مالتی‌پلکس"
     override val autoDetectAction = "تست خودکار سرعت و NOVA"
     override val autoDetectTitle = "تشخیص خودکار بر اساس سرعت دانلود و آپلود (NOVA)"
     override val autoDetectSubtitle = "۷ استراتژی انقلابی (شبیه‌ساز TLS 1.3 اسپیدتست، فریب مستقیم SNI، جریان HTTP/2 X-STREAM، برش دوگانه رکورد+TCP، سپر آپلود MSS، فرگمنت TCP و مستقیم پایه) را با دانلود و آپلود واقعی می‌سنجد و سریع‌ترین را انتخاب می‌کند"
@@ -886,6 +898,7 @@ private object EnStrings : AppStrings {
     override val protocolAmir2Name = "AMIR2"
     override val protocolAmir21Name = "AMIR2.1"
     override val protocolAmir4Name = "AMIR4"
+    override val protocolRftp1Name = "RFTPv1"
     override val protocolSelectorTitle = "Protocol Version"
     override val secretHint = "Secret Key"
     override val proxyDomainHint = "Proxy IP Domain (DoH)"
@@ -915,11 +928,11 @@ private object EnStrings : AppStrings {
     override val themeModeSystem = "System Auto"
     override val themeModeLight = "Light"
     override val themeModeDark = "Dark"
-    override val themePumpkinName = "Pumpkin Gold"
-    override val themeEmeraldName = "Emerald Cyber"
-    override val themeCobaltName = "Royal Cobalt"
-    override val themeCrimsonName = "Crimson Ruby"
-    override val themeAmethystName = "Amethyst Violet"
+    override val themePumpkinName = "Brushed Titanium"
+    override val themeEmeraldName = "Matte Pine"
+    override val themeCobaltName = "Steel Slate"
+    override val themeCrimsonName = "Oxblood"
+    override val themeAmethystName = "Brushed Bronze"
     override val closeAction = "Close"
     override val themeSystemDesc = "Follow system theme"
     override val themeDarkDesc = "Dark theme"
@@ -998,7 +1011,8 @@ private object EnStrings : AppStrings {
     override val signupPresetAmir1 = "AMIR1 (UUID)"
     override val signupPresetAmir2 = "AMIR2 (Secret)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
-    override val signupPresetAmir4 = "AMIR4 (New)"
+    override val signupPresetAmir4 = "AMIR4"
+    override val signupPresetRftp1 = "RFTPv1 (Mux)"
     override val signupPresetCustom = "Custom URL"
     override val signupWorkerNameLabel = "Worker Name"
     override val signupWorkerUrlLabel = "GitHub Worker URL"
@@ -1221,6 +1235,10 @@ private object EnStrings : AppStrings {
     override val settingsWebCamoFrontingSubtitle = "Sends a whitelisted Cloudflare SNI in TLS ClientHello while routing your Worker Host inside encrypted HTTP (auto-heals silently on HTTP 403/421 for free workers.dev)"
     override val settingsWebCamoFrontingSniLabel = "Decoy SNI / Mirror-Decoy Domain"
     override val settingsWebCamoFrontingSniHint = "e.g. www.speedtest.net"
+    override val homeQuickToolsTitle = "Quick Route Controls"
+    override val homeMoreToolsLabel = "More Tools (Fragment & Telegram)"
+    override val settingsAdvancedEngineTitle = "Advanced Engine Parameters"
+    override val settingsAdvancedEngineSubtitle = "Low-level transport, port hopping, framing & pool controls"
     override val autoDetectAction = "Auto-Detect NOVA Speed"
     override val autoDetectTitle = "NOVA Speed-Verified Auto-Detect (DL + UL)"
     override val autoDetectSubtitle = "Benchmarks 7 breakthrough strategies (Speedtest TLS 1.3 Mimic, Direct Fronting, HTTP/2 X-STREAM, Hybrid Record+TCP Desync, MSS Upload Shield, TCP Frag, Direct Baseline) with real Download + Upload + Ping"
