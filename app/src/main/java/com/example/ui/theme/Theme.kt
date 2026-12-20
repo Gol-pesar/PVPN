@@ -1,6 +1,6 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -15,19 +15,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.model.AppColorTheme
 import com.example.model.ThemePref
 
 /**
- * Classic rounded Material 3 shapes for PalaNG.
+ * Refined rounded Material 3 shapes for PalaNG.
  */
 val PalangShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
@@ -120,9 +116,9 @@ fun PalangTheme(
 }
 
 /**
- * Restored Classic Atmospheric PalaNG Leopard Backdrop:
- * Combines the original PalaNG ambient artwork and subtle leopard-spot silhouette texture
- * with a deep rich vignette scrim and radiant status aura glow at the top.
+ * Clean Atmospheric Luminous Backdrop (zero animal imagery):
+ * Renders a velvet gradient canvas with adaptive proportional aurora glows
+ * that respond dynamically to screen dimensions and active theme/VPN accent.
  */
 @Composable
 fun LeopardBackdrop(
@@ -132,58 +128,80 @@ fun LeopardBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val bg = MaterialTheme.colorScheme.background
+    val surfaceLow = MaterialTheme.colorScheme.surface
     val accent = ambientAccent ?: MaterialTheme.colorScheme.secondary
+    val primary = MaterialTheme.colorScheme.primary
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bg)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to if (isDark) surfaceLow else bg,
+                    0.35f to bg,
+                    1.0f to bg
+                )
+            )
     ) {
-        // 1. Original PalaNG atmospheric background artwork
-        Image(
-            painter = painterResource(id = R.drawable.img_leopard_bg_v2_1795800440704),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(if (isDark) 0.18f else 0.08f)
-        )
+        // Dynamic proportional luminous aurora mesh (scales cleanly on phones, foldables, tablets)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val minDim = size.minDimension.coerceAtLeast(1f)
+            val topCenter = Offset(size.width * 0.50f, size.height * 0.14f)
+            val topRadius = minDim * 0.95f
 
-        // 2. Signature subtle leopard-spot texture veil
-        Image(
-            painter = painterResource(id = R.drawable.img_leopard_pattern_mask),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(if (isDark) 0.065f else 0.045f)
-        )
+            // 1. Primary top-center luminous halo
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to accent.copy(alpha = if (isDark) 0.24f else 0.14f),
+                    0.36f to accent.copy(alpha = if (isDark) 0.10f else 0.055f),
+                    0.75f to Color.Transparent,
+                    center = topCenter,
+                    radius = topRadius
+                ),
+                radius = topRadius,
+                center = topCenter
+            )
 
-        // 3. Protective vignette scrim so cards and typography stay razor-sharp
+            // 2. Subtle warm/cool upper-corner ambient bloom
+            val sideCenter = Offset(size.width * 0.88f, size.height * 0.42f)
+            val sideRadius = minDim * 0.72f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to primary.copy(alpha = if (isDark) 0.11f else 0.065f),
+                    0.48f to primary.copy(alpha = if (isDark) 0.035f else 0.02f),
+                    1.0f to Color.Transparent,
+                    center = sideCenter,
+                    radius = sideRadius
+                ),
+                radius = sideRadius,
+                center = sideCenter
+            )
+
+            // 3. Soft bottom-start counter balance glow
+            val bottomCenter = Offset(size.width * 0.12f, size.height * 0.84f)
+            val bottomRadius = minDim * 0.78f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    0.0f to accent.copy(alpha = if (isDark) 0.09f else 0.05f),
+                    0.50f to Color.Transparent,
+                    center = bottomCenter,
+                    radius = bottomRadius
+                ),
+                radius = bottomRadius,
+                center = bottomCenter
+            )
+        }
+
+        // Subtle vertical depth sheen so glass cards pop cleanly
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to bg.copy(alpha = if (isDark) 0.62f else 0.72f),
-                        0.38f to bg.copy(alpha = if (isDark) 0.78f else 0.85f),
-                        0.75f to bg.copy(alpha = if (isDark) 0.90f else 0.94f),
-                        1.0f to bg.copy(alpha = if (isDark) 0.96f else 0.98f)
-                    )
-                )
-        )
-
-        // 4. Radiant top status aura glow
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        0.0f to accent.copy(alpha = if (isDark) 0.24f else 0.14f),
-                        0.38f to accent.copy(alpha = if (isDark) 0.09f else 0.05f),
-                        0.72f to Color.Transparent,
-                        center = Offset(540f, 260f),
-                        radius = 860f
+                        0.0f to accent.copy(alpha = if (isDark) 0.05f else 0.03f),
+                        0.28f to Color.Transparent,
+                        0.82f to Color.Transparent,
+                        1.0f to bg.copy(alpha = if (isDark) 0.55f else 0.35f)
                     )
                 )
         )
@@ -193,18 +211,18 @@ fun LeopardBackdrop(
 }
 
 /**
- * Luminous specular border brush for classic rounded PalaNG glassmorphic cards.
+ * Luminous specular border brush for refined glassmorphic PalaNG cards.
  */
 fun specularBorderBrush(
     isDark: Boolean,
     outline: Color,
     accent: Color? = null
 ): Brush {
-    val top = accent?.copy(alpha = if (isDark) 0.72f else 0.62f)
-        ?: if (isDark) Color.White.copy(alpha = 0.16f) else outline.copy(alpha = 0.92f)
-    val mid = accent?.copy(alpha = if (isDark) 0.38f else 0.34f)
-        ?: outline.copy(alpha = if (isDark) 0.60f else 0.70f)
-    val bottom = accent?.copy(alpha = if (isDark) 0.20f else 0.20f)
+    val top = accent?.copy(alpha = if (isDark) 0.78f else 0.66f)
+        ?: if (isDark) Color.White.copy(alpha = 0.18f) else outline.copy(alpha = 0.92f)
+    val mid = accent?.copy(alpha = if (isDark) 0.40f else 0.36f)
+        ?: outline.copy(alpha = if (isDark) 0.62f else 0.70f)
+    val bottom = accent?.copy(alpha = if (isDark) 0.22f else 0.20f)
         ?: outline.copy(alpha = if (isDark) 0.34f else 0.48f)
     return Brush.verticalGradient(listOf(top, mid, bottom))
 }

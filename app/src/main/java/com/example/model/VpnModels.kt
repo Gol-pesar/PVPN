@@ -66,6 +66,7 @@ enum class ThemePref(val id: String) {
 
 enum class AppColorTheme(val id: String) {
     PUMPKIN("pumpkin"),
+    GOLD("gold"),
     EMERALD("emerald"),
     COBALT("cobalt"),
     CRIMSON("crimson"),

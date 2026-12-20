@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader, ReadBuf, ReadHalf, WriteHalf};
 use tokio::net::{TcpSocket, TcpStream};
 use tokio::sync::{mpsc, watch, Mutex};
+use tokio::task::JoinSet;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
 use url::Url;
@@ -32,16 +33,22 @@ pub const DEFAULT_CLEAN_IPS: &[&str] = &[
 ];
 pub const DEFAULT_SUBPROTOS: &[&str] = &["chat.v2", "chat", "superchat", "echo"];
 pub const CHUNK_SIZE: usize = 65_536; // 64 KB
-pub const WS_POOL_SIZE: usize = 6;
-pub const AMIR2_WS_POOL_SIZE: usize = 8;
+pub const READER_BUF_SIZE: usize = CHUNK_SIZE * 2; // 128 KB
+pub const SOCKET_BUFFER_BYTES: u32 = 512 * 1024; // 512 KB high-BDP socket buffers
+pub const WS_POOL_SIZE: usize = 16;
+pub const AMIR2_WS_POOL_SIZE: usize = 20;
+pub const WS_POOL_MAX_AGE: Duration = Duration::from_secs(45);
+pub const MAX_PARALLEL_RACE_CLEAN_IPS: usize = 6;
+pub const MAX_PARALLEL_RACE_DIRECT_IPS: usize = 4;
+pub const RACE_STAGGER_MS: u64 = 30;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 pub const AMIR2_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const ACK_TIMEOUT: Duration = Duration::from_secs(6);
 pub const AMIR2_ACK_TIMEOUT: Duration = Duration::from_secs(5);
-pub const POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(120);
-pub const AMIR2_POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
-pub const POOL_RETRY_BACKOFF: Duration = Duration::from_millis(80);
-pub const AMIR2_POOL_RETRY_BACKOFF: Duration = Duration::from_millis(60);
+pub const POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(60);
+pub const AMIR2_POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(50);
+pub const POOL_RETRY_BACKOFF: Duration = Duration::from_millis(40);
+pub const AMIR2_POOL_RETRY_BACKOFF: Duration = Duration::from_millis(35);
 pub const WORKER_DNS_CACHE_TTL: Duration = Duration::from_secs(60);
 pub const SNI_REJECT_CACHE_TTL: Duration = Duration::from_secs(600);
 pub const DECOY_CLIENT_HELLO_COOLDOWN: Duration = Duration::from_secs(15);
@@ -693,10 +700,16 @@ impl AmirSession {
     }
 }
 
-/// Pre-warmed WebSocket connection pool (`WS_POOL_SIZE = 4`) matching the updated AMIR engine.
-/// Keeps TLS + WebSocket upgraded connections ready for 0ms stream startup.
+struct PooledWs {
+    stream: RawWsStream,
+    created_at: Instant,
+}
+
+/// High-concurrency pre-warmed WebSocket connection pool (`WS_POOL_SIZE = 16`, `AMIR2 = 20`).
+/// Keeps TLS + WebSocket upgraded connections hot across parallel tasks for 0ms stream startup,
+/// with automatic 45s stale connection eviction.
 pub struct WsPool {
-    rx: Arc<Mutex<mpsc::Receiver<RawWsStream>>>,
+    rx: Arc<Mutex<mpsc::Receiver<PooledWs>>>,
     dialer: Arc<AmirDialer>,
     cfg: Arc<AmirConfig>,
 }
@@ -710,14 +723,21 @@ impl WsPool {
         shutdown_rx: watch::Receiver<bool>,
     ) -> Arc<Self> {
         let size = pool_size.max(1);
-        let (tx, rx) = mpsc::channel::<RawWsStream>(size);
+        let (tx, rx) = mpsc::channel::<PooledWs>(size);
 
-        for _ in 0..size {
+        for idx in 0..size {
             let tx_worker = tx.clone();
             let cfg_c = Arc::clone(&cfg);
             let dialer_c = Arc::clone(&dialer);
             let mut shut = shutdown_rx.clone();
+            let initial_stagger = Duration::from_millis((idx as u64) * 18);
             rt.spawn(async move {
+                if !initial_stagger.is_zero() {
+                    tokio::select! {
+                        _ = shut.changed() => return,
+                        _ = tokio::time::sleep(initial_stagger) => {}
+                    }
+                }
                 loop {
                     if *shut.borrow() {
                         break;
@@ -728,9 +748,13 @@ impl WsPool {
                     };
                     match conn_res {
                         Ok(ws) => {
+                            let pooled = PooledWs {
+                                stream: ws,
+                                created_at: Instant::now(),
+                            };
                             let sent = tokio::select! {
                                 _ = shut.changed() => false,
-                                res = tx_worker.send(ws) => res.is_ok(),
+                                res = tx_worker.send(pooled) => res.is_ok(),
                             };
                             if !sent {
                                 break;
@@ -758,11 +782,15 @@ impl WsPool {
     pub async fn acquire(&self) -> Result<(RawWsStream, bool), String> {
         {
             let mut guard = self.rx.lock().await;
-            if let Ok(ws) = guard.try_recv() {
-                return Ok((ws, true));
+            while let Ok(pooled) = guard.try_recv() {
+                if pooled.created_at.elapsed() < WS_POOL_MAX_AGE {
+                    return Ok((pooled.stream, true));
+                }
             }
-            if let Ok(Some(ws)) = tokio::time::timeout(self.cfg.pool_wait_timeout(), guard.recv()).await {
-                return Ok((ws, true));
+            if let Ok(Some(pooled)) = tokio::time::timeout(self.cfg.pool_wait_timeout(), guard.recv()).await {
+                if pooled.created_at.elapsed() < WS_POOL_MAX_AGE {
+                    return Ok((pooled.stream, true));
+                }
             }
         }
         let fresh = self.dialer.ws_connect(&self.cfg).await?;
@@ -1002,6 +1030,8 @@ impl AmirDialer {
             TcpSocket::new_v6()?
         };
         crate::protect_fd(socket.as_raw_fd());
+        let _ = socket.set_recv_buffer_size(SOCKET_BUFFER_BYTES);
+        let _ = socket.set_send_buffer_size(SOCKET_BUFFER_BYTES);
         let stream = socket.connect(addr).await?;
         let _ = stream.set_nodelay(true);
         Ok(stream)
@@ -1214,7 +1244,7 @@ impl AmirDialer {
         };
 
         let (rh, wh) = tokio::io::split(stream);
-        let mut reader = BufReader::with_capacity(CHUNK_SIZE, rh);
+        let mut reader = BufReader::with_capacity(READER_BUF_SIZE, rh);
         let writer = Arc::new(Mutex::new(wh));
 
         let mut ws_key_raw = [0u8; 16];
@@ -1332,7 +1362,127 @@ impl AmirDialer {
         Err(last_err)
     }
 
-    pub async fn ws_connect(&self, cfg: &AmirConfig) -> Result<RawWsStream, String> {
+    async fn race_ws_addrs(
+        self: &Arc<Self>,
+        cfg: &AmirConfig,
+        addrs: Vec<SocketAddr>,
+        use_ip_as_upstream_target: bool,
+        path_and_query: &str,
+        host: &str,
+        port: u16,
+        subproto: &str,
+        is_tls: bool,
+        connect_timeout: Duration,
+        record_rtt: bool,
+    ) -> Result<RawWsStream, String> {
+        if addrs.is_empty() {
+            return Err("No target addresses to dial".to_string());
+        }
+        if addrs.len() == 1 {
+            let addr = addrs[0];
+            let dial_start = Instant::now();
+            let ip_str = addr.ip().to_string();
+            let upstream_opt = if use_ip_as_upstream_target {
+                Some(ip_str.as_str())
+            } else {
+                None
+            };
+            let dial_future = self.dial_ws_addr_with_sni(
+                cfg,
+                Some(addr),
+                upstream_opt,
+                path_and_query,
+                host,
+                port,
+                subproto,
+                is_tls,
+                connect_timeout,
+            );
+            return match tokio::time::timeout(connect_timeout, dial_future).await {
+                Ok(Ok(pair)) => {
+                    if record_rtt {
+                        self.record_clean_ip_rtt(addr.ip(), dial_start.elapsed().as_millis() as u64);
+                    }
+                    Ok(pair)
+                }
+                Ok(Err(e)) => {
+                    if record_rtt {
+                        self.penalize_clean_ip(addr.ip());
+                    }
+                    Err(e)
+                }
+                Err(_) => {
+                    if record_rtt {
+                        self.penalize_clean_ip(addr.ip());
+                    }
+                    Err("Endpoint dial timeout".to_string())
+                }
+            };
+        }
+
+        let mut set: JoinSet<Result<(IpAddr, RawWsStream, u64), (IpAddr, String)>> = JoinSet::new();
+        for (idx, addr) in addrs.into_iter().enumerate() {
+            let dialer = Arc::clone(self);
+            let cfg_owned = cfg.clone();
+            let pq_owned = path_and_query.to_string();
+            let host_owned = host.to_string();
+            let sub_owned = subproto.to_string();
+            let stagger = Duration::from_millis((idx as u64) * RACE_STAGGER_MS);
+
+            set.spawn(async move {
+                if !stagger.is_zero() {
+                    tokio::time::sleep(stagger).await;
+                }
+                let dial_start = Instant::now();
+                let ip = addr.ip();
+                let ip_str = ip.to_string();
+                let upstream_opt = if use_ip_as_upstream_target {
+                    Some(ip_str.as_str())
+                } else {
+                    None
+                };
+                let dial_future = dialer.dial_ws_addr_with_sni(
+                    &cfg_owned,
+                    Some(addr),
+                    upstream_opt,
+                    &pq_owned,
+                    &host_owned,
+                    port,
+                    &sub_owned,
+                    is_tls,
+                    connect_timeout,
+                );
+                match tokio::time::timeout(connect_timeout, dial_future).await {
+                    Ok(Ok(pair)) => Ok((ip, pair, dial_start.elapsed().as_millis() as u64)),
+                    Ok(Err(e)) => Err((ip, e)),
+                    Err(_) => Err((ip, "Endpoint dial timeout".to_string())),
+                }
+            });
+        }
+
+        let mut last_err = "All parallel dial candidates failed".to_string();
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok(Ok((ip, pair, rtt_ms))) => {
+                    if record_rtt {
+                        self.record_clean_ip_rtt(ip, rtt_ms);
+                    }
+                    set.abort_all();
+                    return Ok(pair);
+                }
+                Ok(Err((ip, e))) => {
+                    if record_rtt {
+                        self.penalize_clean_ip(ip);
+                    }
+                    last_err = e;
+                }
+                Err(_) => {}
+            }
+        }
+        Err(last_err)
+    }
+
+    pub async fn ws_connect(self: &Arc<Self>, cfg: &AmirConfig) -> Result<RawWsStream, String> {
         let normalized_url = if cfg.worker_url.starts_with("ws://")
             || cfg.worker_url.starts_with("wss://")
         {
@@ -1368,34 +1518,28 @@ impl AmirDialer {
             let clean_ips = cfg.clean_ips();
             if !clean_ips.is_empty() {
                 let ordered = self.order_clean_ips(&clean_ips);
-                for ip in ordered.into_iter().take(4) {
-                    let dial_start = Instant::now();
-                    let ip_str = ip.to_string();
-                    let dial_future = self.dial_ws_addr_with_sni(
+                let race_addrs: Vec<SocketAddr> = ordered
+                    .into_iter()
+                    .take(MAX_PARALLEL_RACE_CLEAN_IPS)
+                    .map(|ip| SocketAddr::new(ip, port))
+                    .collect();
+                match self
+                    .race_ws_addrs(
                         cfg,
-                        Some(SocketAddr::new(ip, port)),
-                        Some(ip_str.as_str()),
+                        race_addrs,
+                        true,
                         &path_and_query,
                         &host,
                         port,
                         &subproto,
                         is_tls,
                         connect_timeout,
-                    );
-                    match tokio::time::timeout(connect_timeout, dial_future).await {
-                        Ok(Ok(pair)) => {
-                            self.record_clean_ip_rtt(ip, dial_start.elapsed().as_millis() as u64);
-                            return Ok(pair);
-                        }
-                        Ok(Err(e)) => {
-                            self.penalize_clean_ip(ip);
-                            clean_err = Some(e);
-                        }
-                        Err(_) => {
-                            self.penalize_clean_ip(ip);
-                            clean_err = Some("Clean IP timeout".to_string());
-                        }
-                    }
+                        true,
+                    )
+                    .await
+                {
+                    Ok(pair) => return Ok(pair),
+                    Err(e) => clean_err = Some(e),
                 }
             }
         }
@@ -1419,27 +1563,32 @@ impl AmirDialer {
         }
 
         let addrs = self.resolve_worker_addrs(&host, port, connect_timeout).await?;
+        let direct_ips: Vec<IpAddr> = addrs.iter().map(|a| a.ip()).collect();
+        let ordered_direct = self.order_clean_ips(&direct_ips);
+        let race_direct: Vec<SocketAddr> = ordered_direct
+            .into_iter()
+            .take(MAX_PARALLEL_RACE_DIRECT_IPS)
+            .map(|ip| SocketAddr::new(ip, port))
+            .collect();
 
-        let mut last_err = clean_err.unwrap_or_else(|| "No addresses resolved for worker".to_string());
-        for addr in addrs {
-            let dial_future = self.dial_ws_addr_with_sni(
+        match self
+            .race_ws_addrs(
                 cfg,
-                Some(addr),
-                None,
+                race_direct,
+                false,
                 &path_and_query,
                 &host,
                 port,
                 &subproto,
                 is_tls,
                 connect_timeout,
-            );
-            match tokio::time::timeout(connect_timeout, dial_future).await {
-                Ok(Ok(pair)) => return Ok(pair),
-                Ok(Err(e)) => last_err = e,
-                Err(_) => last_err = "Direct worker timeout".to_string(),
-            }
+                true,
+            )
+            .await
+        {
+            Ok(pair) => Ok(pair),
+            Err(e) => Err(clean_err.unwrap_or(e)),
         }
-        Err(last_err)
     }
 
     async fn handshake_amir(
@@ -1491,7 +1640,7 @@ impl AmirDialer {
     }
 
     pub async fn open_tunnel_with_pool(
-        &self,
+        self: &Arc<Self>,
         pool: Option<&WsPool>,
         cfg: &AmirConfig,
         target_host: &str,
@@ -1514,7 +1663,7 @@ impl AmirDialer {
     }
 
     pub async fn open_tunnel(
-        &self,
+        self: &Arc<Self>,
         cfg: &AmirConfig,
         target_host: &str,
         target_port: u16,
@@ -1522,7 +1671,7 @@ impl AmirDialer {
         self.open_tunnel_with_pool(None, cfg, target_host, target_port).await
     }
 
-    pub async fn measure_latency(&self, cfg: &AmirConfig) -> Result<i64, String> {
+    pub async fn measure_latency(self: &Arc<Self>, cfg: &AmirConfig) -> Result<i64, String> {
         let start = Instant::now();
         let mut sess = self.open_tunnel(cfg, "8.8.8.8", 443).await?;
         let elapsed = start.elapsed().as_millis().max(1) as i64;

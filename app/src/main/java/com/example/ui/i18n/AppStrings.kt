@@ -83,6 +83,7 @@ interface AppStrings {
     val themeModeLight: String
     val themeModeDark: String
     val themePumpkinName: String
+    val themeGoldName: String
     val themeEmeraldName: String
     val themeCobaltName: String
     val themeCrimsonName: String
@@ -342,6 +343,7 @@ interface AppStrings {
 
     fun colorThemeName(theme: AppColorTheme): String = when (theme) {
         AppColorTheme.PUMPKIN -> themePumpkinName
+        AppColorTheme.GOLD -> themeGoldName
         AppColorTheme.EMERALD -> themeEmeraldName
         AppColorTheme.COBALT -> themeCobaltName
         AppColorTheme.CRIMSON -> themeCrimsonName
@@ -433,6 +435,7 @@ private object FaStrings : AppStrings {
     override val themeModeLight = "روشن"
     override val themeModeDark = "تاریک"
     override val themePumpkinName = "کدو حلوایی (پیش‌فرض)"
+    override val themeGoldName = "زرد طلایی"
     override val themeEmeraldName = "زمردی"
     override val themeCobaltName = "آبی کوبالت"
     override val themeCrimsonName = "یاقوتی"
@@ -770,6 +773,7 @@ private object EnStrings : AppStrings {
     override val themeModeLight = "Light"
     override val themeModeDark = "Dark"
     override val themePumpkinName = "Pumpkin (Default)"
+    override val themeGoldName = "Golden Yellow"
     override val themeEmeraldName = "Emerald"
     override val themeCobaltName = "Cobalt"
     override val themeCrimsonName = "Crimson"

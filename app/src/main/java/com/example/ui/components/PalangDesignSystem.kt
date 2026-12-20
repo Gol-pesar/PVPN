@@ -69,19 +69,20 @@ fun PalangPanel(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val bg = containerColor ?: if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f)
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
     }
     val sheenBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
         colors = if (isDark) {
             listOf(
-                (accentBorder ?: Color.White).copy(alpha = if (accentBorder != null) 0.09f else 0.045f),
+                (accentBorder ?: MaterialTheme.colorScheme.primary).copy(alpha = if (accentBorder != null) 0.11f else 0.055f),
+                Color.White.copy(alpha = 0.015f),
                 Color.Transparent
             )
         } else {
             listOf(
-                (accentBorder ?: MaterialTheme.colorScheme.secondary).copy(alpha = if (accentBorder != null) 0.05f else 0.02f),
+                (accentBorder ?: MaterialTheme.colorScheme.primary).copy(alpha = if (accentBorder != null) 0.065f else 0.03f),
                 Color.Transparent
             )
         }

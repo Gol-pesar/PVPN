@@ -24,12 +24,15 @@ import java.net.URI
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
@@ -295,7 +298,8 @@ private data class PreWarmedWs(
     val input: BufferedInputStream,
     val rawOutput: OutputStream,
     val viaCleanIp: Boolean,
-    val routeLabel: String
+    val routeLabel: String,
+    val createdAtMs: Long = System.currentTimeMillis()
 )
 
 /**
@@ -324,8 +328,12 @@ class DirectAmirDialer(
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
         private const val ACK_TIMEOUT_MS = 6_000
-        private const val POOL_WAIT_MS = 120L
-        private const val POOL_RETRY_MS = 80L
+        private const val POOL_WAIT_MS = 60L
+        private const val POOL_RETRY_MS = 40L
+        private const val POOL_MAX_AGE_MS = 45_000L
+        private const val SOCKET_BUFFER_BYTES = 512 * 1024
+        private const val MAX_PARALLEL_RACE_CANDIDATES = 6
+        private const val RACE_STAGGER_MS = 30L
         private const val WORKER_DNS_TTL_MS = 60_000L
         private const val SNI_REJECT_TTL_MS = 10 * 60_000L
         private const val INPUT_BUFFER_BYTES = AmirProtocol.STREAM_BUFFER
@@ -430,6 +438,118 @@ class DirectAmirDialer(
                 Thread(r, "palang-nat64-dns").apply { isDaemon = true }
             }
         )
+
+        private val raceExecutor = Executors.newCachedThreadPool(
+            ThreadFactory { r ->
+                Thread(r, "palang-parallel-race").apply { isDaemon = true }
+            }
+        )
+
+        /**
+         * Happy-Eyeballs multi-threaded parallel racer:
+         * launches up to [maxConcurrency] candidate dials concurrently (staggered by [staggerMs]
+         * so the historically fastest IP gets first shot while backups race in parallel).
+         * Returns the first winner immediately and cancels/closes all slower losers.
+         */
+        internal fun <T : Any> raceCandidatesParallel(
+            candidates: List<String>,
+            staggerMs: Long = RACE_STAGGER_MS,
+            maxConcurrency: Int = MAX_PARALLEL_RACE_CANDIDATES,
+            onWinnerRtt: ((String, Long) -> Unit)? = null,
+            onFailure: ((String) -> Unit)? = null,
+            closeUnused: (T) -> Unit,
+            dialOne: (candidate: String, cancelSignal: AtomicBoolean, registerSocket: (Socket) -> Unit) -> T
+        ): Pair<String, T> {
+            val batch = candidates.distinct().take(maxConcurrency.coerceAtLeast(1))
+            require(batch.isNotEmpty()) { "No candidates to race" }
+            if (batch.size == 1) {
+                val ip = batch.first()
+                val startNs = System.nanoTime()
+                return try {
+                    val res = dialOne(ip, AtomicBoolean(false)) {}
+                    val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                    onWinnerRtt?.invoke(ip, rttMs)
+                    ip to res
+                } catch (e: Exception) {
+                    onFailure?.invoke(ip)
+                    throw e
+                }
+            }
+
+            val cancelled = AtomicBoolean(false)
+            val winner = AtomicReference<Pair<String, T>?>(null)
+            val lastError = AtomicReference<Exception?>(null)
+            val remaining = AtomicInteger(batch.size)
+            val doneLatch = CountDownLatch(1)
+            val inFlightSockets = CopyOnWriteArrayList<Pair<String, Socket>>()
+
+            for ((idx, candidate) in batch.withIndex()) {
+                val delayMs = idx * staggerMs
+                raceExecutor.execute {
+                    try {
+                        if (delayMs > 0L) {
+                            var waited = 0L
+                            while (waited < delayMs) {
+                                if (cancelled.get()) return@execute
+                                val slice = minOf(10L, delayMs - waited)
+                                Thread.sleep(slice)
+                                waited += slice
+                            }
+                        }
+                        if (cancelled.get()) return@execute
+
+                        val startNs = System.nanoTime()
+                        val result = dialOne(candidate, cancelled) { sock ->
+                            if (cancelled.get()) {
+                                runCatching { sock.close() }
+                            } else {
+                                inFlightSockets.add(candidate to sock)
+                            }
+                        }
+                        val rttMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                        if (winner.compareAndSet(null, candidate to result)) {
+                            cancelled.set(true)
+                            onWinnerRtt?.invoke(candidate, rttMs)
+                            doneLatch.countDown()
+                            // Immediately abort all losing sockets so stalled handshakes never linger
+                            for ((sockCandidate, sock) in inFlightSockets) {
+                                if (sockCandidate != candidate) {
+                                    runCatching { sock.close() }
+                                }
+                            }
+                        } else {
+                            runCatching { closeUnused(result) }
+                        }
+                    } catch (e: Exception) {
+                        if (!cancelled.get()) {
+                            onFailure?.invoke(candidate)
+                            lastError.set(e)
+                        }
+                    } finally {
+                        if (remaining.decrementAndGet() == 0) {
+                            doneLatch.countDown()
+                        }
+                    }
+                }
+            }
+
+            try {
+                doneLatch.await()
+            } catch (ie: InterruptedException) {
+                cancelled.set(true)
+                for ((_, sock) in inFlightSockets) {
+                    runCatching { sock.close() }
+                }
+                Thread.currentThread().interrupt()
+                throw IOException("Parallel dial interrupted", ie)
+            }
+
+            val won = winner.get()
+            if (won != null) {
+                return won
+            }
+            throw lastError.get() ?: IOException("All parallel dial candidates failed")
+        }
 
         private fun resolveAllHostsCached(host: String): List<InetAddress> {
             val clean = host.trim().removePrefix("[").removeSuffix("]")
@@ -554,7 +674,15 @@ class DirectAmirDialer(
         }
 
         for (idx in 1..count) {
+            val staggerStartMs = (idx - 1) * 18L
             val t = Thread({
+                if (staggerStartMs > 0L) {
+                    try {
+                        Thread.sleep(staggerStartMs)
+                    } catch (_: InterruptedException) {
+                        return@Thread
+                    }
+                }
                 while (poolRunning.get()) {
                     try {
                         val ws = connectRawWs(profile)
@@ -564,6 +692,9 @@ class DirectAmirDialer(
                         }
                         var enqueued = false
                         while (poolRunning.get() && !enqueued) {
+                            if (System.currentTimeMillis() - ws.createdAtMs >= POOL_MAX_AGE_MS) {
+                                break
+                            }
                             enqueued = queue.offer(ws, 400L, TimeUnit.MILLISECONDS)
                         }
                         if (!enqueued) {
@@ -610,6 +741,9 @@ class DirectAmirDialer(
         return "${profile.id}|${profile.protocol.id}|${profile.proxyIp}|${profile.workerUrl}|${profile.workerHost}|${profile.useCleanIp}|${profile.cleanIp}|${upstreamProxy.enabled}|${upstreamProxy.type.id}|${upstreamProxy.host}|${upstreamProxy.port}|${frag.enabled}|${frag.mode.id}|${frag.lengthMin}-${frag.lengthMax}|${frag.intervalMinMs}-${frag.intervalMaxMs}|${sniSpoof.enabled}|${sniSpoof.resolvedSniHost()}"
     }
 
+    private fun isPooledWsFresh(ws: PreWarmedWs): Boolean =
+        !ws.socket.isClosed && (System.currentTimeMillis() - ws.createdAtMs) < POOL_MAX_AGE_MS
+
     private fun acquireRawWs(profile: VpnProfile, usePool: Boolean): Pair<PreWarmedWs, Boolean> {
         val waitMs = if (profile.protocol.isV2Family) {
             AmirProtocol.AMIR2_POOL_WAIT_MS
@@ -620,7 +754,7 @@ class DirectAmirDialer(
         if (usePool && poolRunning.get() && queue != null && poolProfileKey == profilePoolKey(profile)) {
             while (true) {
                 val ws = queue.poll() ?: break
-                if (!ws.socket.isClosed) {
+                if (isPooledWsFresh(ws)) {
                     return ws to true
                 }
                 runCatching { ws.socket.close() }
@@ -628,7 +762,7 @@ class DirectAmirDialer(
             runCatching { queue.poll(waitMs, TimeUnit.MILLISECONDS) }
                 .getOrNull()
                 ?.let { ws ->
-                    if (!ws.socket.isClosed) {
+                    if (isPooledWsFresh(ws)) {
                         return ws to true
                     }
                     runCatching { ws.socket.close() }
@@ -742,34 +876,33 @@ class DirectAmirDialer(
 
         var cleanError: Exception? = null
         if (profile.useCleanIp && cleanIps.isNotEmpty()) {
-            val ordered = orderBaselineIps(cleanIps)
-            val tries = ordered.take(6)
-            for ((idx, cleanIp) in tries.withIndex()) {
-                val startNs = System.nanoTime()
-                val stepTimeout = if (tries.size > 1 && idx < tries.lastIndex) {
-                    minOf(connectTimeoutMs, 3_000)
-                } else {
-                    connectTimeoutMs
-                }
-                try {
-                    val ws = dialWsEndpoint(
+            val ordered = orderBaselineIps(cleanIps).take(MAX_PARALLEL_RACE_CANDIDATES)
+            try {
+                val (_, wonWs) = raceCandidatesParallel(
+                    candidates = ordered,
+                    staggerMs = RACE_STAGGER_MS,
+                    maxConcurrency = MAX_PARALLEL_RACE_CANDIDATES,
+                    onWinnerRtt = { ip, rttMs -> recordBaselineIpRtt(ip, rttMs) },
+                    onFailure = { ip -> penalizeBaselineIp(ip) },
+                    closeUnused = { ws -> runCatching { ws.socket.close() } }
+                ) { cleanIp, cancelSignal, registerSocket ->
+                    if (cancelSignal.get()) throw IOException("Race already won")
+                    dialWsEndpoint(
                         dialHost = cleanIp,
                         workerHost = workerHost,
                         port = port,
                         pathAndQuery = pathAndQuery,
                         isTls = isTls,
                         subprotocol = subproto,
-                        connectTimeoutMs = stepTimeout,
+                        connectTimeoutMs = connectTimeoutMs,
                         viaCleanIp = true,
-                        routeLabel = "Clean IP ($cleanIp)"
+                        routeLabel = "Clean IP ($cleanIp)",
+                        registerSocket = registerSocket
                     )
-                    val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-                    recordBaselineIpRtt(cleanIp, dialMs)
-                    return ws
-                } catch (e: Exception) {
-                    penalizeBaselineIp(cleanIp)
-                    cleanError = e
                 }
+                return wonWs
+            } catch (e: Exception) {
+                cleanError = e
             }
         }
 
@@ -788,35 +921,31 @@ class DirectAmirDialer(
                 }.take(4)
                 val orderedDirectIps = orderBaselineIps(rawDirectIps)
 
-                var lastDirectErr: Exception? = null
-                for ((idx, ip) in orderedDirectIps.withIndex()) {
-                    val startNs = System.nanoTime()
-                    val stepTimeout = if (orderedDirectIps.size > 1 && idx < orderedDirectIps.lastIndex) {
-                        minOf(connectTimeoutMs, 3_000)
-                    } else {
-                        connectTimeoutMs
-                    }
-                    try {
-                        val ws = dialWsEndpoint(
+                try {
+                    val (_, wonWs) = raceCandidatesParallel(
+                        candidates = orderedDirectIps,
+                        staggerMs = RACE_STAGGER_MS,
+                        maxConcurrency = 4,
+                        onWinnerRtt = { ip, rttMs -> recordBaselineIpRtt(ip, rttMs) },
+                        onFailure = { ip -> penalizeBaselineIp(ip) },
+                        closeUnused = { ws -> runCatching { ws.socket.close() } }
+                    ) { ip, cancelSignal, registerSocket ->
+                        if (cancelSignal.get()) throw IOException("Race already won")
+                        dialWsEndpoint(
                             dialHost = ip,
                             workerHost = workerHost,
                             port = port,
                             pathAndQuery = pathAndQuery,
                             isTls = isTls,
                             subprotocol = subproto,
-                            connectTimeoutMs = stepTimeout,
+                            connectTimeoutMs = connectTimeoutMs,
                             viaCleanIp = false,
-                            routeLabel = "Direct ($workerHost)"
+                            routeLabel = "Direct ($workerHost)",
+                            registerSocket = registerSocket
                         )
-                        val dialMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-                        recordBaselineIpRtt(ip, dialMs)
-                        return ws
-                    } catch (e: Exception) {
-                        penalizeBaselineIp(ip)
-                        lastDirectErr = e
                     }
-                }
-                if (lastDirectErr != null) {
+                    return wonWs
+                } catch (lastDirectErr: Exception) {
                     if (cleanError != null) {
                         throw IOException(
                             "CleanIP failed (${cleanError.message}); Direct failed (${lastDirectErr.message})",
@@ -932,7 +1061,8 @@ class DirectAmirDialer(
         subprotocol: String,
         connectTimeoutMs: Int,
         viaCleanIp: Boolean,
-        routeLabel: String
+        routeLabel: String,
+        registerSocket: ((Socket) -> Unit)? = null
     ): PreWarmedWs {
         if (isTls && sniSpoof.isUsable && !upstreamProxy.isUsable) {
             runCatching { resolveHostCached(dialHost) }.getOrNull()?.let { addr ->
@@ -963,6 +1093,7 @@ class DirectAmirDialer(
                     viaCleanIp = viaCleanIp,
                     routeLabel = routeLabel,
                     attempt = attempt,
+                    registerSocket = registerSocket,
                     onTcpConnected = { tcpConnected = true },
                     onTlsHandshakeCompleted = { tlsHandshakeCompleted = true }
                 )
@@ -1001,15 +1132,20 @@ class DirectAmirDialer(
         viaCleanIp: Boolean,
         routeLabel: String,
         attempt: SniAttempt,
+        registerSocket: ((Socket) -> Unit)? = null,
         onTcpConnected: () -> Unit,
         onTlsHandshakeCompleted: () -> Unit
     ): PreWarmedWs {
         val rawSocket = Socket()
         var activeSocket: Socket = rawSocket
         try {
+            registerSocket?.invoke(rawSocket)
             socketProtector?.invoke(rawSocket)
             rawSocket.tcpNoDelay = true
             rawSocket.keepAlive = true
+            runCatching { rawSocket.receiveBufferSize = SOCKET_BUFFER_BYTES }
+            runCatching { rawSocket.sendBufferSize = SOCKET_BUFFER_BYTES }
+            runCatching { rawSocket.trafficClass = 0x10 } // IPTOS_LOWDELAY
 
             if (upstreamProxy.isUsable) {
                 val proxyAddr = resolveHostCached(upstreamProxy.host.trim())

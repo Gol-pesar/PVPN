@@ -29,6 +29,8 @@ static ACTIVE_CORE: OnceLock<Mutex<Option<ActiveCore>>> = OnceLock::new();
 fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
         Builder::new_multi_thread()
+            .worker_threads(12)
+            .max_blocking_threads(64)
             .enable_all()
             .thread_name("palang-rust-tokio")
             .build()

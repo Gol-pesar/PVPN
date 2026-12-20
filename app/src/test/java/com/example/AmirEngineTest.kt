@@ -187,11 +187,11 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `tunnel engine defaults match MTU 1500, 64KB chunk size, WS pool size 4, 128KB stream buffer, and multi-IP and subproto pools`() {
+    fun `tunnel engine defaults match MTU 1500, 64KB chunk size, high-concurrency WS pool, 128KB stream buffer, and multi-IP and subproto pools`() {
         assertEquals("1.1.1.1", VpnProfile.DEFAULT_DNS)
         assertEquals(1500, com.example.vpn.TunBridge.TUN_MTU)
         assertEquals(65_536, AmirProtocol.CHUNK_SIZE)
-        assertEquals(6, AmirProtocol.WS_POOL_SIZE)
+        assertEquals(16, AmirProtocol.WS_POOL_SIZE)
         assertEquals(32_768, AmirProtocol.MIN_CHUNK)
         assertEquals(65_536, AmirProtocol.MAX_CHUNK)
         assertEquals(65_536, AmirProtocol.UPLOAD_CHUNK)
@@ -518,11 +518,11 @@ class AmirEngineTest {
 
     @Test
     fun `amir2ProxyScanner parses DoH IPv4 and IPv6 answers and matches updated AMIR2 tuning`() {
-        assertEquals(8, AmirProtocol.AMIR2_WS_POOL_SIZE)
+        assertEquals(20, AmirProtocol.AMIR2_WS_POOL_SIZE)
         assertEquals(5_000, AmirProtocol.AMIR2_CONNECT_TIMEOUT_MS)
         assertEquals(5_000, AmirProtocol.AMIR2_ACK_TIMEOUT_MS)
-        assertEquals(100L, AmirProtocol.AMIR2_POOL_WAIT_MS)
-        assertEquals(60L, AmirProtocol.AMIR2_POOL_RETRY_MS)
+        assertEquals(60L, AmirProtocol.AMIR2_POOL_WAIT_MS)
+        assertEquals(40L, AmirProtocol.AMIR2_POOL_RETRY_MS)
         assertEquals(1_200, AmirProtocol.AMIR2_TCP_PROBE_TIMEOUT_MS)
         assertEquals(1_200, com.example.vpn.Amir2ProxyScanner.TCP_PROBE_TIMEOUT_MS)
         assertEquals("chat.v2", AmirProtocol.AMIR2_SUBPROTOCOL)
@@ -545,12 +545,15 @@ class AmirEngineTest {
     }
 
     @Test
-    fun `appColorTheme resolves all 5 palettes and defaults to pumpkin`() {
+    fun `appColorTheme resolves all 6 palettes including gold and defaults to pumpkin`() {
         assertEquals(com.example.model.AppColorTheme.PUMPKIN, com.example.model.AppColorTheme.fromId(null))
         assertEquals(com.example.model.AppColorTheme.PUMPKIN, com.example.model.AppColorTheme.fromId("unknown"))
-        assertEquals(5, com.example.model.AppColorTheme.entries.size)
+        assertEquals(com.example.model.AppColorTheme.GOLD, com.example.model.AppColorTheme.fromId("gold"))
+        assertEquals(6, com.example.model.AppColorTheme.entries.size)
         for (theme in com.example.model.AppColorTheme.entries) {
             assertEquals(theme, com.example.model.AppColorTheme.fromId(theme.id))
+            val palette = com.example.ui.theme.accentPaletteFor(theme)
+            assertNotNull(palette)
         }
         assertEquals(com.example.model.AppColorTheme.PUMPKIN, com.example.data.StoredSettings().colorTheme)
     }
@@ -2177,6 +2180,42 @@ class AmirEngineTest {
         // Rejects empty or oversized SNI (>219 bytes)
         assertEquals(null, com.example.vpn.SniDecoyBuilder.buildClientHello(""))
         assertEquals(null, com.example.vpn.SniDecoyBuilder.buildClientHello("a".repeat(220)))
+    }
+
+    @Test
+    fun `parallel happy eyeballs racer returns fastest candidate and closes slower losers`() {
+        val closed = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val winners = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val start = System.currentTimeMillis()
+        val (wonIp, wonValue) = com.example.vpn.DirectAmirDialer.raceCandidatesParallel(
+            candidates = listOf("104.16.132.1", "104.16.132.2", "104.16.132.3"),
+            staggerMs = 15L,
+            maxConcurrency = 6,
+            onWinnerRtt = { ip, _ -> winners.add(ip) },
+            closeUnused = { v -> closed.add(v) }
+        ) { ip, _, _ ->
+            when (ip) {
+                "104.16.132.1" -> {
+                    Thread.sleep(220L)
+                    "slow-1"
+                }
+                "104.16.132.2" -> {
+                    Thread.sleep(25L)
+                    "fast-2"
+                }
+                else -> {
+                    Thread.sleep(260L)
+                    "slow-3"
+                }
+            }
+        }
+        val elapsed = System.currentTimeMillis() - start
+        assertEquals("104.16.132.2", wonIp)
+        assertEquals("fast-2", wonValue)
+        assertEquals(listOf("104.16.132.2"), winners.toList())
+        assertTrue("Expected fast winner under 180ms, took ${elapsed}ms", elapsed < 180L)
+        Thread.sleep(300L)
+        assertTrue("Expected slower completed losers to be closed: $closed", closed.contains("slow-1"))
     }
 
     private fun readAsciiLine(input: java.io.BufferedInputStream): String? {
