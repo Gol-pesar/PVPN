@@ -162,7 +162,7 @@ fun SniSpoofSettingsCard(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             SniSpoofConfig.PRESET_SNIS.forEach { preset ->
-                                val selected = SniSpoofConfig.normalizeHost(hostInput) == preset
+                                val selected = SniSpoofConfig.normalizeHost(hostInput).equals(preset, ignoreCase = true)
                                 Surface(
                                     onClick = { hostInput = preset },
                                     shape = RoundedCornerShape(50),

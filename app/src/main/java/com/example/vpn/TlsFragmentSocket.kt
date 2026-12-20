@@ -14,6 +14,7 @@ import java.net.SocketAddress
 import java.net.SocketImpl
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
+import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
@@ -21,6 +22,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
 import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSession
 import kotlin.random.Random
 
 /**
@@ -40,11 +42,12 @@ class TlsFragmentOutputStream(
     delegate: OutputStream,
     config: TlsFragmentConfig,
     private val random: Random = Random.Default,
-    private val sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) }
+    private val sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) },
+    private val surgicalSniSplit: Boolean = false
 ) : FilterOutputStream(delegate) {
 
     private val cfg: TlsFragmentConfig = config.normalized()
-    private var passthrough: Boolean = !cfg.isUsable
+    private var passthrough: Boolean = !cfg.isUsable && !surgicalSniSplit
     private var tcpWritesFragmented: Int = 0
 
     override fun write(b: Int) {
@@ -59,6 +62,11 @@ class TlsFragmentOutputStream(
         if (len <= 0) return
         if (passthrough) {
             out.write(b, off, len)
+            return
+        }
+
+        if (surgicalSniSplit) {
+            writeTlsHelloFragmented(b, off, len)
             return
         }
 
@@ -97,26 +105,29 @@ class TlsFragmentOutputStream(
         }
 
         val payloadStart = off + 5
-        var cursor = 0
-
-        while (cursor < recordLen) {
-            val remaining = recordLen - cursor
-            val chunkSize = pickChunkSize(remaining)
-            val recordPkt = ByteArray(5 + chunkSize)
-            recordPkt[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
-            recordPkt[1] = versionMajor
-            recordPkt[2] = versionMinor
-            recordPkt[3] = ((chunkSize ushr 8) and 0xFF).toByte()
-            recordPkt[4] = (chunkSize and 0xFF).toByte()
-            System.arraycopy(b, payloadStart + cursor, recordPkt, 5, chunkSize)
-
-            out.write(recordPkt)
-            out.flush()
-
-            cursor += chunkSize
-            if (cursor < recordLen) {
-                val delay = pickDelayMs()
-                if (delay > 0L) sleepFn(delay)
+        if (surgicalSniSplit) {
+            val cutPoints = computeSurgicalCutPoints(b, payloadStart, recordLen)
+            var cursor = 0
+            for (endOffset in cutPoints) {
+                val chunkSize = (endOffset - cursor).coerceAtLeast(1)
+                writeHandshakeRecord(versionMajor, versionMinor, b, payloadStart + cursor, chunkSize)
+                cursor += chunkSize
+                if (cursor < recordLen) {
+                    val delay = pickDelayMs()
+                    if (delay > 0L) sleepFn(delay)
+                }
+            }
+        } else {
+            var cursor = 0
+            while (cursor < recordLen) {
+                val remaining = recordLen - cursor
+                val chunkSize = pickChunkSize(remaining)
+                writeHandshakeRecord(versionMajor, versionMinor, b, payloadStart + cursor, chunkSize)
+                cursor += chunkSize
+                if (cursor < recordLen) {
+                    val delay = pickDelayMs()
+                    if (delay > 0L) sleepFn(delay)
+                }
             }
         }
 
@@ -127,6 +138,44 @@ class TlsFragmentOutputStream(
         }
 
         passthrough = true
+    }
+
+    private fun writeHandshakeRecord(
+        versionMajor: Byte,
+        versionMinor: Byte,
+        src: ByteArray,
+        srcOff: Int,
+        chunkSize: Int
+    ) {
+        val recordPkt = ByteArray(5 + chunkSize)
+        recordPkt[0] = TLS_CONTENT_TYPE_HANDSHAKE.toByte()
+        recordPkt[1] = versionMajor
+        recordPkt[2] = versionMinor
+        recordPkt[3] = ((chunkSize ushr 8) and 0xFF).toByte()
+        recordPkt[4] = (chunkSize and 0xFF).toByte()
+        System.arraycopy(src, srcOff, recordPkt, 5, chunkSize)
+        out.write(recordPkt)
+        out.flush()
+    }
+
+    private fun computeSurgicalCutPoints(b: ByteArray, payloadStart: Int, recordLen: Int): List<Int> {
+        if (recordLen <= 2) return listOf(recordLen)
+        val sniRange = findSniHostnameRange(b, payloadStart, recordLen)
+        if (sniRange != null) {
+            val sniLen = sniRange.last - sniRange.first + 1
+            if (sniLen >= 6) {
+                val cut1 = (sniRange.first + sniLen / 3).coerceIn(1, recordLen - 2)
+                val cut2 = (sniRange.first + (sniLen * 2) / 3).coerceIn(cut1 + 1, recordLen - 1)
+                return listOf(cut1, cut2, recordLen)
+            }
+            if (sniLen >= 2) {
+                val cut1 = (sniRange.first + 1).coerceIn(1, recordLen - 1)
+                return listOf(cut1, recordLen)
+            }
+        }
+        val cut1 = (recordLen / 3).coerceIn(1, recordLen - 2)
+        val cut2 = ((recordLen * 2) / 3).coerceIn(cut1 + 1, recordLen - 1)
+        return listOf(cut1, cut2, recordLen)
     }
 
     private fun writeTcpSegmentFragmented(b: ByteArray, off: Int, len: Int) {
@@ -170,14 +219,71 @@ class TlsFragmentOutputStream(
     companion object {
         private const val TLS_CONTENT_TYPE_HANDSHAKE = 0x16
         private const val TLS_MAJOR_VERSION_3 = 0x03
+        private const val TLS_HANDSHAKE_CLIENT_HELLO = 0x01
+        private const val TLS_EXT_SERVER_NAME = 0x0000
         private const val MAX_TCP_FRAGMENT_WRITES = 3
+
+        /**
+         * Locates the SNI hostname byte range inside a TLS ClientHello handshake payload
+         * (offsets relative to [payloadStart], inclusive). Returns null if absent or truncated.
+         */
+        internal fun findSniHostnameRange(buf: ByteArray, payloadStart: Int, recordLen: Int): IntRange? {
+            if (recordLen < 42 || payloadStart < 0 || payloadStart + recordLen > buf.size) return null
+            val limit = payloadStart + recordLen
+            var pos = payloadStart
+            if ((buf[pos].toInt() and 0xFF) != TLS_HANDSHAKE_CLIENT_HELLO) return null
+            pos += 4 // Handshake type (1) + length (3)
+            pos += 2 + 32 // client_version (2) + random (32)
+            if (pos >= limit) return null
+
+            val sessionIdLen = buf[pos].toInt() and 0xFF
+            pos += 1 + sessionIdLen
+            if (pos + 2 > limit) return null
+
+            val cipherSuitesLen = ((buf[pos].toInt() and 0xFF) shl 8) or (buf[pos + 1].toInt() and 0xFF)
+            pos += 2 + cipherSuitesLen
+            if (pos + 1 > limit) return null
+
+            val compressionLen = buf[pos].toInt() and 0xFF
+            pos += 1 + compressionLen
+            if (pos + 2 > limit) return null
+
+            val extensionsLen = ((buf[pos].toInt() and 0xFF) shl 8) or (buf[pos + 1].toInt() and 0xFF)
+            pos += 2
+            val extensionsEnd = (pos + extensionsLen).coerceAtMost(limit)
+
+            while (pos + 4 <= extensionsEnd) {
+                val extType = ((buf[pos].toInt() and 0xFF) shl 8) or (buf[pos + 1].toInt() and 0xFF)
+                val extLen = ((buf[pos + 2].toInt() and 0xFF) shl 8) or (buf[pos + 3].toInt() and 0xFF)
+                pos += 4
+                val extEnd = (pos + extLen).coerceAtMost(extensionsEnd)
+                if (extType == TLS_EXT_SERVER_NAME && pos + 2 <= extEnd) {
+                    val listLen = ((buf[pos].toInt() and 0xFF) shl 8) or (buf[pos + 1].toInt() and 0xFF)
+                    var listPos = pos + 2
+                    val listEnd = (listPos + listLen).coerceAtMost(extEnd)
+                    while (listPos + 3 <= listEnd) {
+                        val nameType = buf[listPos].toInt() and 0xFF
+                        val nameLen = ((buf[listPos + 1].toInt() and 0xFF) shl 8) or (buf[listPos + 2].toInt() and 0xFF)
+                        listPos += 3
+                        if (nameType == 0 && nameLen > 0 && listPos + nameLen <= listEnd) {
+                            val relStart = listPos - payloadStart
+                            return relStart until (relStart + nameLen)
+                        }
+                        listPos += nameLen
+                    }
+                }
+                pos = extEnd
+            }
+            return null
+        }
     }
 }
 
 /**
  * Pure [SSLEngine]-backed TLS socket that fragments the outgoing ClientHello / initial TCP writes
  * directly on the connected [rawSocket] stream before completing TLS encryption.
- * Supports optional SNI Spoof by setting [sniHost] in ClientHello and verifying against [verifyHost].
+ * Supports optional SNI Spoof by setting [sniHost] in ClientHello and verifying against
+ * [verifyHost] (or [fallbackVerifyHost] if the server returns the origin certificate).
  */
 class TlsFragmentEngineSocket(
     private val rawSocket: Socket,
@@ -187,6 +293,8 @@ class TlsFragmentEngineSocket(
     fragmentConfig: TlsFragmentConfig,
     verifyHostname: Boolean = true,
     verifyHost: String = sniHost,
+    fallbackVerifyHost: String = "",
+    surgicalSniSplit: Boolean = false,
     random: Random = Random.Default,
     sleepFn: (Long) -> Unit = { ms -> if (ms > 0L) Thread.sleep(ms) }
 ) : Socket(null as SocketImpl?) {
@@ -197,13 +305,15 @@ class TlsFragmentEngineSocket(
         delegate = rawOut,
         config = fragmentConfig,
         random = random,
-        sleepFn = sleepFn
+        sleepFn = sleepFn,
+        surgicalSniSplit = surgicalSniSplit
     )
     private val engine: SSLEngine
     private val wrapLock = Any()
     private val unwrapLock = Any()
     private val closed = AtomicBoolean(false)
     private val cleanVerifyHost: String = verifyHost.trim().trimEnd('.').lowercase()
+    private val cleanFallbackVerifyHost: String = fallbackVerifyHost.trim().trimEnd('.').lowercase()
     private val needsManualHostnameVerify: Boolean
 
     @Volatile
@@ -228,7 +338,10 @@ class TlsFragmentEngineSocket(
         val isHostnameSni = wireSni.isNotEmpty() &&
             AmirProtocol.parseIpv4Literal(wireSni) == null &&
             AmirProtocol.parseIpv6Literal(wireSni) == null
-        needsManualHostnameVerify = verifyHostname && isHostnameSni && !wireSni.equals(peerVerifyHost, ignoreCase = true)
+        val hasDistinctFallback = cleanFallbackVerifyHost.isNotEmpty() &&
+            !cleanFallbackVerifyHost.equals(peerVerifyHost, ignoreCase = true)
+        needsManualHostnameVerify = verifyHostname && isHostnameSni &&
+            (!wireSni.equals(peerVerifyHost, ignoreCase = true) || hasDistinctFallback)
 
         engine = sslContext.createSSLEngine(peerVerifyHost.ifEmpty { null }, port).apply {
             useClientMode = true
@@ -281,12 +394,17 @@ class TlsFragmentEngineSocket(
                 }
             }
         }
-        if (needsManualHostnameVerify && cleanVerifyHost.isNotEmpty()) {
-            val verified = HttpsURLConnection.getDefaultHostnameVerifier()
-                .verify(cleanVerifyHost, engine.session)
+        if (needsManualHostnameVerify && (cleanVerifyHost.isNotEmpty() || cleanFallbackVerifyHost.isNotEmpty())) {
+            val verified = (cleanVerifyHost.isNotEmpty() && verifyPeerHostname(cleanVerifyHost, engine.session)) ||
+                (cleanFallbackVerifyHost.isNotEmpty() && verifyPeerHostname(cleanFallbackVerifyHost, engine.session))
             if (!verified) {
                 runCatching { close() }
-                throw SSLPeerUnverifiedException("TLS certificate hostname mismatch for $cleanVerifyHost")
+                val expectedDesc = if (cleanFallbackVerifyHost.isNotEmpty() && cleanFallbackVerifyHost != cleanVerifyHost) {
+                    "$cleanVerifyHost / $cleanFallbackVerifyHost"
+                } else {
+                    cleanVerifyHost
+                }
+                throw SSLPeerUnverifiedException("TLS certificate hostname mismatch for $expectedDesc")
             }
         }
         handshakeComplete = true
@@ -654,5 +772,49 @@ class TlsFragmentEngineSocket(
 
     companion object {
         private val EMPTY_BUF: ByteBuffer = ByteBuffer.allocate(0)
+
+        /**
+         * Verifies [hostname] against the CA-validated peer certificate in [session].
+         * Delegates first to Android's platform HostnameVerifier, with RFC 6125 X.509 SAN
+         * fallback so dual-host SNI verification works consistently on both Android and JVM.
+         */
+        internal fun verifyPeerHostname(hostname: String, session: SSLSession): Boolean {
+            val cleanHost = hostname.trim().trimEnd('.').lowercase()
+            if (cleanHost.isEmpty()) return false
+            if (runCatching { HttpsURLConnection.getDefaultHostnameVerifier().verify(cleanHost, session) }.getOrDefault(false)) {
+                return true
+            }
+            val cert = runCatching { session.peerCertificates.firstOrNull() as? X509Certificate }.getOrNull()
+                ?: return false
+            val dnsSans = runCatching {
+                cert.subjectAlternativeNames
+                    ?.mapNotNull { entry ->
+                        if (entry.size >= 2 && entry[0] == 2) entry[1] as? String else null
+                    }
+                    .orEmpty()
+            }.getOrDefault(emptyList())
+            if (dnsSans.isNotEmpty()) {
+                return dnsSans.any { matchesDnsPattern(cleanHost, it) }
+            }
+            val cn = Regex("""(?:^|,)\s*CN=([^,]+)""", RegexOption.IGNORE_CASE)
+                .find(cert.subjectX500Principal.name)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.trim()
+                ?: return false
+            return matchesDnsPattern(cleanHost, cn)
+        }
+
+        internal fun matchesDnsPattern(host: String, rawPattern: String): Boolean {
+            val pattern = rawPattern.trim().trimEnd('.').lowercase()
+            if (pattern.isEmpty()) return false
+            if (!pattern.contains('*')) return host == pattern
+            if (!pattern.startsWith("*.") || pattern.indexOf('*', startIndex = 1) >= 0) return false
+            val suffix = pattern.substring(2)
+            if (!suffix.contains('.')) return false
+            if (!host.endsWith(".$suffix")) return false
+            val prefix = host.removeSuffix(".$suffix")
+            return prefix.isNotEmpty() && !prefix.contains('.')
+        }
     }
 }

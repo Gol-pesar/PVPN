@@ -1857,10 +1857,328 @@ class AmirEngineTest {
 
         val enabledCustom = com.example.model.SniSpoofConfig(
             enabled = true,
-            sniHost = "https://chatgpt.com/chat"
+            sniHost = "HTTPS://ChatGPT.COM:443/chat"
         )
         assertTrue(enabledCustom.isUsable)
         assertEquals("chatgpt.com", enabledCustom.resolvedSniHost())
         assertEquals("chatgpt.com", enabledCustom.summaryText)
+
+        // IPv4 literals and malformed hosts are rejected for TLS SNI (RFC 6066)
+        assertFalse(com.example.model.SniSpoofConfig.isValidHost("1.1.1.1"))
+        assertFalse(com.example.model.SniSpoofConfig.isValidHost("104.16.132.229"))
+        assertFalse(com.example.model.SniSpoofConfig.isValidHost("bad..host.com"))
+
+        // Same-zone sibling derivation avoids multi-tenant suffixes that always 421
+        assertEquals(
+            "www.iliaparsa098.workers.dev",
+            com.example.model.SniSpoofConfig.deriveSameZoneSpoofHost("dashboars.iliaparsa098.workers.dev")
+        )
+        assertEquals(null, com.example.model.SniSpoofConfig.deriveSameZoneSpoofHost("myworker.workers.dev"))
+        assertEquals("www.example.com", com.example.model.SniSpoofConfig.deriveSameZoneSpoofHost("ws.example.com"))
+        assertEquals("cdn.example.com", com.example.model.SniSpoofConfig.deriveSameZoneSpoofHost("www.example.com"))
+        assertEquals(null, com.example.model.SniSpoofConfig.deriveSameZoneSpoofHost("example.com"))
+
+        // Case mutation preserves domain case-insensitively, mixes case, and is valid for SNIHostName
+        val mutated = com.example.model.SniSpoofConfig.mutateSniCase(
+            "dashboars.iliaparsa098.workers.dev",
+            kotlin.random.Random(42)
+        )
+        assertTrue(mutated.equals("dashboars.iliaparsa098.workers.dev", ignoreCase = true))
+        assertTrue(mutated.any { it in 'A'..'Z' })
+        assertTrue(mutated.any { it in 'a'..'z' })
+        val sniObj = javax.net.ssl.SNIHostName(mutated)
+        assertEquals(mutated, sniObj.asciiName)
+    }
+
+    @Test
+    fun `tlsFragmentOutputStream surgicalSniSplit slices inside ClientHello SNI and reassembles cleanly`() {
+        val targetHost = "dashboars.iliaparsa098.workers.dev"
+        val sniBytes = targetHost.toByteArray(Charsets.US_ASCII)
+        val sniEntryLen = 3 + sniBytes.size
+        val sniExtLen = 2 + sniEntryLen
+        val extsLen = 4 + sniExtLen
+        val bodyLen = 2 + 32 + 1 + 2 + 2 + 1 + 1 + 2 + extsLen
+        val recordLen = 4 + bodyLen
+        val hello = java.io.ByteArrayOutputStream()
+        hello.write(byteArrayOf(0x16, 0x03, 0x01, ((recordLen ushr 8) and 0xFF).toByte(), (recordLen and 0xFF).toByte()))
+        hello.write(byteArrayOf(0x01, 0x00, ((bodyLen ushr 8) and 0xFF).toByte(), (bodyLen and 0xFF).toByte()))
+        hello.write(byteArrayOf(0x03, 0x03))
+        hello.write(ByteArray(32))
+        hello.write(0)
+        hello.write(byteArrayOf(0x00, 0x02, 0x13, 0x01))
+        hello.write(byteArrayOf(0x01, 0x00))
+        hello.write(byteArrayOf(((extsLen ushr 8) and 0xFF).toByte(), (extsLen and 0xFF).toByte()))
+        hello.write(byteArrayOf(0x00, 0x00, ((sniExtLen ushr 8) and 0xFF).toByte(), (sniExtLen and 0xFF).toByte()))
+        hello.write(byteArrayOf(((sniEntryLen ushr 8) and 0xFF).toByte(), (sniEntryLen and 0xFF).toByte()))
+        hello.write(byteArrayOf(0x00, ((sniBytes.size ushr 8) and 0xFF).toByte(), (sniBytes.size and 0xFF).toByte()))
+        hello.write(sniBytes)
+        val fullRecord = hello.toByteArray()
+
+        val foundRange = com.example.vpn.TlsFragmentOutputStream.findSniHostnameRange(fullRecord, 5, recordLen)
+        assertNotNull(foundRange)
+        val extracted = String(fullRecord, 5 + foundRange!!.first, foundRange.last - foundRange.first + 1, Charsets.US_ASCII)
+        assertEquals(targetHost, extracted)
+
+        val chunks = mutableListOf<ByteArray>()
+        val recordingOut = object : java.io.OutputStream() {
+            override fun write(b: Int) {
+                chunks.add(byteArrayOf(b.toByte()))
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                chunks.add(b.copyOfRange(off, off + len))
+            }
+        }
+        val fragOut = com.example.vpn.TlsFragmentOutputStream(
+            delegate = recordingOut,
+            config = com.example.model.TlsFragmentConfig(
+                enabled = true,
+                mode = com.example.model.TlsFragmentMode.TLS_HELLO,
+                intervalMinMs = 0,
+                intervalMaxMs = 0
+            ),
+            surgicalSniSplit = true,
+            sleepFn = {}
+        )
+        fragOut.write(fullRecord)
+
+        // Surgical split produces 3 valid TLS Handshake records, none containing the unbroken SNI
+        assertEquals(3, chunks.size)
+        val reassembledPayload = java.io.ByteArrayOutputStream()
+        for (rec in chunks) {
+            assertEquals(0x16, rec[0].toInt() and 0xFF)
+            assertEquals(0x03, rec[1].toInt() and 0xFF)
+            assertEquals(0x01, rec[2].toInt() and 0xFF)
+            val recLen = ((rec[3].toInt() and 0xFF) shl 8) or (rec[4].toInt() and 0xFF)
+            assertEquals(rec.size - 5, recLen)
+            val payloadAscii = String(rec, 5, recLen, Charsets.ISO_8859_1)
+            assertFalse("No single TLS record should contain the full SNI", payloadAscii.contains(targetHost))
+            reassembledPayload.write(rec, 5, recLen)
+        }
+        assertArrayEquals(fullRecord.copyOfRange(5, fullRecord.size), reassembledPayload.toByteArray())
+    }
+
+    @Test
+    fun `directAmirDialer recovers from Cloudflare 421 and 403 on SNI Spoof and caches working stage`() {
+        com.example.vpn.DirectAmirDialer.clearSniSpoofCache()
+        val ksFile = java.io.File.createTempFile("palang-sni421-test", ".p12")
+        ksFile.delete()
+        val password = "changeit".toCharArray()
+        try {
+            val keytoolBin = java.io.File(System.getProperty("java.home"), "bin/keytool").absolutePath
+            val proc = ProcessBuilder(
+                keytoolBin,
+                "-genkeypair",
+                "-alias", "cfmock",
+                "-keyalg", "RSA",
+                "-keysize", "2048",
+                "-validity", "1",
+                "-dname", "CN=www.speedtest.net",
+                "-ext", "SAN=DNS:www.speedtest.net,DNS:*.iliaparsa098.workers.dev,IP:127.0.0.1",
+                "-storetype", "PKCS12",
+                "-keystore", ksFile.absolutePath,
+                "-storepass", String(password),
+                "-keypass", String(password)
+            ).redirectErrorStream(true).start()
+            val keytoolOut = proc.inputStream.bufferedReader().readText()
+            assertEquals("keytool failed: $keytoolOut", 0, proc.waitFor())
+
+            val keyStore = java.security.KeyStore.getInstance("PKCS12").apply {
+                ksFile.inputStream().use { load(it, password) }
+            }
+            val kmf = javax.net.ssl.KeyManagerFactory.getInstance(
+                javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm()
+            ).apply { init(keyStore, password) }
+            val tmf = javax.net.ssl.TrustManagerFactory.getInstance(
+                javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()
+            ).apply { init(keyStore) }
+
+            val serverCtx = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+                init(kmf.keyManagers, null, null)
+            }
+            val clientCtx = javax.net.ssl.SSLContext.getInstance("TLS").apply {
+                init(null, tmf.trustManagers, null)
+            }
+
+            val secret = "test-secret-421"
+            val observedSnis = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val serverSocket = serverCtx.serverSocketFactory.createServerSocket(
+                0,
+                8,
+                java.net.InetAddress.getByName("127.0.0.1")
+            ) as javax.net.ssl.SSLServerSocket
+
+            val running = java.util.concurrent.atomic.AtomicBoolean(true)
+            val serverThread = Thread {
+                while (running.get()) {
+                    val accepted = try {
+                        serverSocket.accept() as javax.net.ssl.SSLSocket
+                    } catch (_: Exception) {
+                        break
+                    }
+                    try {
+                        accepted.soTimeout = 5_000
+                        val sniRef = java.util.concurrent.atomic.AtomicReference("")
+                        val sp = accepted.sslParameters
+                        sp.sniMatchers = listOf(object : javax.net.ssl.SNIMatcher(javax.net.ssl.StandardConstants.SNI_HOST_NAME) {
+                            override fun matches(serverName: javax.net.ssl.SNIServerName): Boolean {
+                                if (serverName is javax.net.ssl.SNIHostName) {
+                                    sniRef.set(serverName.asciiName)
+                                }
+                                return true
+                            }
+                        })
+                        accepted.sslParameters = sp
+                        accepted.startHandshake()
+
+                        val sni = sniRef.get()
+                        observedSnis.add(sni)
+
+                        val input = java.io.BufferedInputStream(accepted.inputStream)
+                        val out = accepted.outputStream
+                        var wsKey = ""
+                        while (true) {
+                            val line = readAsciiLine(input) ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Sec-WebSocket-Key:", ignoreCase = true)) {
+                                wsKey = line.substringAfter(':').trim()
+                            }
+                        }
+
+                        when {
+                            sni.equals("www.speedtest.net", ignoreCase = true) -> {
+                                out.write("HTTP/1.1 421 Misdirected Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                                out.flush()
+                                accepted.close()
+                            }
+
+                            sni.equals("www.iliaparsa098.workers.dev", ignoreCase = true) -> {
+                                out.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                                out.flush()
+                                accepted.close()
+                            }
+
+                            else -> {
+                                val acceptVal = java.util.Base64.getEncoder().encodeToString(
+                                    java.security.MessageDigest.getInstance("SHA-1")
+                                        .digest((wsKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").toByteArray(Charsets.US_ASCII))
+                                )
+                                val resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $acceptVal\r\n\r\n"
+                                out.write(resp.toByteArray(Charsets.US_ASCII))
+                                out.flush()
+
+                                // Read AMIR4 masked WS binary init frame, reply with valid unmasked HMAC ACK
+                                val initFrame = readMaskedWsBinary(input)
+                                val nonce = initFrame.copyOfRange(0, 16)
+                                val key = AmirProtocol.deriveKey(secret, nonce)
+                                val hmacOk = AmirProtocol.hmacSha256(key, "OK".toByteArray(Charsets.UTF_8))
+                                val ack = AmirProtocol.xorCopy(hmacOk, 0, AmirProtocol.ACK_TAG_SIZE, key)
+                                out.write(byteArrayOf(0x82.toByte(), ack.size.toByte()) + ack)
+                                out.flush()
+                                accepted.close()
+                            }
+                        }
+                    } catch (_: Exception) {
+                        runCatching { accepted.close() }
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+
+            try {
+                val profile = VpnProfile(
+                    name = "CF 421 Test",
+                    uuid = secret,
+                    workerHost = "dashboars.iliaparsa098.workers.dev",
+                    workerUrl = "wss://dashboars.iliaparsa098.workers.dev:${serverSocket.localPort}/",
+                    cleanIp = "127.0.0.1",
+                    useCleanIp = true,
+                    protocol = com.example.model.AmirProtocolType.AMIR4
+                )
+                val dialer = com.example.vpn.DirectAmirDialer(
+                    socketProtector = null,
+                    sniSpoof = com.example.model.SniSpoofConfig(enabled = true, sniHost = "www.speedtest.net"),
+                    sslContextOverride = clientCtx
+                )
+
+                // First tunnel: Stage 1 (421) -> Stage 2 (403) -> Stage 3 (case-mutated + surgical split -> 101 + AMIR4 ACK)
+                val session1 = dialer.openTunnel(
+                    profile = profile,
+                    targetHost = "8.8.8.8",
+                    targetPort = 443,
+                    countAsActiveTunnel = false,
+                    usePool = false
+                )
+                assertTrue("Expected SNI Split badge, got: ${session1.routeLabel}", session1.routeLabel.contains("SNI Split"))
+                session1.close()
+
+                assertEquals(3, observedSnis.size)
+                assertEquals("www.speedtest.net", observedSnis[0])
+                assertEquals("www.iliaparsa098.workers.dev", observedSnis[1])
+                assertTrue(observedSnis[2].equals("dashboars.iliaparsa098.workers.dev", ignoreCase = true))
+                assertTrue("Stage 3 SNI should be case-mutated", observedSnis[2].any { it in 'A'..'Z' })
+
+                // Second tunnel: cache skips rejected Stage 1 & 2 and connects in 1 single attempt (ZERO 421)
+                val beforeSecond = observedSnis.size
+                val session2 = dialer.openTunnel(
+                    profile = profile,
+                    targetHost = "8.8.8.8",
+                    targetPort = 443,
+                    countAsActiveTunnel = false,
+                    usePool = false
+                )
+                session2.close()
+                assertEquals(beforeSecond + 1, observedSnis.size)
+                assertTrue(observedSnis.last().equals("dashboars.iliaparsa098.workers.dev", ignoreCase = true))
+            } finally {
+                running.set(false)
+                runCatching { serverSocket.close() }
+                serverThread.join(3_000)
+                com.example.vpn.DirectAmirDialer.clearSniSpoofCache()
+            }
+        } finally {
+            ksFile.delete()
+        }
+    }
+
+    private fun readAsciiLine(input: java.io.BufferedInputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val b = input.read()
+            if (b == -1) return if (sb.isEmpty()) null else sb.toString()
+            if (b == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') sb.setLength(sb.length - 1)
+                return sb.toString()
+            }
+            sb.append(b.toChar())
+        }
+    }
+
+    private fun readMaskedWsBinary(input: java.io.InputStream): ByteArray {
+        val h0 = input.read()
+        val h1 = input.read()
+        assertTrue(h0 != -1 && h1 != -1)
+        val masked = (h1 and 0x80) != 0
+        var len = h1 and 0x7F
+        if (len == 126) {
+            len = ((input.read() and 0xFF) shl 8) or (input.read() and 0xFF)
+        }
+        val mask = ByteArray(4)
+        if (masked) {
+            var r = 0
+            while (r < 4) r += input.read(mask, r, 4 - r)
+        }
+        val data = ByteArray(len)
+        var off = 0
+        while (off < len) {
+            val n = input.read(data, off, len - off)
+            if (n <= 0) break
+            off += n
+        }
+        if (masked) {
+            for (i in 0 until len) {
+                data[i] = (data[i].toInt() xor mask[i and 3].toInt()).toByte()
+            }
+        }
+        return data
     }
 }

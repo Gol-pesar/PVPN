@@ -40,6 +40,7 @@ import com.example.vpn.CloudflareDeployer
 import com.example.vpn.DeployPreset
 import com.example.vpn.DeployResult
 import com.example.vpn.DeployStage
+import com.example.vpn.DirectAmirDialer
 import com.example.vpn.TlsFragmentScanner
 import com.example.vpn.TunnelDiagnostics
 import com.example.vpn.VerifiedAccount
@@ -524,6 +525,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     fun setSniSpoof(config: SniSpoofConfig, onSaved: () -> Unit = {}) {
         val cleanHost = SniSpoofConfig.normalizeHost(config.sniHost).ifBlank { SniSpoofConfig.DEFAULT_SNI }
         val normalized = SniSpoofConfig(enabled = config.enabled, sniHost = cleanHost)
+        DirectAmirDialer.clearSniSpoofCache()
         viewModelScope.launch {
             repo.setSniSpoof(normalized)
             VpnStateStore.log(
@@ -537,6 +539,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setSniSpoofEnabled(enabled: Boolean, onSaved: () -> Unit = {}) {
+        DirectAmirDialer.clearSniSpoofCache()
         viewModelScope.launch {
             repo.setSniSpoofEnabled(enabled)
             VpnStateStore.log(

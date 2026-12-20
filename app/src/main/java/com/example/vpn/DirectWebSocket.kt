@@ -3,9 +3,11 @@ package com.example.vpn
 import android.os.Build
 import com.example.data.VpnStateStore
 import com.example.model.AmirConfigCodec
+import com.example.model.LogLevel
 import com.example.model.PingResult
 import com.example.model.SniSpoofConfig
 import com.example.model.TlsFragmentConfig
+import com.example.model.TlsFragmentMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import java.io.BufferedInputStream
@@ -30,6 +32,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -302,16 +306,39 @@ class DirectAmirDialer(
     private val socketProtector: ((Socket) -> Boolean)? = { WorkerVpnService.protectSocket(it) },
     private val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
     private val tlsFragment: TlsFragmentConfig = TlsFragmentConfig(),
-    private val sniSpoof: SniSpoofConfig = SniSpoofConfig()
+    private val sniSpoof: SniSpoofConfig = SniSpoofConfig(),
+    private val sslContextOverride: SSLContext? = null
 ) {
+    private class SniSpoofRejectedException(val statusCode: Int, message: String) : IOException(message)
+
+    private enum class SniAttemptKind { DIRECT, CUSTOM_SPOOF, SAME_ZONE_SPOOF, SPLIT_CASE_SPOOF }
+
+    private data class SniAttempt(
+        val kind: SniAttemptKind,
+        val sniHost: String,
+        val useSurgicalSplit: Boolean,
+        val cacheKey: String?,
+        val badge: String
+    )
+
     companion object {
         private const val CONNECT_TIMEOUT_MS = 6_000
         private const val ACK_TIMEOUT_MS = 6_000
         private const val POOL_WAIT_MS = 120L
         private const val POOL_RETRY_MS = 80L
         private const val WORKER_DNS_TTL_MS = 60_000L
+        private const val SNI_REJECT_TTL_MS = 10 * 60_000L
         private const val INPUT_BUFFER_BYTES = AmirProtocol.STREAM_BUFFER
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+        private val SURGICAL_SNI_FRAGMENT_CONFIG = TlsFragmentConfig(
+            enabled = true,
+            mode = TlsFragmentMode.TLS_HELLO,
+            lengthMin = 20,
+            lengthMax = 40,
+            intervalMinMs = 1,
+            intervalMaxMs = 3
+        )
 
         private val sharedSslContext: SSLContext by lazy {
             SSLContext.getInstance("TLS").apply {
@@ -329,6 +356,41 @@ class DirectAmirDialer(
         private val workerDnsCache = ConcurrentHashMap<String, CachedDnsList>()
         private val nat64V4Cache = ConcurrentHashMap<String, CachedNat64V4>()
         private val baselineIpRttMs = ConcurrentHashMap<String, Long>()
+        private val sniSpoofRejectedUntilMs = ConcurrentHashMap<String, Long>()
+        private val sniFallbackLoggedAtMs = ConcurrentHashMap<String, Long>()
+
+        fun clearSniSpoofCache() {
+            sniSpoofRejectedUntilMs.clear()
+            sniFallbackLoggedAtMs.clear()
+        }
+
+        private fun isSniStageRejected(key: String): Boolean {
+            val expiresAt = sniSpoofRejectedUntilMs[key] ?: return false
+            if (System.currentTimeMillis() < expiresAt) return true
+            sniSpoofRejectedUntilMs.remove(key)
+            return false
+        }
+
+        private fun markSniStageRejected(key: String) {
+            if (sniSpoofRejectedUntilMs.size > 128) sniSpoofRejectedUntilMs.clear()
+            sniSpoofRejectedUntilMs[key] = System.currentTimeMillis() + SNI_REJECT_TTL_MS
+        }
+
+        private fun logSniFallbackOnce(key: String, message: String) {
+            val now = System.currentTimeMillis()
+            val last = sniFallbackLoggedAtMs[key] ?: 0L
+            if (now - last >= 60_000L) {
+                if (sniFallbackLoggedAtMs.size > 64) sniFallbackLoggedAtMs.clear()
+                sniFallbackLoggedAtMs[key] = now
+                VpnStateStore.log(LogLevel.INFO, "SNI", message)
+            }
+        }
+
+        internal fun parseHttpStatusCode(statusLine: String): Int {
+            val firstSpace = statusLine.indexOf(' ')
+            if (firstSpace < 0 || firstSpace + 4 > statusLine.length) return -1
+            return statusLine.substring(firstSpace + 1, firstSpace + 4).toIntOrNull() ?: -1
+        }
 
         internal fun resetBaselineRttForTest() {
             baselineIpRttMs.clear()
@@ -455,8 +517,11 @@ class DirectAmirDialer(
         }
     }
 
+    private val activeSslContext: SSLContext
+        get() = sslContextOverride ?: sharedSslContext
+
     private val sslSocketFactory: SSLSocketFactory
-        get() = sharedSslSocketFactory
+        get() = sslContextOverride?.socketFactory ?: sharedSslSocketFactory
 
     @Volatile
     private var wsPool: LinkedBlockingQueue<PreWarmedWs>? = null
@@ -785,6 +850,78 @@ class DirectAmirDialer(
         }
     }
 
+    private fun buildSniAttemptPlan(workerHost: String, isTls: Boolean): List<SniAttempt> {
+        val cleanWorker = workerHost.trim().trimEnd('.')
+        val lowerWorker = cleanWorker.lowercase()
+        if (!isTls || !sniSpoof.isUsable) {
+            return listOf(
+                SniAttempt(
+                    kind = SniAttemptKind.DIRECT,
+                    sniHost = cleanWorker,
+                    useSurgicalSplit = false,
+                    cacheKey = null,
+                    badge = ""
+                )
+            )
+        }
+
+        val attempts = ArrayList<SniAttempt>(3)
+        val requestedSni = sniSpoof.resolvedSniHost()
+
+        // Stage 1: Custom spoofed SNI (works on same-zone custom domains, CF SaaS/fallback origins, CDNs)
+        if (requestedSni.isNotEmpty() && !requestedSni.equals(lowerWorker, ignoreCase = true)) {
+            val key1 = "custom|$lowerWorker|$requestedSni"
+            if (!isSniStageRejected(key1)) {
+                attempts.add(
+                    SniAttempt(
+                        kind = SniAttemptKind.CUSTOM_SPOOF,
+                        sniHost = requestedSni,
+                        useSurgicalSplit = false,
+                        cacheKey = key1,
+                        badge = "SNI $requestedSni"
+                    )
+                )
+            }
+        }
+
+        // Stage 2: Same-zone wildcard sibling subdomain (e.g. www.<parent>) + surgical SNI split
+        val sameZoneSni = SniSpoofConfig.deriveSameZoneSpoofHost(lowerWorker)
+        if (sameZoneSni != null &&
+            !sameZoneSni.equals(requestedSni, ignoreCase = true) &&
+            !sameZoneSni.equals(lowerWorker, ignoreCase = true)
+        ) {
+            val key2 = "zone|$lowerWorker|$sameZoneSni"
+            if (!isSniStageRejected(key2)) {
+                attempts.add(
+                    SniAttempt(
+                        kind = SniAttemptKind.SAME_ZONE_SPOOF,
+                        sniHost = sameZoneSni,
+                        useSurgicalSplit = !tlsFragment.isUsable,
+                        cacheKey = key2,
+                        badge = "SNI $sameZoneSni"
+                    )
+                )
+            }
+        }
+
+        // Stage 3: Cloudflare-safe RFC 4343 case-mutated SNI + surgical ClientHello SNI split (zero 421)
+        val mutatedSni = if (SniSpoofConfig.isValidHost(lowerWorker)) {
+            SniSpoofConfig.mutateSniCase(lowerWorker)
+        } else {
+            cleanWorker
+        }
+        attempts.add(
+            SniAttempt(
+                kind = SniAttemptKind.SPLIT_CASE_SPOOF,
+                sniHost = mutatedSni,
+                useSurgicalSplit = !tlsFragment.isUsable,
+                cacheKey = null,
+                badge = "SNI Split"
+            )
+        )
+        return attempts
+    }
+
     private fun dialWsEndpoint(
         dialHost: String,
         workerHost: String,
@@ -795,6 +932,66 @@ class DirectAmirDialer(
         connectTimeoutMs: Int,
         viaCleanIp: Boolean,
         routeLabel: String
+    ): PreWarmedWs {
+        val attempts = buildSniAttemptPlan(workerHost = workerHost, isTls = isTls)
+        var lastError: Exception? = null
+
+        for ((index, attempt) in attempts.withIndex()) {
+            val hasNextStage = index < attempts.lastIndex
+            var tcpConnected = false
+            var tlsHandshakeCompleted = false
+            try {
+                return dialSingleWsAttempt(
+                    dialHost = dialHost,
+                    workerHost = workerHost,
+                    port = port,
+                    pathAndQuery = pathAndQuery,
+                    isTls = isTls,
+                    subprotocol = subprotocol,
+                    connectTimeoutMs = connectTimeoutMs,
+                    viaCleanIp = viaCleanIp,
+                    routeLabel = routeLabel,
+                    attempt = attempt,
+                    onTcpConnected = { tcpConnected = true },
+                    onTlsHandshakeCompleted = { tlsHandshakeCompleted = true }
+                )
+            } catch (e: Exception) {
+                lastError = e
+                val isTlsStageRejection = tcpConnected && !tlsHandshakeCompleted &&
+                    (e is SSLException || e is EOFException)
+                val isSniStageMismatch = hasNextStage &&
+                    (attempt.kind == SniAttemptKind.CUSTOM_SPOOF || attempt.kind == SniAttemptKind.SAME_ZONE_SPOOF) &&
+                    (e is SniSpoofRejectedException || isTlsStageRejection)
+
+                if (isSniStageMismatch) {
+                    attempt.cacheKey?.let { markSniStageRejected(it) }
+                    val reason = if (e is SniSpoofRejectedException) "HTTP ${e.statusCode}" else e.javaClass.simpleName
+                    val nextBadge = attempts[index + 1].badge
+                    logSniFallbackOnce(
+                        key = "${attempt.cacheKey ?: attempt.sniHost}->$nextBadge",
+                        message = "SNI ${attempt.sniHost} rejected ($reason) for $workerHost — auto-switching to $nextBadge"
+                    )
+                    continue
+                }
+                throw e
+            }
+        }
+        throw lastError ?: IOException("WebSocket dial failed for $workerHost")
+    }
+
+    private fun dialSingleWsAttempt(
+        dialHost: String,
+        workerHost: String,
+        port: Int,
+        pathAndQuery: String,
+        isTls: Boolean,
+        subprotocol: String,
+        connectTimeoutMs: Int,
+        viaCleanIp: Boolean,
+        routeLabel: String,
+        attempt: SniAttempt,
+        onTcpConnected: () -> Unit,
+        onTlsHandshakeCompleted: () -> Unit
     ): PreWarmedWs {
         val rawSocket = Socket()
         var activeSocket: Socket = rawSocket
@@ -818,50 +1015,66 @@ class DirectAmirDialer(
                 rawSocket.connect(InetSocketAddress(dialAddr, port), connectTimeoutMs)
                 rawSocket.soTimeout = connectTimeoutMs
             }
+            onTcpConnected()
 
-            val spoofActive = isTls && sniSpoof.isUsable
-            val effectiveSni = if (spoofActive) {
-                sniSpoof.resolvedSniHost()
-            } else {
-                workerHost.trim().trimEnd('.')
-            }
+            val cleanWorkerHost = workerHost.trim().trimEnd('.').lowercase()
+            val effectiveSni = attempt.sniHost.trim().trimEnd('.')
 
             if (isTls) {
                 val isHostnameSni = effectiveSni.isNotEmpty() &&
                     AmirProtocol.parseIpv4Literal(effectiveSni) == null &&
                     AmirProtocol.parseIpv6Literal(effectiveSni) == null
+                val useEngineSocket = tlsFragment.isUsable || attempt.useSurgicalSplit
 
-                if (tlsFragment.isUsable) {
+                if (useEngineSocket) {
+                    val fragCfg = if (tlsFragment.isUsable) tlsFragment else SURGICAL_SNI_FRAGMENT_CONFIG
                     val fragTls = TlsFragmentEngineSocket(
                         rawSocket = rawSocket,
-                        sslContext = sharedSslContext,
+                        sslContext = activeSslContext,
                         sniHost = effectiveSni,
                         port = port,
-                        fragmentConfig = tlsFragment,
+                        fragmentConfig = fragCfg,
                         verifyHostname = isHostnameSni,
-                        verifyHost = effectiveSni
+                        verifyHost = effectiveSni.lowercase(),
+                        fallbackVerifyHost = cleanWorkerHost,
+                        surgicalSniSplit = !tlsFragment.isUsable && attempt.useSurgicalSplit
                     )
                     activeSocket = fragTls
                     fragTls.tcpNoDelay = true
                     fragTls.soTimeout = connectTimeoutMs
                     fragTls.startHandshake()
                 } else {
-                    val sslSocket = sslSocketFactory.createSocket(rawSocket, effectiveSni, port, true) as SSLSocket
+                    val sslSocket = sslSocketFactory.createSocket(rawSocket, effectiveSni.lowercase(), port, true) as SSLSocket
                     activeSocket = sslSocket
                     sslSocket.tcpNoDelay = true
                     sslSocket.soTimeout = connectTimeoutMs
+                    val needsDualVerify = isHostnameSni &&
+                        cleanWorkerHost.isNotEmpty() &&
+                        !effectiveSni.equals(cleanWorkerHost, ignoreCase = true)
                     val params = sslSocket.sslParameters
                     if (isHostnameSni) {
                         runCatching { params.serverNames = listOf(SNIHostName(effectiveSni)) }
-                        params.endpointIdentificationAlgorithm = "HTTPS"
+                        if (!needsDualVerify) {
+                            params.endpointIdentificationAlgorithm = "HTTPS"
+                        }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         params.applicationProtocols = arrayOf("http/1.1")
                     }
                     sslSocket.sslParameters = params
                     sslSocket.startHandshake()
+                    if (needsDualVerify) {
+                        val verified = TlsFragmentEngineSocket.verifyPeerHostname(effectiveSni.lowercase(), sslSocket.session) ||
+                            TlsFragmentEngineSocket.verifyPeerHostname(cleanWorkerHost, sslSocket.session)
+                        if (!verified) {
+                            throw SSLPeerUnverifiedException(
+                                "TLS certificate hostname mismatch for $effectiveSni / $cleanWorkerHost"
+                            )
+                        }
+                    }
                 }
             }
+            onTlsHandshakeCompleted()
 
             val input = BufferedInputStream(activeSocket.getInputStream(), INPUT_BUFFER_BYTES)
             val rawOutput = activeSocket.getOutputStream()
@@ -895,7 +1108,13 @@ class DirectAmirDialer(
             if (statusLine == null) {
                 throw IOException("Empty WebSocket upgrade response")
             }
-            if (!statusLine.contains(" 101")) {
+            val statusCode = parseHttpStatusCode(statusLine)
+            if (statusCode != 101) {
+                if ((attempt.kind == SniAttemptKind.CUSTOM_SPOOF || attempt.kind == SniAttemptKind.SAME_ZONE_SPOOF) &&
+                    (statusCode == 421 || statusCode == 403)
+                ) {
+                    throw SniSpoofRejectedException(statusCode, "WebSocket upgrade rejected: $statusLine")
+                }
                 throw IOException("WebSocket upgrade rejected: $statusLine")
             }
             var acceptHeader: String? = null
@@ -918,7 +1137,7 @@ class DirectAmirDialer(
                 append(routeLabel)
                 if (upstreamProxy.isUsable) append(" • ").append(upstreamProxy.type.displayName).append(" Upstream")
                 if (isTls && tlsFragment.isUsable) append(" • Frag")
-                if (spoofActive) append(" • SNI ").append(effectiveSni)
+                if (attempt.badge.isNotEmpty()) append(" • ").append(attempt.badge)
             }
 
             return PreWarmedWs(

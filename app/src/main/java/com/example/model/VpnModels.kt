@@ -425,11 +425,26 @@ data class SniSpoofConfig(
             "chatgpt.com"
         )
 
+        private val MULTI_TENANT_SUFFIXES = setOf(
+            "workers.dev",
+            "pages.dev",
+            "cloudfront.net",
+            "azurewebsites.net",
+            "herokuapp.com",
+            "vercel.app",
+            "netlify.app",
+            "onrender.com",
+            "github.io"
+        )
+
         fun normalizeHost(raw: String): String {
             return raw
                 .trim()
+                .lowercase()
                 .removePrefix("https://")
                 .removePrefix("http://")
+                .removePrefix("wss://")
+                .removePrefix("ws://")
                 .substringBefore('/')
                 .substringBefore(':')
                 .trim()
@@ -438,10 +453,61 @@ data class SniSpoofConfig(
 
         fun isValidHost(raw: String): Boolean {
             val clean = normalizeHost(raw)
-            return clean.isNotEmpty() &&
-                clean.contains('.') &&
-                !clean.any { it.isWhitespace() } &&
-                clean.length <= 253
+            if (clean.isEmpty() || clean.length > 253) return false
+            if (!clean.contains('.') || clean.startsWith('.') || clean.endsWith('.') || clean.contains("..")) return false
+            if (clean.any { it.isWhitespace() || it == ':' }) return false
+            // RFC 6066 forbids IPv4 literals in TLS SNI host_name
+            if (clean.all { it.isDigit() || it == '.' }) return false
+            return true
+        }
+
+        /**
+         * Derives a sibling subdomain inside the same Cloudflare zone/wildcard certificate
+         * (e.g., `dashboars.user.workers.dev` -> `www.user.workers.dev`, `ws.example.com` -> `www.example.com`).
+         * Returns null for 2-label apex domains or direct 3-label multi-tenant hosts (`foo.workers.dev`)
+         * where `www.<parent>` belongs to a different Cloudflare zone and would always trigger HTTP 421.
+         */
+        fun deriveSameZoneSpoofHost(workerHost: String): String? {
+            val clean = normalizeHost(workerHost)
+            if (!isValidHost(clean)) return null
+            val labels = clean.split('.')
+            if (labels.size < 3) return null
+            val parent = labels.drop(1).joinToString(".")
+            if (parent in MULTI_TENANT_SUFFIXES) return null
+            val prefix = if (labels[0] == "www") "cdn" else "www"
+            val candidate = "$prefix.$parent"
+            return if (candidate == clean) null else candidate
+        }
+
+        /**
+         * Produces an RFC 4343/6066-valid mixed-case variant of [host] (e.g., `DaShBoArS.eXaMpLe.CoM`).
+         * Cloudflare routes case-insensitively with zero HTTP 421 risk while evading case-sensitive DPI rules.
+         */
+        fun mutateSniCase(host: String, random: kotlin.random.Random = kotlin.random.Random.Default): String {
+            val clean = normalizeHost(host)
+            val chars = clean.toCharArray()
+            val letterIndices = ArrayList<Int>(chars.size)
+            for (i in chars.indices) {
+                if (chars[i] in 'a'..'z') {
+                    letterIndices.add(i)
+                    if (random.nextBoolean()) {
+                        chars[i] = chars[i].uppercaseChar()
+                    }
+                }
+            }
+            if (letterIndices.size >= 2) {
+                val hasUpper = letterIndices.any { chars[it] in 'A'..'Z' }
+                val hasLower = letterIndices.any { chars[it] in 'a'..'z' }
+                if (!hasUpper) {
+                    val idx = letterIndices[0]
+                    chars[idx] = chars[idx].uppercaseChar()
+                }
+                if (!hasLower) {
+                    val idx = letterIndices[letterIndices.lastIndex]
+                    chars[idx] = chars[idx].lowercaseChar()
+                }
+            }
+            return String(chars)
         }
     }
 }
