@@ -362,6 +362,7 @@ class DirectAmirDialer(
         fun clearSniSpoofCache() {
             sniSpoofRejectedUntilMs.clear()
             sniFallbackLoggedAtMs.clear()
+            SniDecoyBuilder.clearCooldownCache()
         }
 
         private fun isSniStageRejected(key: String): Boolean {
@@ -933,6 +934,16 @@ class DirectAmirDialer(
         viaCleanIp: Boolean,
         routeLabel: String
     ): PreWarmedWs {
+        if (isTls && sniSpoof.isUsable && !upstreamProxy.isUsable) {
+            runCatching { resolveHostCached(dialHost) }.getOrNull()?.let { addr ->
+                SniDecoyBuilder.maybeFireAsync(
+                    address = addr,
+                    port = port,
+                    fakeSni = sniSpoof.resolvedSniHost(),
+                    socketProtector = socketProtector
+                )
+            }
+        }
         val attempts = buildSniAttemptPlan(workerHost = workerHost, isTls = isTls)
         var lastError: Exception? = null
 

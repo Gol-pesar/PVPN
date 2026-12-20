@@ -2140,6 +2140,45 @@ class AmirEngineTest {
         }
     }
 
+    @Test
+    fun `sniDecoyBuilder produces exact 517-byte TLS 13 ClientHello with parseable SNI and keyShare`() {
+        val rnd = ByteArray(32) { (it + 1).toByte() }
+        val sessId = ByteArray(32) { (it + 0x41).toByte() }
+        val keyShare = ByteArray(32) { (it + 0x81).toByte() }
+
+        val pkt = com.example.vpn.SniDecoyBuilder.buildClientHello(
+            targetSni = "https://Auth.Vercel.com/path",
+            rnd = rnd,
+            sessId = sessId,
+            keyShare = keyShare
+        )
+        assertNotNull(pkt)
+        val bytes = pkt!!
+        assertEquals(517, bytes.size)
+        // TLS Record Header: Handshake(0x16), TLS 1.0 record(0x03 0x01), record length 512(0x02 0x00)
+        assertEquals(0x16, bytes[0].toInt() and 0xFF)
+        assertEquals(0x03, bytes[1].toInt() and 0xFF)
+        assertEquals(0x01, bytes[2].toInt() and 0xFF)
+        assertEquals(512, ((bytes[3].toInt() and 0xFF) shl 8) or (bytes[4].toInt() and 0xFF))
+        // rnd at [11..43), sessId at [44..76)
+        assertArrayEquals(rnd, bytes.copyOfRange(11, 43))
+        assertArrayEquals(sessId, bytes.copyOfRange(44, 76))
+
+        // SNI extension parsed by TlsFragmentOutputStream.findSniHostnameRange must match "auth.vercel.com"
+        val range = com.example.vpn.TlsFragmentOutputStream.findSniHostnameRange(bytes, 5, 512)
+        assertNotNull(range)
+        val sniStr = String(bytes, 5 + range!!.first, range.last - range.first + 1, Charsets.US_ASCII)
+        assertEquals("auth.vercel.com", sniStr)
+
+        // key_share at [262 + sniLen .. 294 + sniLen)
+        val ksOffset = 262 + sniStr.length
+        assertArrayEquals(keyShare, bytes.copyOfRange(ksOffset, ksOffset + 32))
+
+        // Rejects empty or oversized SNI (>219 bytes)
+        assertEquals(null, com.example.vpn.SniDecoyBuilder.buildClientHello(""))
+        assertEquals(null, com.example.vpn.SniDecoyBuilder.buildClientHello("a".repeat(220)))
+    }
+
     private fun readAsciiLine(input: java.io.BufferedInputStream): String? {
         val sb = StringBuilder()
         while (true) {

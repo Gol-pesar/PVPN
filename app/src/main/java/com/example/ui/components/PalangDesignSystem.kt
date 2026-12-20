@@ -69,10 +69,23 @@ fun PalangPanel(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val bg = containerColor ?: if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.84f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
     }
+    val sheenBrush = androidx.compose.ui.graphics.Brush.verticalGradient(
+        colors = if (isDark) {
+            listOf(
+                (accentBorder ?: Color.White).copy(alpha = if (accentBorder != null) 0.09f else 0.045f),
+                Color.Transparent
+            )
+        } else {
+            listOf(
+                (accentBorder ?: MaterialTheme.colorScheme.secondary).copy(alpha = if (accentBorder != null) 0.05f else 0.02f),
+                Color.Transparent
+            )
+        }
+    )
     val borderBrush = specularBorderBrush(
         isDark = isDark,
         outline = MaterialTheme.colorScheme.outline,
@@ -93,13 +106,14 @@ fun PalangPanel(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = bg,
-        border = BorderStroke(if (accentBorder != null) 1.3.dp else 1.dp, borderBrush),
-        shadowElevation = if (isDark) 4.dp else 2.dp
+        border = BorderStroke(if (accentBorder != null) 1.35.dp else 1.dp, borderBrush),
+        shadowElevation = if (isDark) 6.dp else 3.dp
     ) {
         if (accentRailColor != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(sheenBrush)
                     .height(IntrinsicSize.Min)
                     .then(clickMod)
             ) {
@@ -122,6 +136,7 @@ fun PalangPanel(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(sheenBrush)
                     .then(clickMod)
                     .padding(contentPadding),
                 content = content

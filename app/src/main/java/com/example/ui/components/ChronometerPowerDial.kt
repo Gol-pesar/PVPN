@@ -114,18 +114,18 @@ fun ChronometerPowerDial(
             val center = Offset(size.width / 2f, size.height / 2f)
             val maxRadius = size.minDimension / 2f
 
-            // Ambient radial glow behind the dial
+            // Multi-layer ambient radial glow behind the dial
             val glowAlpha = when {
-                isConnected -> if (isDark) 0.16f + breath * 0.12f else 0.12f + breath * 0.08f
-                isConnecting -> if (isDark) 0.18f else 0.12f
-                isError -> if (isDark) 0.16f else 0.10f
-                else -> if (isDark) 0.07f else 0.04f
+                isConnected -> if (isDark) 0.24f + breath * 0.16f else 0.16f + breath * 0.10f
+                isConnecting -> if (isDark) 0.24f else 0.16f
+                isError -> if (isDark) 0.20f else 0.12f
+                else -> if (isDark) 0.11f else 0.06f
             }
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         accentColor.copy(alpha = glowAlpha),
-                        accentColor.copy(alpha = glowAlpha * 0.35f),
+                        accentColor.copy(alpha = glowAlpha * 0.42f),
                         Color.Transparent
                     ),
                     center = center,
@@ -135,20 +135,31 @@ fun ChronometerPowerDial(
                 center = center
             )
 
+            // Expanding subtle breathing ring when connected
+            if (isConnected) {
+                val pulseRadius = maxRadius - 20.dp.toPx() + breath * 14.dp.toPx()
+                drawCircle(
+                    color = accentColor.copy(alpha = (1f - breath) * 0.38f),
+                    radius = pulseRadius,
+                    center = center,
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+            }
+
             // 48 precision bezel ticks
             val outerTickR = maxRadius - 6.dp.toPx()
             val innerMinorR = outerTickR - 5.dp.toPx()
-            val innerMajorR = outerTickR - 9.dp.toPx()
+            val innerMajorR = outerTickR - 9.5.dp.toPx()
             val tickCount = 48
             for (i in 0 until tickCount) {
                 val angleRad = (i * (360.0 / tickCount) - 90.0) * (PI / 180.0)
                 val isMajor = i % 4 == 0
                 val innerR = if (isMajor) innerMajorR else innerMinorR
                 val tickColor = when {
-                    isConnected -> accentColor.copy(alpha = if (isMajor) 0.72f else 0.32f)
-                    isConnecting -> accentColor.copy(alpha = if (isMajor) 0.55f else 0.22f)
-                    isError -> accentColor.copy(alpha = if (isMajor) 0.60f else 0.24f)
-                    else -> outlineColor.copy(alpha = if (isMajor) 0.72f else 0.38f)
+                    isConnected -> accentColor.copy(alpha = if (isMajor) 0.84f else 0.38f)
+                    isConnecting -> accentColor.copy(alpha = if (isMajor) 0.68f else 0.26f)
+                    isError -> accentColor.copy(alpha = if (isMajor) 0.65f else 0.26f)
+                    else -> outlineColor.copy(alpha = if (isMajor) 0.78f else 0.40f)
                 }
                 val start = Offset(
                     x = center.x + (cos(angleRad) * innerR).toFloat(),
@@ -162,7 +173,7 @@ fun ChronometerPowerDial(
                     color = tickColor,
                     start = start,
                     end = end,
-                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.2.dp.toPx(),
+                    strokeWidth = if (isMajor) 2.2.dp.toPx() else 1.2.dp.toPx(),
                     cap = StrokeCap.Round
                 )
             }
@@ -172,7 +183,7 @@ fun ChronometerPowerDial(
             val ringTopLeft = Offset(center.x - ringRadius, center.y - ringRadius)
             val ringSize = Size(ringRadius * 2f, ringRadius * 2f)
             drawCircle(
-                color = outlineColor.copy(alpha = if (isDark) 0.42f else 0.52f),
+                color = outlineColor.copy(alpha = if (isDark) 0.46f else 0.54f),
                 radius = ringRadius,
                 center = center,
                 style = Stroke(width = 2.dp.toPx())
@@ -181,10 +192,10 @@ fun ChronometerPowerDial(
             when {
                 isConnected -> {
                     drawCircle(
-                        color = accentColor.copy(alpha = 0.55f + breath * 0.40f),
+                        color = accentColor.copy(alpha = 0.65f + breath * 0.35f),
                         radius = ringRadius,
                         center = center,
-                        style = Stroke(width = 3.2.dp.toPx())
+                        style = Stroke(width = 3.5.dp.toPx())
                     )
                 }
 
@@ -192,38 +203,47 @@ fun ChronometerPowerDial(
                     drawArc(
                         color = accentColor,
                         startAngle = sweepAngle - 90f,
-                        sweepAngle = 110f,
+                        sweepAngle = 115f,
                         useCenter = false,
                         topLeft = ringTopLeft,
                         size = ringSize,
-                        style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = accentColor.copy(alpha = 0.40f),
+                        startAngle = sweepAngle + 90f,
+                        sweepAngle = 55f,
+                        useCenter = false,
+                        topLeft = ringTopLeft,
+                        size = ringSize,
+                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
 
                 isError -> {
                     drawCircle(
-                        color = accentColor.copy(alpha = 0.72f),
+                        color = accentColor.copy(alpha = 0.78f),
                         radius = ringRadius,
                         center = center,
-                        style = Stroke(width = 2.6.dp.toPx())
+                        style = Stroke(width = 2.8.dp.toPx())
                     )
                 }
             }
         }
 
-        // Tactile circular center button (146.dp)
+        // Tactile luminous circular center orb (146.dp)
         val buttonBorder = specularBorderBrush(
             isDark = isDark,
             outline = outlineColor,
-            accent = if (isConnected || isConnecting || isError) accentColor else null
+            accent = if (isConnected || isConnecting || isError) accentColor else MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
         )
         val interactionSource = remember { MutableInteractionSource() }
 
         Surface(
             shape = CircleShape,
             color = Color.Transparent,
-            border = BorderStroke(if (isConnected) 2.dp else 1.3.dp, buttonBorder),
-            shadowElevation = if (isDark) 10.dp else 6.dp,
+            border = BorderStroke(if (isConnected) 2.2.dp else 1.5.dp, buttonBorder),
+            shadowElevation = if (isDark) 14.dp else 8.dp,
             modifier = Modifier
                 .size(146.dp)
                 .clip(CircleShape)
@@ -245,14 +265,21 @@ fun ChronometerPowerDial(
                             colors = listOf(
                                 accentColor.copy(
                                     alpha = when {
-                                        isConnected -> if (isDark) 0.22f else 0.14f
-                                        isConnecting -> if (isDark) 0.16f else 0.10f
-                                        isError -> if (isDark) 0.15f else 0.10f
-                                        else -> if (isDark) 0.08f else 0.04f
+                                        isConnected -> if (isDark) 0.28f else 0.18f
+                                        isConnecting -> if (isDark) 0.22f else 0.14f
+                                        isError -> if (isDark) 0.18f else 0.12f
+                                        else -> if (isDark) 0.12f else 0.06f
                                     }
                                 ),
                                 Color.Transparent
                             )
+                        )
+                    )
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.White.copy(alpha = if (isDark) 0.10f else 0.35f),
+                            0.42f to Color.Transparent,
+                            1.0f to Color.Transparent
                         )
                     )
             ) {

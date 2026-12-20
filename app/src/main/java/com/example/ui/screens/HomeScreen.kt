@@ -81,6 +81,7 @@ import com.example.model.VpnState
 import com.example.model.VpnStats
 import com.example.ui.components.BatteryGateCard
 import com.example.ui.components.ChronometerPowerDial
+import com.example.ui.components.LeopardGuardianStage
 import com.example.ui.components.PalangHairlineDivider
 import com.example.ui.components.PalangIconBadge
 import com.example.ui.components.PalangPanel
@@ -193,14 +194,21 @@ fun HomeScreen(
                 )
             }
 
-            // 1. Centerpiece Hero: Classic Circular Power Dial + Crisp Status Readout
+            // 1. Centerpiece Hero: Iconic Animated PalaNG Leopard + Luminous Circular Power Dial + Crisp Status
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 2.dp),
+                    .padding(top = 0.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                LeopardGuardianStage(
+                    vpnState = vpnState,
+                    accentColor = accentColor,
+                    isDark = isDark,
+                    contentDescription = strings.brandTitle
+                )
+
                 ChronometerPowerDial(
                     isDark = isDark,
                     vpnState = vpnState,

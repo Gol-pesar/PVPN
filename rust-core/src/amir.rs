@@ -1,3 +1,7 @@
+use crate::sni_spoof::{
+    derive_same_zone_spoof_host, is_valid_sni_host, normalize_sni_host, spawn_decoy_client_hello,
+    DualHostCertVerifier, SniSplitTcpStream,
+};
 use hmac::{Hmac, Mac};
 use rand::{Rng, RngCore};
 use rustls::pki_types::ServerName;
@@ -39,6 +43,9 @@ pub const AMIR2_POOL_WAIT_TIMEOUT: Duration = Duration::from_millis(100);
 pub const POOL_RETRY_BACKOFF: Duration = Duration::from_millis(80);
 pub const AMIR2_POOL_RETRY_BACKOFF: Duration = Duration::from_millis(60);
 pub const WORKER_DNS_CACHE_TTL: Duration = Duration::from_secs(60);
+pub const SNI_REJECT_CACHE_TTL: Duration = Duration::from_secs(600);
+pub const DECOY_CLIENT_HELLO_COOLDOWN: Duration = Duration::from_secs(15);
+pub const DEFAULT_SNI_SPOOF_HOST: &str = "www.speedtest.net";
 pub const AMIR2_SUBPROTO: &str = "chat.v2";
 
 #[derive(Clone, Debug)]
@@ -60,11 +67,26 @@ pub struct AmirConfig {
     pub upstream_port: u16,
     pub upstream_user: String,
     pub upstream_pass: String,
+    pub sni_spoof_enabled: bool,
+    pub sni_spoof_host: String,
 }
 
 impl AmirConfig {
     pub fn upstream_usable(&self) -> bool {
         self.upstream_enabled && !self.upstream_host.trim().is_empty() && self.upstream_port > 0
+    }
+
+    pub fn resolved_sni_spoof_host(&self) -> String {
+        let normalized = normalize_sni_host(&self.sni_spoof_host);
+        if is_valid_sni_host(&normalized) {
+            normalized
+        } else {
+            DEFAULT_SNI_SPOOF_HOST.to_string()
+        }
+    }
+
+    pub fn sni_spoof_usable(&self) -> bool {
+        self.sni_spoof_enabled && is_valid_sni_host(&self.resolved_sni_spoof_host())
     }
     pub fn clean_ips(&self) -> Vec<IpAddr> {
         let parsed: Vec<IpAddr> = self
@@ -209,7 +231,7 @@ impl Drop for TunnelGuard {
 }
 
 pub enum TransportStream {
-    Tls(TlsStream<TcpStream>),
+    Tls(TlsStream<SniSplitTcpStream>),
     Plain(TcpStream),
 }
 
@@ -748,10 +770,32 @@ impl WsPool {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SniAttemptKind {
+    Direct,
+    CustomSpoof,
+    SameZoneSpoof,
+    SplitWorkerSni,
+}
+
+struct SniAttempt {
+    kind: SniAttemptKind,
+    sni_host: String,
+    surgical_split: bool,
+    cache_key: Option<String>,
+}
+
+enum DialAttemptError {
+    SniRejected(String),
+    Fatal(String),
+}
+
 pub struct AmirDialer {
     tls_config: Arc<rustls::ClientConfig>,
     dns_cache: StdMutex<HashMap<(String, u16), (Vec<SocketAddr>, Instant)>>,
     clean_ip_rtt_ms: StdMutex<HashMap<IpAddr, u64>>,
+    sni_rejected_cache: StdMutex<HashMap<String, Instant>>,
+    decoy_last_sent: StdMutex<HashMap<(IpAddr, String), Instant>>,
 }
 
 impl AmirDialer {
@@ -767,7 +811,125 @@ impl AmirDialer {
             tls_config: Arc::new(tls_config),
             dns_cache: StdMutex::new(HashMap::new()),
             clean_ip_rtt_ms: StdMutex::new(HashMap::new()),
+            sni_rejected_cache: StdMutex::new(HashMap::new()),
+            decoy_last_sent: StdMutex::new(HashMap::new()),
         }
+    }
+
+    pub fn clear_sni_spoof_cache(&self) {
+        if let Ok(mut cache) = self.sni_rejected_cache.lock() {
+            cache.clear();
+        }
+        if let Ok(mut decoy) = self.decoy_last_sent.lock() {
+            decoy.clear();
+        }
+    }
+
+    fn is_sni_stage_rejected(&self, key: &str) -> bool {
+        let mut cache = self.sni_rejected_cache.lock().unwrap();
+        if let Some(&expires) = cache.get(key) {
+            if Instant::now() < expires {
+                return true;
+            }
+            cache.remove(key);
+        }
+        false
+    }
+
+    fn mark_sni_stage_rejected(&self, key: String) {
+        let mut cache = self.sni_rejected_cache.lock().unwrap();
+        if cache.len() > 128 {
+            let now = Instant::now();
+            cache.retain(|_, exp| *exp > now);
+        }
+        cache.insert(key, Instant::now() + SNI_REJECT_CACHE_TTL);
+    }
+
+    fn maybe_spawn_decoy(&self, addr: SocketAddr, fake_sni: &str) {
+        let key = (addr.ip(), fake_sni.to_string());
+        let should_fire = {
+            let mut map = self.decoy_last_sent.lock().unwrap();
+            let now = Instant::now();
+            if let Some(&last) = map.get(&key) {
+                if now.saturating_duration_since(last) < DECOY_CLIENT_HELLO_COOLDOWN {
+                    false
+                } else {
+                    map.insert(key, now);
+                    true
+                }
+            } else {
+                if map.len() > 64 {
+                    map.clear();
+                }
+                map.insert(key, now);
+                true
+            }
+        };
+        if should_fire {
+            spawn_decoy_client_hello(addr, fake_sni.to_string());
+        }
+    }
+
+    fn build_sni_attempt_plan(
+        &self,
+        cfg: &AmirConfig,
+        worker_host: &str,
+        is_tls: bool,
+    ) -> Vec<SniAttempt> {
+        let clean_worker = normalize_sni_host(worker_host);
+        let fallback_host = if clean_worker.is_empty() {
+            worker_host.trim().to_string()
+        } else {
+            clean_worker.clone()
+        };
+        if !is_tls || !cfg.sni_spoof_usable() {
+            return vec![SniAttempt {
+                kind: SniAttemptKind::Direct,
+                sni_host: fallback_host,
+                surgical_split: false,
+                cache_key: None,
+            }];
+        }
+
+        let mut attempts = Vec::with_capacity(3);
+        let requested_sni = cfg.resolved_sni_spoof_host();
+
+        // Stage 1: Custom spoofed SNI (same-zone custom domains / CF SaaS / CDN origins)
+        if !requested_sni.is_empty() && requested_sni != clean_worker {
+            let key1 = format!("custom|{clean_worker}|{requested_sni}");
+            if !self.is_sni_stage_rejected(&key1) {
+                attempts.push(SniAttempt {
+                    kind: SniAttemptKind::CustomSpoof,
+                    sni_host: requested_sni.clone(),
+                    surgical_split: false,
+                    cache_key: Some(key1),
+                });
+            }
+        }
+
+        // Stage 2: Same-zone wildcard sibling (e.g. www.<parent>) + surgical SNI record split
+        if let Some(same_zone) = derive_same_zone_spoof_host(&clean_worker) {
+            if same_zone != requested_sni && same_zone != clean_worker {
+                let key2 = format!("zone|{clean_worker}|{same_zone}");
+                if !self.is_sni_stage_rejected(&key2) {
+                    attempts.push(SniAttempt {
+                        kind: SniAttemptKind::SameZoneSpoof,
+                        sni_host: same_zone,
+                        surgical_split: true,
+                        cache_key: Some(key2),
+                    });
+                }
+            }
+        }
+
+        // Stage 3: Cloudflare-safe worker SNI sliced surgically across 3 TLS Handshake records (zero 421)
+        attempts.push(SniAttempt {
+            kind: SniAttemptKind::SplitWorkerSni,
+            sni_host: fallback_host,
+            surgical_split: true,
+            cache_key: None,
+        });
+        attempts
     }
 
     fn order_clean_ips(&self, clean_ips: &[IpAddr]) -> Vec<IpAddr> {
@@ -1010,7 +1172,7 @@ impl AmirDialer {
         Ok(stream)
     }
 
-    async fn dial_ws_tcp(
+    async fn dial_ws_tcp_attempt(
         &self,
         tcp: TcpStream,
         path_and_query: &str,
@@ -1018,15 +1180,34 @@ impl AmirDialer {
         port: u16,
         subprotocol: &str,
         is_tls: bool,
-    ) -> Result<RawWsStream, String> {
+        attempt: &SniAttempt,
+    ) -> Result<RawWsStream, DialAttemptError> {
+        let is_spoof_stage = matches!(
+            attempt.kind,
+            SniAttemptKind::CustomSpoof | SniAttemptKind::SameZoneSpoof
+        );
+
         let stream = if is_tls {
-            let sni = ServerName::try_from(worker_host.to_string())
-                .map_err(|_| format!("Invalid SNI host: {worker_host}"))?;
-            let connector = TlsConnector::from(Arc::clone(&self.tls_config));
-            let tls = connector
-                .connect(sni, tcp)
-                .await
-                .map_err(|e| format!("TLS handshake failed: {e}"))?;
+            let effective_sni = attempt.sni_host.as_str();
+            let sni = ServerName::try_from(effective_sni.to_string())
+                .map_err(|_| DialAttemptError::Fatal(format!("Invalid SNI host: {effective_sni}")))?;
+            let clean_worker = normalize_sni_host(worker_host);
+            let tls_cfg = if !clean_worker.is_empty() && !effective_sni.eq_ignore_ascii_case(&clean_worker) {
+                DualHostCertVerifier::build_tls_config(&clean_worker)
+                    .map_err(DialAttemptError::Fatal)?
+            } else {
+                Arc::clone(&self.tls_config)
+            };
+            let connector = TlsConnector::from(tls_cfg);
+            let split_tcp = SniSplitTcpStream::new(tcp, attempt.surgical_split);
+            let tls = connector.connect(sni, split_tcp).await.map_err(|e| {
+                let msg = format!("TLS handshake failed: {e}");
+                if is_spoof_stage {
+                    DialAttemptError::SniRejected(msg)
+                } else {
+                    DialAttemptError::Fatal(msg)
+                }
+            })?;
             TransportStream::Tls(tls)
         } else {
             TransportStream::Plain(tcp)
@@ -1060,28 +1241,95 @@ impl AmirDialer {
             let mut wg = writer.lock().await;
             wg.write_all(req.as_bytes())
                 .await
-                .map_err(|e| format!("WS upgrade write failed: {e}"))?;
+                .map_err(|e| DialAttemptError::Fatal(format!("WS upgrade write failed: {e}")))?;
             wg.flush()
                 .await
-                .map_err(|e| format!("WS upgrade flush failed: {e}"))?;
+                .map_err(|e| DialAttemptError::Fatal(format!("WS upgrade flush failed: {e}")))?;
         }
 
         let status = Self::read_http_line(&mut reader)
             .await
-            .map_err(|e| format!("WS upgrade read failed: {e}"))?;
+            .map_err(|e| DialAttemptError::Fatal(format!("WS upgrade read failed: {e}")))?;
         if !status.contains(" 101") {
-            return Err(format!("WS upgrade rejected: {status}"));
+            let msg = format!("WS upgrade rejected: {status}");
+            if is_spoof_stage && (status.contains(" 421") || status.contains(" 403")) {
+                return Err(DialAttemptError::SniRejected(msg));
+            }
+            return Err(DialAttemptError::Fatal(msg));
         }
         loop {
             let line = Self::read_http_line(&mut reader)
                 .await
-                .map_err(|e| format!("WS header read failed: {e}"))?;
+                .map_err(|e| DialAttemptError::Fatal(format!("WS header read failed: {e}")))?;
             if line.is_empty() {
                 break;
             }
         }
 
         Ok((reader, writer))
+    }
+
+    async fn dial_ws_addr_with_sni(
+        &self,
+        cfg: &AmirConfig,
+        addr: Option<SocketAddr>,
+        upstream_target: Option<&str>,
+        path_and_query: &str,
+        worker_host: &str,
+        port: u16,
+        subprotocol: &str,
+        is_tls: bool,
+        connect_timeout: Duration,
+    ) -> Result<RawWsStream, String> {
+        if is_tls && cfg.sni_spoof_usable() && !cfg.upstream_usable() {
+            if let Some(peer) = addr {
+                let fake_sni = cfg.resolved_sni_spoof_host();
+                self.maybe_spawn_decoy(peer, &fake_sni);
+            }
+        }
+
+        let attempts = self.build_sni_attempt_plan(cfg, worker_host, is_tls);
+        let mut last_err = "WebSocket dial failed".to_string();
+
+        for (idx, attempt) in attempts.iter().enumerate() {
+            let has_next = idx + 1 < attempts.len();
+            let tcp = if cfg.upstream_usable() {
+                let target = upstream_target.unwrap_or(worker_host);
+                self.connect_via_upstream(cfg, target, port, connect_timeout).await?
+            } else if let Some(sock_addr) = addr {
+                Self::connect_protected_tcp(sock_addr)
+                    .await
+                    .map_err(|e| format!("TCP connect failed: {e}"))?
+            } else {
+                return Err("No target address available".to_string());
+            };
+
+            match self
+                .dial_ws_tcp_attempt(
+                    tcp,
+                    path_and_query,
+                    worker_host,
+                    port,
+                    subprotocol,
+                    is_tls,
+                    attempt,
+                )
+                .await
+            {
+                Ok(ws) => return Ok(ws),
+                Err(DialAttemptError::SniRejected(msg)) if has_next => {
+                    if let Some(ref key) = attempt.cache_key {
+                        self.mark_sni_stage_rejected(key.clone());
+                    }
+                    last_err = msg;
+                    continue;
+                }
+                Err(DialAttemptError::SniRejected(msg)) | Err(DialAttemptError::Fatal(msg)) => {
+                    return Err(msg);
+                }
+            }
+        }
+        Err(last_err)
     }
 
     pub async fn ws_connect(&self, cfg: &AmirConfig) -> Result<RawWsStream, String> {
@@ -1122,16 +1370,18 @@ impl AmirDialer {
                 let ordered = self.order_clean_ips(&clean_ips);
                 for ip in ordered.into_iter().take(4) {
                     let dial_start = Instant::now();
-                    let dial_future = async {
-                        let tcp = if cfg.upstream_usable() {
-                            self.connect_via_upstream(cfg, &ip.to_string(), port, connect_timeout).await?
-                        } else {
-                            Self::connect_protected_tcp(SocketAddr::new(ip, port))
-                                .await
-                                .map_err(|e| format!("TCP connect failed: {e}"))?
-                        };
-                        self.dial_ws_tcp(tcp, &path_and_query, &host, port, &subproto, is_tls).await
-                    };
+                    let ip_str = ip.to_string();
+                    let dial_future = self.dial_ws_addr_with_sni(
+                        cfg,
+                        Some(SocketAddr::new(ip, port)),
+                        Some(ip_str.as_str()),
+                        &path_and_query,
+                        &host,
+                        port,
+                        &subproto,
+                        is_tls,
+                        connect_timeout,
+                    );
                     match tokio::time::timeout(connect_timeout, dial_future).await {
                         Ok(Ok(pair)) => {
                             self.record_clean_ip_rtt(ip, dial_start.elapsed().as_millis() as u64);
@@ -1151,10 +1401,17 @@ impl AmirDialer {
         }
 
         if cfg.upstream_usable() {
-            let dial_future = async {
-                let tcp = self.connect_via_upstream(cfg, &host, port, connect_timeout).await?;
-                self.dial_ws_tcp(tcp, &path_and_query, &host, port, &subproto, is_tls).await
-            };
+            let dial_future = self.dial_ws_addr_with_sni(
+                cfg,
+                None,
+                Some(&host),
+                &path_and_query,
+                &host,
+                port,
+                &subproto,
+                is_tls,
+                connect_timeout,
+            );
             return match tokio::time::timeout(connect_timeout, dial_future).await {
                 Ok(res) => res,
                 Err(_) => Err(clean_err.unwrap_or_else(|| "Upstream proxy worker timeout".to_string())),
@@ -1165,12 +1422,17 @@ impl AmirDialer {
 
         let mut last_err = clean_err.unwrap_or_else(|| "No addresses resolved for worker".to_string());
         for addr in addrs {
-            let dial_future = async {
-                let tcp = Self::connect_protected_tcp(addr)
-                    .await
-                    .map_err(|e| format!("TCP connect failed: {e}"))?;
-                self.dial_ws_tcp(tcp, &path_and_query, &host, port, &subproto, is_tls).await
-            };
+            let dial_future = self.dial_ws_addr_with_sni(
+                cfg,
+                Some(addr),
+                None,
+                &path_and_query,
+                &host,
+                port,
+                &subproto,
+                is_tls,
+                connect_timeout,
+            );
             match tokio::time::timeout(connect_timeout, dial_future).await {
                 Ok(Ok(pair)) => return Ok(pair),
                 Ok(Err(e)) => last_err = e,

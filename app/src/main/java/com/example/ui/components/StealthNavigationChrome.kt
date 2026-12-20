@@ -82,9 +82,9 @@ fun StealthTopHeader(
     onCycleTheme: () -> Unit
 ) {
     val barBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
     }
     val barBorder = specularBorderBrush(isDark = isDark, outline = MaterialTheme.colorScheme.outline)
     val dividerColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.50f else 0.65f)
@@ -320,9 +320,9 @@ fun FloatingCapsuleDock(
     }
 
     val barBg = if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.88f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
     }
 
     Box(
@@ -342,7 +342,7 @@ fun FloatingCapsuleDock(
                 1.dp,
                 specularBorderBrush(isDark = isDark, outline = MaterialTheme.colorScheme.outline)
             ),
-            shadowElevation = if (isDark) 10.dp else 6.dp
+            shadowElevation = if (isDark) 12.dp else 7.dp
         ) {
             Row(
                 modifier = Modifier
@@ -355,12 +355,21 @@ fun FloatingCapsuleDock(
                     val selected = selectedTab == tab.index
                     val pillBg by animateColorAsState(
                         targetValue = if (selected) {
-                            MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.18f else 0.13f)
+                            MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.22f else 0.14f)
                         } else {
                             Color.Transparent
                         },
                         animationSpec = tween(180),
                         label = "dock_pill_${tab.index}"
+                    )
+                    val pillBorder by animateColorAsState(
+                        targetValue = if (selected) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.45f else 0.30f)
+                        } else {
+                            Color.Transparent
+                        },
+                        animationSpec = tween(180),
+                        label = "dock_border_${tab.index}"
                     )
                     val contentColor by animateColorAsState(
                         targetValue = if (selected) {
@@ -381,6 +390,7 @@ fun FloatingCapsuleDock(
                             .heightIn(min = 54.dp)
                             .clip(RoundedCornerShape(20.dp))
                             .background(pillBg)
+                            .border(1.dp, pillBorder, RoundedCornerShape(20.dp))
                             .clickable(
                                 interactionSource = interactionSource,
                                 indication = ripple(bounded = true),

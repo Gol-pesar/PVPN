@@ -32,7 +32,9 @@ object RustCoreBridge {
         upstreamHost: String,
         upstreamPort: Int,
         upstreamUser: String,
-        upstreamPass: String
+        upstreamPass: String,
+        sniSpoofEnabled: Boolean,
+        sniSpoofHost: String
     ): String
 
     @JvmStatic
@@ -55,9 +57,20 @@ object RustCoreBridge {
         upstreamHost: String,
         upstreamPort: Int,
         upstreamUser: String,
-        upstreamPass: String
+        upstreamPass: String,
+        sniSpoofEnabled: Boolean,
+        sniSpoofHost: String
     ): Long
 
     @JvmStatic
+    external fun nativeClearSniCache()
+
+    @JvmStatic
     external fun nativeGetStats(): LongArray
+
+    fun clearSniCacheSafe() {
+        if (isAvailable) {
+            runCatching { nativeClearSniCache() }
+        }
+    }
 }

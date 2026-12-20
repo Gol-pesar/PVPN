@@ -255,8 +255,7 @@ class WorkerVpnService : VpnService() {
             val rustReady = runCatching { RustCoreBridge.isAvailable }.getOrDefault(false)
             val useRust = rustReady &&
                 !settings.bypassIran &&
-                !settings.tlsFragment.isUsable &&
-                !settings.sniSpoof.isUsable
+                !settings.tlsFragment.isUsable
             val connected = if (useRust) {
                 val rustAttempt = try {
                     tryStartNativeRustVpn(candidate, settings, mode)
@@ -427,11 +426,13 @@ class WorkerVpnService : VpnService() {
         val nat64Prefix = ""
         val protoTag = profile.protocol.displayName
         val upstream = settings.upstreamProxy
+        val sniSpoof = settings.sniSpoof
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
+        val sniNote = if (sniSpoof.isUsable) " [Rust SNI Spoof ${sniSpoof.resolvedSniHost()}]" else ""
         VpnStateStore.log(
             LogLevel.INFO,
             "RUST",
-            "Starting Native Rust Core ($protoTag) -> ${profile.workerHost}$upstreamNote"
+            "Starting Native Rust Core ($protoTag)$sniNote -> ${profile.workerHost}$upstreamNote"
         )
 
         val cleanIps = profile.cleanIpList
@@ -446,10 +447,15 @@ class WorkerVpnService : VpnService() {
         } else {
             baseRoute
         }
-        val routeLabel = if (upstream.isUsable) {
+        val withUpstream = if (upstream.isUsable) {
             "$withAmir2Proxy • ${upstream.type.displayName} Upstream"
         } else {
             withAmir2Proxy
+        }
+        val routeLabel = if (sniSpoof.isUsable) {
+            "$withUpstream • SNI Spoof"
+        } else {
+            withUpstream
         }
 
         val pingMs = try {
@@ -469,7 +475,9 @@ class WorkerVpnService : VpnService() {
                 upstreamHost = upstream.host.trim(),
                 upstreamPort = upstream.port,
                 upstreamUser = upstream.username,
-                upstreamPass = upstream.password
+                upstreamPass = upstream.password,
+                sniSpoofEnabled = sniSpoof.isUsable,
+                sniSpoofHost = sniSpoof.resolvedSniHost()
             )
         } catch (e: Throwable) {
             VpnStateStore.log(LogLevel.ERROR, "RUST", e.message ?: "Rust ping failed")
@@ -521,7 +529,9 @@ class WorkerVpnService : VpnService() {
                 upstreamHost = upstream.host.trim(),
                 upstreamPort = upstream.port,
                 upstreamUser = upstream.username,
-                upstreamPass = upstream.password
+                upstreamPass = upstream.password,
+                sniSpoofEnabled = sniSpoof.isUsable,
+                sniSpoofHost = sniSpoof.resolvedSniHost()
             )
             if (startResult != "OK") {
                 throw IllegalStateException("Rust core start failed: $startResult")

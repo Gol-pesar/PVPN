@@ -526,6 +526,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         val cleanHost = SniSpoofConfig.normalizeHost(config.sniHost).ifBlank { SniSpoofConfig.DEFAULT_SNI }
         val normalized = SniSpoofConfig(enabled = config.enabled, sniHost = cleanHost)
         DirectAmirDialer.clearSniSpoofCache()
+        com.example.vpn.RustCoreBridge.clearSniCacheSafe()
         viewModelScope.launch {
             repo.setSniSpoof(normalized)
             VpnStateStore.log(
@@ -540,6 +541,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSniSpoofEnabled(enabled: Boolean, onSaved: () -> Unit = {}) {
         DirectAmirDialer.clearSniSpoofCache()
+        com.example.vpn.RustCoreBridge.clearSniCacheSafe()
         viewModelScope.launch {
             repo.setSniSpoofEnabled(enabled)
             VpnStateStore.log(

@@ -1,5 +1,6 @@
 mod amir;
 mod packet;
+mod sni_spoof;
 mod socks5;
 mod tun;
 
@@ -114,6 +115,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
     upstream_port: jint,
     upstream_user: JString<'local>,
     upstream_pass: JString<'local>,
+    sni_spoof_enabled: jboolean,
+    sni_spoof_host: JString<'local>,
 ) -> jstring {
     stop_active_core();
     register_vpn_service(&mut env, &vpn_service);
@@ -136,6 +139,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeStart<'local>(
         upstream_port: upstream_port.clamp(0, 65535) as u16,
         upstream_user: jstr_to_string(&mut env, upstream_user),
         upstream_pass: jstr_to_string(&mut env, upstream_pass),
+        sni_spoof_enabled: sni_spoof_enabled != JNI_FALSE,
+        sni_spoof_host: jstr_to_string(&mut env, sni_spoof_host),
     });
 
     let rt = runtime();
@@ -227,6 +232,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
     upstream_port: jint,
     upstream_user: JString<'local>,
     upstream_pass: JString<'local>,
+    sni_spoof_enabled: jboolean,
+    sni_spoof_host: JString<'local>,
 ) -> jlong {
     register_vpn_service(&mut env, &vpn_service);
     let cfg = AmirConfig {
@@ -247,6 +254,8 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
         upstream_port: upstream_port.clamp(0, 65535) as u16,
         upstream_user: jstr_to_string(&mut env, upstream_user),
         upstream_pass: jstr_to_string(&mut env, upstream_pass),
+        sni_spoof_enabled: sni_spoof_enabled != JNI_FALSE,
+        sni_spoof_host: jstr_to_string(&mut env, sni_spoof_host),
     };
     let rt = runtime();
     let d = dialer();
@@ -254,6 +263,14 @@ pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativePing<'local>(
         Ok(ms) => ms,
         Err(_) => -1,
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_example_vpn_RustCoreBridge_nativeClearSniCache<'local>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) {
+    dialer().clear_sni_spoof_cache();
 }
 
 #[no_mangle]

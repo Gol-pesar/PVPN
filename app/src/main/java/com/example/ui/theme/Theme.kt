@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -14,9 +15,14 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.model.AppColorTheme
 import com.example.model.ThemePref
 
@@ -114,7 +120,9 @@ fun PalangTheme(
 }
 
 /**
- * Clean classic PalaNG backdrop with soft ambient accent glow at the top (no illustration or grid).
+ * Restored Classic Atmospheric PalaNG Leopard Backdrop:
+ * Combines the original PalaNG ambient artwork and subtle leopard-spot silhouette texture
+ * with a deep rich vignette scrim and radiant status aura glow at the top.
  */
 @Composable
 fun LeopardBackdrop(
@@ -131,35 +139,72 @@ fun LeopardBackdrop(
             .fillMaxSize()
             .background(bg)
     ) {
+        // 1. Original PalaNG atmospheric background artwork
+        Image(
+            painter = painterResource(id = R.drawable.img_leopard_bg_v2_1795800440704),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(if (isDark) 0.18f else 0.08f)
+        )
+
+        // 2. Signature subtle leopard-spot texture veil
+        Image(
+            painter = painterResource(id = R.drawable.img_leopard_pattern_mask),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(if (isDark) 0.065f else 0.045f)
+        )
+
+        // 3. Protective vignette scrim so cards and typography stay razor-sharp
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to accent.copy(alpha = if (isDark) 0.14f else 0.08f),
-                        0.28f to accent.copy(alpha = if (isDark) 0.04f else 0.025f),
-                        0.58f to Color.Transparent,
-                        1.0f to Color.Transparent
+                        0.0f to bg.copy(alpha = if (isDark) 0.62f else 0.72f),
+                        0.38f to bg.copy(alpha = if (isDark) 0.78f else 0.85f),
+                        0.75f to bg.copy(alpha = if (isDark) 0.90f else 0.94f),
+                        1.0f to bg.copy(alpha = if (isDark) 0.96f else 0.98f)
                     )
                 )
         )
+
+        // 4. Radiant top status aura glow
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        0.0f to accent.copy(alpha = if (isDark) 0.24f else 0.14f),
+                        0.38f to accent.copy(alpha = if (isDark) 0.09f else 0.05f),
+                        0.72f to Color.Transparent,
+                        center = Offset(540f, 260f),
+                        radius = 860f
+                    )
+                )
+        )
+
         content()
     }
 }
 
 /**
- * Smooth specular border brush for classic rounded PalaNG cards.
+ * Luminous specular border brush for classic rounded PalaNG glassmorphic cards.
  */
 fun specularBorderBrush(
     isDark: Boolean,
     outline: Color,
     accent: Color? = null
 ): Brush {
-    val top = accent?.copy(alpha = if (isDark) 0.62f else 0.55f)
-        ?: outline.copy(alpha = if (isDark) 0.85f else 0.90f)
-    val mid = accent?.copy(alpha = if (isDark) 0.35f else 0.32f)
-        ?: outline.copy(alpha = if (isDark) 0.55f else 0.68f)
+    val top = accent?.copy(alpha = if (isDark) 0.72f else 0.62f)
+        ?: if (isDark) Color.White.copy(alpha = 0.16f) else outline.copy(alpha = 0.92f)
+    val mid = accent?.copy(alpha = if (isDark) 0.38f else 0.34f)
+        ?: outline.copy(alpha = if (isDark) 0.60f else 0.70f)
     val bottom = accent?.copy(alpha = if (isDark) 0.20f else 0.20f)
-        ?: outline.copy(alpha = if (isDark) 0.38f else 0.50f)
+        ?: outline.copy(alpha = if (isDark) 0.34f else 0.48f)
     return Brush.verticalGradient(listOf(top, mid, bottom))
 }
