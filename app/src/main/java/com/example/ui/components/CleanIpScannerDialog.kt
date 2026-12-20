@@ -114,7 +114,7 @@ fun CleanIpScannerDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("clean_ip_stop_button"),
-                            shape = RoundedCornerShape(3.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -127,7 +127,7 @@ fun CleanIpScannerDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("clean_ip_start_button"),
-                            shape = RoundedCornerShape(3.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -147,7 +147,7 @@ fun CleanIpScannerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(RoundedCornerShape(50))
                     )
                 }
 
@@ -161,7 +161,7 @@ fun CleanIpScannerDialog(
 
                 if (scanState.results.isEmpty() && !scanState.isScanning) {
                     Surface(
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -197,7 +197,7 @@ fun CleanIpScannerDialog(
                                 else -> badColor
                             }
                             Surface(
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
                                 modifier = Modifier.fillMaxWidth()
@@ -226,7 +226,7 @@ fun CleanIpScannerDialog(
                                             )
                                         }
                                         Surface(
-                                            shape = RoundedCornerShape(2.dp),
+                                            shape = RoundedCornerShape(50),
                                             color = tint.copy(alpha = 0.16f)
                                         ) {
                                             Row(
@@ -237,7 +237,7 @@ fun CleanIpScannerDialog(
                                                 Box(
                                                     modifier = Modifier
                                                         .size(6.dp)
-                                                        .clip(RoundedCornerShape(1.dp))
+                                                        .clip(RoundedCornerShape(50))
                                                         .background(tint)
                                                 )
                                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -266,7 +266,7 @@ fun CleanIpScannerDialog(
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .heightIn(min = 48.dp),
-                                                    shape = RoundedCornerShape(3.dp)
+                                                    shape = RoundedCornerShape(12.dp)
                                                 ) {
                                                     Text(
                                                         text = strings.cleanIpApplyActive,
@@ -281,7 +281,7 @@ fun CleanIpScannerDialog(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .heightIn(min = 48.dp),
-                                                shape = RoundedCornerShape(3.dp)
+                                                shape = RoundedCornerShape(12.dp)
                                             ) {
                                                 Text(
                                                     text = strings.cleanIpApplyAll,

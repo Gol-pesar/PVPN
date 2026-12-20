@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,14 +53,14 @@ import com.example.ui.theme.MonoFont
 import com.example.ui.theme.specularBorderBrush
 
 /**
- * PALANG MONOLITH Architectural Rectangular Panel:
- * crisp 4.dp corners, sharp hairline rim, and optional flush full-height 4.dp solid accent rail.
+ * Classic PalaNG Rounded Card Panel:
+ * smooth 20.dp corners, subtle specular border, and optional soft accent rail.
  */
 @Composable
 fun PalangPanel(
     isDark: Boolean,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(4.dp),
+    shape: Shape = RoundedCornerShape(20.dp),
     accentBorder: Color? = null,
     accentRailColor: Color? = null,
     containerColor: Color? = null,
@@ -68,9 +69,9 @@ fun PalangPanel(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val bg = containerColor ?: if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.99f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
     }
     val borderBrush = specularBorderBrush(
         isDark = isDark,
@@ -92,8 +93,8 @@ fun PalangPanel(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = bg,
-        border = BorderStroke(if (accentBorder != null) 1.4.dp else 1.dp, borderBrush),
-        shadowElevation = if (isDark) 2.dp else 1.dp
+        border = BorderStroke(if (accentBorder != null) 1.3.dp else 1.dp, borderBrush),
+        shadowElevation = if (isDark) 4.dp else 2.dp
     ) {
         if (accentRailColor != null) {
             Row(
@@ -104,8 +105,10 @@ fun PalangPanel(
             ) {
                 Box(
                     modifier = Modifier
+                        .padding(start = 8.dp, top = 14.dp, bottom = 14.dp)
                         .width(4.dp)
                         .fillMaxHeight()
+                        .clip(RoundedCornerShape(50))
                         .background(accentRailColor)
                 )
                 Column(
@@ -128,7 +131,7 @@ fun PalangPanel(
 }
 
 /**
- * Swiss-industrial numbered section header with a sharp square index block and hairline rule.
+ * Classic rounded numbered section header.
  */
 @Composable
 fun PalangSectionHeader(
@@ -141,24 +144,24 @@ fun PalangSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 2.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Surface(
-            shape = RoundedCornerShape(2.dp),
-            color = MaterialTheme.colorScheme.secondary,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.20f else 0.14f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.40f))
         ) {
             Text(
                 text = index,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = MonoFont,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp
+                    letterSpacing = 0.6.sp
                 ),
-                color = MaterialTheme.colorScheme.onSecondary,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                color = MaterialTheme.colorScheme.secondary,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
             )
         }
         Text(
@@ -177,7 +180,7 @@ fun PalangSectionHeader(
 }
 
 /**
- * Crisp square icon block with sharp 1.dp machined frame.
+ * Classic rounded icon badge (14.dp radius).
  */
 @Composable
 fun PalangIconBadge(
@@ -185,21 +188,21 @@ fun PalangIconBadge(
     tint: Color,
     isDark: Boolean,
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
+    size: Dp = 42.dp,
     iconSize: Dp = 20.dp,
     contentDescription: String? = null
 ) {
-    val squareShape = RoundedCornerShape(3.dp)
+    val badgeShape = RoundedCornerShape(14.dp)
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
-            .clip(squareShape)
-            .background(tint.copy(alpha = if (isDark) 0.16f else 0.10f))
+            .clip(badgeShape)
+            .background(tint.copy(alpha = if (isDark) 0.16f else 0.12f))
             .border(
                 width = 1.dp,
-                color = tint.copy(alpha = if (isDark) 0.42f else 0.34f),
-                shape = squareShape
+                color = tint.copy(alpha = if (isDark) 0.34f else 0.26f),
+                shape = badgeShape
             )
     ) {
         Icon(
@@ -212,7 +215,7 @@ fun PalangIconBadge(
 }
 
 /**
- * Crisp rectangular telemetry tag (square 6.dp LED, zero pills, never truncates).
+ * Classic capsule status pill with optional circular dot.
  */
 @Composable
 fun PalangStatusPill(
@@ -225,20 +228,20 @@ fun PalangStatusPill(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(2.dp),
-        color = accent.copy(alpha = if (isDark) 0.15f else 0.11f),
-        border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.50f else 0.38f))
+        shape = RoundedCornerShape(50),
+        color = accent.copy(alpha = if (isDark) 0.16f else 0.12f),
+        border = BorderStroke(1.dp, accent.copy(alpha = if (isDark) 0.45f else 0.35f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (showDot) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
-                        .clip(RoundedCornerShape(1.dp))
+                        .size(7.dp)
+                        .clip(CircleShape)
                         .background(accent)
                 )
             }
@@ -247,7 +250,7 @@ fun PalangStatusPill(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = if (mono) MonoFont else BodyFont,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = if (mono) 0.5.sp else 0.sp
+                    letterSpacing = if (mono) 0.4.sp else 0.sp
                 ),
                 color = accent
             )
@@ -255,9 +258,6 @@ fun PalangStatusPill(
     }
 }
 
-/**
- * Recessed rectangular segmented control item.
- */
 data class PalangSegmentItem(
     val id: String,
     val label: String,
@@ -266,7 +266,7 @@ data class PalangSegmentItem(
 )
 
 /**
- * Crisp rectangular segmented selector matrix (strict >= 48.dp touch height, never truncates).
+ * Classic rounded segmented pill selector (strict >= 48.dp touch height).
  */
 @Composable
 fun PalangSegmentedBar(
@@ -277,28 +277,28 @@ fun PalangSegmentedBar(
     modifier: Modifier = Modifier
 ) {
     val trackBg = if (isDark) {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
     } else {
         MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(16.dp),
         color = trackBg,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.72f else 0.78f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.55f else 0.65f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             items.forEach { item ->
                 val selected = item.id == selectedId
-                val blockBg by animateColorAsState(
+                val pillBg by animateColorAsState(
                     targetValue = if (selected) {
                         MaterialTheme.colorScheme.secondary
                     } else {
@@ -323,8 +323,8 @@ fun PalangSegmentedBar(
                         .weight(1f)
                         .fillMaxHeight()
                         .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(blockBg)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(pillBg)
                         .clickable(
                             role = Role.Tab,
                             onClick = { onSelect(item.id) }
@@ -358,7 +358,7 @@ fun PalangSegmentedBar(
 }
 
 /**
- * Unified architectural toggle row with square icon emblem and full readable descriptions.
+ * Classic rounded toggle row with icon badge.
  */
 @Composable
 fun PalangToggleRow(
@@ -377,6 +377,7 @@ fun PalangToggleRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 60.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -418,7 +419,7 @@ fun PalangToggleRow(
 }
 
 /**
- * Tactile rectangular command tile with a crisp 3.dp top accent stripe when highlighted.
+ * Classic rounded action tile (16.dp radius).
  */
 @Composable
 fun PalangActionTile(
@@ -432,55 +433,45 @@ fun PalangActionTile(
     highlighted: Boolean = false
 ) {
     val bg = when {
-        highlighted -> accent.copy(alpha = if (isDark) 0.18f else 0.11f)
-        isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f)
+        highlighted -> accent.copy(alpha = if (isDark) 0.18f else 0.12f)
+        isDark -> MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.94f)
         else -> MaterialTheme.colorScheme.surface
     }
     val borderColor = if (highlighted) {
-        accent.copy(alpha = 0.72f)
+        accent.copy(alpha = 0.65f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.70f else 0.78f)
+        MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.55f else 0.68f)
     }
     Surface(
         modifier = modifier.heightIn(min = 78.dp),
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(16.dp),
         color = bg,
-        border = BorderStroke(if (highlighted) 1.25.dp else 1.dp, borderColor),
-        shadowElevation = if (isDark) 1.dp else 1.dp,
+        border = BorderStroke(if (highlighted) 1.3.dp else 1.dp, borderColor),
+        shadowElevation = if (isDark) 2.dp else 1.dp,
         onClick = onClick,
         enabled = enabled
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(if (highlighted) accent else accent.copy(alpha = if (isDark) 0.30f else 0.24f))
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(22.dp)
             )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.size(21.dp)
-                )
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    textAlign = TextAlign.Center,
-                    softWrap = true
-                )
-            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                textAlign = TextAlign.Center,
+                softWrap = true
+            )
         }
     }
 }
@@ -493,6 +484,6 @@ fun PalangHairlineDivider(
     HorizontalDivider(
         modifier = modifier.fillMaxWidth(),
         thickness = 1.dp,
-        color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.45f else 0.55f)
+        color = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.40f else 0.50f)
     )
 }

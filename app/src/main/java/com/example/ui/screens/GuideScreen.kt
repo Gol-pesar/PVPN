@@ -132,7 +132,7 @@ fun GuideScreen(
                                         sections.map { it.id }.toSet()
                                     }
                                 },
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(50),
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.9f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                                 modifier = Modifier
@@ -213,12 +213,12 @@ fun GuideScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(28.dp)
-                                            .clip(RoundedCornerShape(3.dp))
+                                            .clip(RoundedCornerShape(10.dp))
                                             .background(MaterialTheme.colorScheme.secondary.copy(alpha = if (isDark) 0.18f else 0.12f))
                                             .border(
                                                 width = 1.dp,
                                                 color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.50f),
-                                                shape = RoundedCornerShape(3.dp)
+                                                shape = RoundedCornerShape(10.dp)
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -327,7 +327,7 @@ private fun GuideQuickJumpPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(50),
         color = if (isDark) {
             MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
         } else {
@@ -427,7 +427,7 @@ private fun GuideSectionCard(
                 Box(
                     modifier = Modifier
                         .size(30.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(
                             if (expanded) accent.copy(alpha = if (isDark) 0.18f else 0.12f)
                             else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
@@ -465,7 +465,7 @@ private fun GuideSectionCard(
                                 modifier = Modifier
                                     .padding(top = 7.dp)
                                     .size(7.dp)
-                                    .clip(RoundedCornerShape(1.dp))
+                                    .clip(RoundedCornerShape(50))
                                     .background(accent)
                             )
                             Column(

@@ -4,10 +4,10 @@ import android.os.Build
 import com.example.model.GeoCacheState
 import com.example.model.GeoLocationInfo
 import com.example.model.GeoLookupOutcome
+import com.example.model.SniSpoofConfig
 import com.example.model.TlsFragmentConfig
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
-import com.example.model.WebCamouflageConfig
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
@@ -268,7 +268,7 @@ object TunnelDiagnostics {
         timeoutMs: Int = 8_000,
         upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
         tlsFragment: TlsFragmentConfig = TlsFragmentConfig(),
-        webCamouflage: WebCamouflageConfig = WebCamouflageConfig()
+        sniSpoof: SniSpoofConfig = SniSpoofConfig()
     ): Result<com.example.model.PingResult> {
         return runCatching {
             if (connectedSocksPort != null && connectedSocksPort in 1024..65535) {
@@ -292,11 +292,11 @@ object TunnelDiagnostics {
                     endpoint = routeLabel
                 )
             } else {
-                val dialer = if (upstreamProxy.isUsable || tlsFragment.isUsable || webCamouflage.isActive) {
+                val dialer = if (upstreamProxy.isUsable || tlsFragment.isUsable || sniSpoof.isUsable) {
                     DirectAmirDialer(
                         upstreamProxy = upstreamProxy,
                         tlsFragment = tlsFragment,
-                        webCamouflage = webCamouflage
+                        sniSpoof = sniSpoof
                     )
                 } else {
                     probeDialer
@@ -333,7 +333,7 @@ object TunnelDiagnostics {
         } else {
             "Direct (${profile.workerHost.trim()})"
         }
-        return if (profile.protocol.supportsProxyIp && profile.proxyIp.isNotBlank()) {
+        return if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
             "$base • Proxy ${profile.proxyIp.trim()}"
         } else {
             base

@@ -130,7 +130,7 @@ internal fun TlsFragmentSettingsCard(
 
             // Always show active/saved summary badge + Scanner quick button
             Surface(
-                shape = RoundedCornerShape(3.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
                 border = BorderStroke(
                     width = 0.8.dp,
@@ -161,7 +161,7 @@ internal fun TlsFragmentSettingsCard(
 
             FilledTonalButton(
                 onClick = onOpenScanner,
-                shape = RoundedCornerShape(3.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
@@ -236,7 +236,7 @@ internal fun TlsFragmentSettingsCard(
                                 label = { Text(strings.settingsTlsFragmentLengthLabel) },
                                 placeholder = { Text("10-20") },
                                 singleLine = true,
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Ascii,
                                     imeAction = ImeAction.Next
@@ -254,7 +254,7 @@ internal fun TlsFragmentSettingsCard(
                                 label = { Text(strings.settingsTlsFragmentIntervalLabel) },
                                 placeholder = { Text("10-20") },
                                 singleLine = true,
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Ascii,
                                     imeAction = ImeAction.Done
@@ -279,7 +279,7 @@ internal fun TlsFragmentSettingsCard(
                                 draftInterval = def.intervalRangeText
                                 onSave(def)
                             },
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("tls_fragment_reset_button")
@@ -327,7 +327,7 @@ internal fun TlsFragmentSettingsCard(
                                 containerColor = MaterialTheme.colorScheme.secondary,
                                 contentColor = MaterialTheme.colorScheme.onSecondary
                             ),
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)

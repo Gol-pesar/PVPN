@@ -66,7 +66,7 @@ fun BatteryGateCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f)
         )
@@ -105,7 +105,7 @@ fun BatteryGateCard(
                     containerColor = MaterialTheme.colorScheme.secondary,
                     contentColor = MaterialTheme.colorScheme.onSecondary
                 ),
-                shape = RoundedCornerShape(3.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Text(text = strings.batteryButton)
             }

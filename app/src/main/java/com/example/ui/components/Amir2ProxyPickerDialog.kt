@@ -140,7 +140,7 @@ fun Amir2ProxyPickerDialog(
                             .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("amir2_scan_button"),
-                        shape = RoundedCornerShape(3.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -154,7 +154,7 @@ fun Amir2ProxyPickerDialog(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("amir2_direct_worker_button"),
-                    shape = RoundedCornerShape(3.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(strings.amir2NoProxyDirect)
                 }
@@ -247,7 +247,7 @@ fun Amir2ProxyPickerDialog(
                                                 domain.trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN }
                                             )
                                         },
-                                        shape = RoundedCornerShape(3.dp),
+                                        shape = RoundedCornerShape(14.dp),
                                         color = if (isCurrent) {
                                             MaterialTheme.colorScheme.secondaryContainer
                                         } else {
@@ -345,7 +345,7 @@ fun Amir2ProxyPickerDialog(
                                             }
                                         }
                                     },
-                                    shape = RoundedCornerShape(3.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceContainer,
                                     border = BorderStroke(
                                         1.dp,

@@ -295,7 +295,7 @@ fun SignupScreen(
                             .fillMaxWidth()
                             .heightIn(min = 50.dp)
                             .testTag("signup_open_in_app_cf_button"),
-                        shape = RoundedCornerShape(3.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -373,7 +373,7 @@ fun SignupScreen(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("signup_token_input")
@@ -389,7 +389,7 @@ fun SignupScreen(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("signup_verify_token_button"),
-                        shape = RoundedCornerShape(3.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         if (state.isVerifying) {
                             CircularProgressIndicator(
@@ -410,7 +410,7 @@ fun SignupScreen(
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Spacer(Modifier.height(10.dp))
                                 Surface(
-                                    shape = RoundedCornerShape(3.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = okColor.copy(alpha = 0.12f),
                                     border = BorderStroke(1.dp, okColor.copy(alpha = 0.48f)),
                                     modifier = Modifier.fillMaxWidth()
@@ -539,29 +539,15 @@ fun SignupScreen(
                                     .testTag("signup_preset_amir4")
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PresetChip(
-                                label = strings.signupPresetRftp1,
-                                selected = state.preset == DeployPreset.RFTP_V1,
-                                isDark = isDark,
-                                onClick = { onSelectPreset(DeployPreset.RFTP_V1) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("signup_preset_rftp1")
-                            )
-                            PresetChip(
-                                label = strings.signupPresetCustom,
-                                selected = state.preset == DeployPreset.CUSTOM,
-                                isDark = isDark,
-                                onClick = { onSelectPreset(DeployPreset.CUSTOM) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("signup_preset_custom")
-                            )
-                        }
+                        PresetChip(
+                            label = strings.signupPresetCustom,
+                            selected = state.preset == DeployPreset.CUSTOM,
+                            isDark = isDark,
+                            onClick = { onSelectPreset(DeployPreset.CUSTOM) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("signup_preset_custom")
+                        )
                     }
 
                     AnimatedVisibility(visible = state.preset.supportsWorkerNat64) {
@@ -583,34 +569,32 @@ fun SignupScreen(
                             placeholder = { Text(CloudflareDeployer.DEFAULT_WORKER_NAME) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("signup_worker_name_input")
                         )
                     }
 
-                    if (!state.preset.usesBundledWorkerScript) {
-                        Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(10.dp))
 
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            OutlinedTextField(
-                                value = state.workerUrl,
-                                onValueChange = onUpdateWorkerUrl,
-                                label = { Text(strings.signupWorkerUrlLabel) },
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
-                                shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("signup_worker_url_input")
-                            )
-                        }
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = state.workerUrl,
+                            onValueChange = onUpdateWorkerUrl,
+                            label = { Text(strings.signupWorkerUrlLabel) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFont),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("signup_worker_url_input")
+                        )
                     }
 
                     Spacer(Modifier.height(10.dp))
 
-                    val isSecretPreset = state.preset.usesSecretAuth
+                    val isSecretPreset = state.preset.usesAmir2Worker
                     val supportsNat64 = state.preset.supportsWorkerNat64
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(
@@ -635,7 +619,7 @@ fun SignupScreen(
                                     }
                                 }
                             } else null,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("signup_auth_value_input")
@@ -659,7 +643,7 @@ fun SignupScreen(
                                     placeholder = { Text(CloudflareDeployer.DEFAULT_PROXY_IP) },
                                     singleLine = true,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
-                                    shape = RoundedCornerShape(3.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("signup_proxy_ip_input")
@@ -708,7 +692,7 @@ fun SignupScreen(
                                     placeholder = { Text(VpnProfile.DEFAULT_NAT64_PREFIX) },
                                     singleLine = true,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
-                                    shape = RoundedCornerShape(3.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("signup_nat64_input")
@@ -728,7 +712,7 @@ fun SignupScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Surface(
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                         modifier = Modifier
@@ -777,7 +761,7 @@ fun SignupScreen(
                             placeholder = { Text(CloudflareDeployer.DEFAULT_AZURE_REGION) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFont),
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("signup_custom_azure_input")
@@ -797,7 +781,7 @@ fun SignupScreen(
                             .fillMaxWidth()
                             .heightIn(min = 54.dp)
                             .testTag("signup_deploy_button"),
-                        shape = RoundedCornerShape(3.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         if (state.isDeploying) {
                             CircularProgressIndicator(
@@ -973,7 +957,7 @@ private fun DeployStepCard(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(32.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(stepAccent.copy(alpha = if (isDark) 0.22f else 0.14f))
                 ) {
                     if (isCompleted) {
@@ -1033,7 +1017,7 @@ private fun PresetChip(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(14.dp),
         color = bg,
         border = BorderStroke(
             width = if (selected) 1.4.dp else 0.9.dp,
@@ -1066,7 +1050,7 @@ private fun Nat64PillButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(50),
         color = if (selected) {
             MaterialTheme.colorScheme.secondary
         } else {
@@ -1137,7 +1121,7 @@ private fun DeployResultCard(
 
             if (!savedSubscriptionName.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(3.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = okColor.copy(alpha = 0.14f),
                     border = BorderStroke(1.dp, okColor.copy(alpha = 0.45f)),
                     modifier = Modifier
@@ -1166,7 +1150,7 @@ private fun DeployResultCard(
             }
 
             Surface(
-                shape = RoundedCornerShape(3.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
                 border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
@@ -1181,7 +1165,7 @@ private fun DeployResultCard(
                     ResultMetaRow(strings.signupAccountId, result.accountId)
                     ResultMetaRow(strings.signupPlacementLabel, result.placement)
                     ResultMetaRow(
-                        if (result.preset.usesSecretAuth) strings.secretHint else strings.uuidHint,
+                        if (result.preset.usesAmir2Worker) strings.secretHint else strings.uuidHint,
                         result.authValue
                     )
                     if (result.nat64Prefix.isNotBlank()) {
@@ -1200,7 +1184,7 @@ private fun DeployResultCard(
 
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Surface(
-                    shape = RoundedCornerShape(3.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.9f else 0.96f),
                     border = BorderStroke(1.dp, okColor.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1228,7 +1212,7 @@ private fun DeployResultCard(
                         .weight(1.2f)
                         .heightIn(min = 48.dp)
                         .testTag("signup_go_connect_button"),
-                    shape = RoundedCornerShape(3.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Filled.RocketLaunch, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -1244,7 +1228,7 @@ private fun DeployResultCard(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                         .testTag("signup_view_configs_button"),
-                    shape = RoundedCornerShape(3.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     Text(
                         text = strings.signupViewConfigsAction,
@@ -1260,7 +1244,7 @@ private fun DeployResultCard(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .testTag("signup_copy_key_button"),
-                shape = RoundedCornerShape(3.dp)
+                shape = RoundedCornerShape(14.dp)
             ) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
@@ -1282,7 +1266,7 @@ private fun DeployResultCard(
                         modifier = Modifier
                             .fillMaxWidth(0.68f)
                             .aspectRatio(1f)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(Color.White)
                             .padding(14.dp)
                     ) {

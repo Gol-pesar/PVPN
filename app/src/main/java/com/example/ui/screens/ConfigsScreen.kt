@@ -187,7 +187,7 @@ fun ConfigsScreen(
                             Surface(
                                 onClick = { onTestAllLatencies(filteredProfiles) },
                                 enabled = !isTestingAllLatencies && !isFindingFastest,
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                                 modifier = Modifier
@@ -279,7 +279,7 @@ fun ConfigsScreen(
                     PalangPanel(
                         isDark = isDark,
                         contentPadding = PaddingValues(8.dp),
-                        shape = RoundedCornerShape(4.dp)
+                        shape = RoundedCornerShape(18.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -289,7 +289,7 @@ fun ConfigsScreen(
                             Surface(
                                 onClick = { onConnectFastest(filteredProfiles) },
                                 enabled = !isFindingFastest && !isTestingAllLatencies,
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier
                                     .weight(1.05f)
@@ -336,7 +336,7 @@ fun ConfigsScreen(
 
                             Surface(
                                 onClick = onOpenCleanIpScanner,
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                                 modifier = Modifier
@@ -369,7 +369,7 @@ fun ConfigsScreen(
                             if (failedCount > 0) {
                                 Surface(
                                     onClick = { onRemoveFailedConfigs(filteredProfiles.map { it.id }.toSet()) },
-                                    shape = RoundedCornerShape(3.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                                     modifier = Modifier
@@ -452,7 +452,7 @@ fun ConfigsScreen(
                     item(key = "add_sub_chip") {
                         Surface(
                             onClick = { showCreateSubDialog = true },
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(50),
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                             border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.42f)),
                             modifier = Modifier
@@ -488,7 +488,7 @@ fun ConfigsScreen(
                     val isUpdating = updatingSubscriptionId == activeSub.id
                     PalangPanel(
                         isDark = isDark,
-                        shape = RoundedCornerShape(4.dp),
+                        shape = RoundedCornerShape(18.dp),
                         accentRailColor = MaterialTheme.colorScheme.secondary,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
@@ -727,7 +727,7 @@ private fun FolderPillTab(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(50),
         color = bg,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier.heightIn(min = 48.dp)
@@ -752,7 +752,7 @@ private fun FolderPillTab(
                 color = fg
             )
             Surface(
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(50),
                 color = if (selected) {
                     MaterialTheme.colorScheme.onSecondary.copy(alpha = 0.22f)
                 } else {
@@ -791,7 +791,7 @@ private fun SlimProfileCard(
 
     PalangPanel(
         isDark = isDark,
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(18.dp),
         accentBorder = if (isSelected) activeAccent else null,
         accentRailColor = if (isSelected) activeAccent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
         containerColor = if (isSelected) {
@@ -858,7 +858,7 @@ private fun SlimProfileCard(
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    val proxySuffix = if (profile.protocol.supportsProxyIp && profile.proxyIp.isNotBlank()) {
+                    val proxySuffix = if (profile.protocol.isV2Family && profile.proxyIp.isNotBlank()) {
                         "  •  ${profile.proxyIp}"
                     } else {
                         ""
@@ -933,7 +933,7 @@ private fun ProfileActionChip(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(48.dp)
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.68f))
             .clickable(onClick = onClick)
     ) {
@@ -971,7 +971,7 @@ private fun ConfigRealDelayPill(
     Surface(
         onClick = onClick,
         enabled = state !is ConfigLatencyState.Testing,
-        shape = RoundedCornerShape(3.dp),
+        shape = RoundedCornerShape(50),
         color = tint.copy(alpha = 0.14f),
         border = BorderStroke(1.dp, tint.copy(alpha = 0.42f)),
         modifier = Modifier
@@ -1000,7 +1000,7 @@ private fun ConfigRealDelayPill(
                     Box(
                         modifier = Modifier
                             .size(6.dp)
-                            .clip(RoundedCornerShape(1.dp))
+                            .clip(RoundedCornerShape(50))
                             .background(tint)
                     )
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -1208,15 +1208,6 @@ private fun ProfileEditorDialog(
                                 .testTag("proto_amir4_chip")
                         )
                     }
-                    FilterChip(
-                        selected = protocol == AmirProtocolType.RFTP_V1,
-                        onClick = { protocol = AmirProtocolType.RFTP_V1 },
-                        label = { Text(strings.protocolRftp1Name, maxLines = 1) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("proto_rftp1_chip")
-                    )
                 }
 
                 if (subscriptions.isNotEmpty()) {
@@ -1257,7 +1248,7 @@ private fun ProfileEditorDialog(
                     value = uuid,
                     onValueChange = { uuid = it },
                     label = {
-                        Text(if (protocol.supportsProxyIp) strings.secretHint else strings.uuidHint)
+                        Text(if (protocol.isV2Family) strings.secretHint else strings.uuidHint)
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -1270,16 +1261,14 @@ private fun ProfileEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (protocol.supportsProxyIp) {
-                    if (protocol.isV2Family) {
-                        OutlinedTextField(
-                            value = proxyDomain,
-                            onValueChange = { proxyDomain = it },
-                            label = { Text(strings.proxyDomainHint) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+                if (protocol.isV2Family) {
+                    OutlinedTextField(
+                        value = proxyDomain,
+                        onValueChange = { proxyDomain = it },
+                        label = { Text(strings.proxyDomainHint) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     OutlinedTextField(
                         value = proxyIp,
                         onValueChange = { proxyIp = it },
@@ -1293,7 +1282,7 @@ private fun ProfileEditorDialog(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("editor_pick_amir2_proxy_button"),
-                        shape = RoundedCornerShape(3.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.Language, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -1353,7 +1342,7 @@ private fun ProfileEditorDialog(
                             subprotocol = initial?.subprotocol ?: VpnProfile.DEFAULT_SUBPROTO,
                             dnsServer = initial?.dnsServer ?: VpnProfile.DEFAULT_DNS,
                             protocol = protocol,
-                            proxyIp = if (protocol.supportsProxyIp) proxyIp.trim() else "",
+                            proxyIp = if (protocol.isV2Family) proxyIp.trim() else "",
                             proxyDomain = proxyDomain.trim().ifBlank { VpnProfile.DEFAULT_PROXY_DOMAIN },
                             nat64Prefix = "",
                             subscriptionId = selectedSubId

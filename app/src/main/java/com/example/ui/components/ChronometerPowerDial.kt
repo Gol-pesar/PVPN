@@ -17,17 +17,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,7 +40,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -55,11 +51,14 @@ import com.example.model.VpnState
 import com.example.ui.i18n.AppStrings
 import com.example.ui.theme.MonoFont
 import com.example.ui.theme.specularBorderBrush
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
- * PALANG EXECUTIVE MONOLITH Square Power Control:
- * Clean, understated machined square slab framed by hairline L-brackets and a restrained
- * perimeter indicator — authoritative, calm, and completely free of visual clutter.
+ * Classic Circular PalaNG Chronometer Power Dial:
+ * Orbital bezel ticks, smooth connecting sweep arc, breathing connected glow halo,
+ * and a tactile circular center power button.
  */
 @Composable
 fun ChronometerPowerDial(
@@ -74,24 +73,24 @@ fun ChronometerPowerDial(
     val isConnecting = vpnState is VpnState.Connecting
     val isError = vpnState is VpnState.Error
 
-    val infiniteTransition = rememberInfiniteTransition(label = "monolith_power_core")
-    val perimeterProgress by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "classic_power_dial")
+    val sweepAngle by infiniteTransition.animateFloat(
         initialValue = 0f,
-        targetValue = 1f,
+        targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(durationMillis = 1400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "square_perimeter_trace"
+        label = "dial_sweep"
     )
-    val breathAlpha by infiniteTransition.animateFloat(
+    val breath by infiniteTransition.animateFloat(
         initialValue = 0.25f,
-        targetValue = 0.55f,
+        targetValue = 0.72f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "square_breath"
+        label = "dial_breath"
     )
 
     val outlineColor = MaterialTheme.colorScheme.outline
@@ -103,75 +102,117 @@ fun ChronometerPowerDial(
     val surfaceBottom = if (isDark) {
         MaterialTheme.colorScheme.surface
     } else {
-        MaterialTheme.colorScheme.surfaceContainer
+        MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f)
     }
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(182.dp)
+        modifier = modifier.size(214.dp)
     ) {
-        // Minimal precision square frame + 4 corner L-brackets
+        // Soft ambient halo + circular orbital bezel ticks + progress arc
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            val pad = 4.dp.toPx()
-            val bracketLen = 14.dp.toPx()
-            val bracketStroke = 1.6.dp.toPx()
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val maxRadius = size.minDimension / 2f
 
-            val bracketColor = when {
-                isConnected || isConnecting || isError -> accentColor.copy(alpha = 0.85f)
-                else -> outlineColor.copy(alpha = if (isDark) 0.72f else 0.85f)
+            // Ambient radial glow behind the dial
+            val glowAlpha = when {
+                isConnected -> if (isDark) 0.16f + breath * 0.12f else 0.12f + breath * 0.08f
+                isConnecting -> if (isDark) 0.18f else 0.12f
+                isError -> if (isDark) 0.16f else 0.10f
+                else -> if (isDark) 0.07f else 0.04f
             }
-            drawCornerBrackets(
-                left = pad,
-                top = pad,
-                right = w - pad,
-                bottom = h - pad,
-                length = bracketLen,
-                color = bracketColor,
-                strokeWidth = bracketStroke
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = glowAlpha),
+                        accentColor.copy(alpha = glowAlpha * 0.35f),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = maxRadius
+                ),
+                radius = maxRadius,
+                center = center
             )
 
-            val trackInset = 13.dp.toPx()
-            val trackRectSize = Size(w - trackInset * 2f, h - trackInset * 2f)
-            drawRect(
-                color = outlineColor.copy(alpha = if (isDark) 0.35f else 0.45f),
-                topLeft = Offset(trackInset, trackInset),
-                size = trackRectSize,
-                style = Stroke(width = 1.dp.toPx())
+            // 48 precision bezel ticks
+            val outerTickR = maxRadius - 6.dp.toPx()
+            val innerMinorR = outerTickR - 5.dp.toPx()
+            val innerMajorR = outerTickR - 9.dp.toPx()
+            val tickCount = 48
+            for (i in 0 until tickCount) {
+                val angleRad = (i * (360.0 / tickCount) - 90.0) * (PI / 180.0)
+                val isMajor = i % 4 == 0
+                val innerR = if (isMajor) innerMajorR else innerMinorR
+                val tickColor = when {
+                    isConnected -> accentColor.copy(alpha = if (isMajor) 0.72f else 0.32f)
+                    isConnecting -> accentColor.copy(alpha = if (isMajor) 0.55f else 0.22f)
+                    isError -> accentColor.copy(alpha = if (isMajor) 0.60f else 0.24f)
+                    else -> outlineColor.copy(alpha = if (isMajor) 0.72f else 0.38f)
+                }
+                val start = Offset(
+                    x = center.x + (cos(angleRad) * innerR).toFloat(),
+                    y = center.y + (sin(angleRad) * innerR).toFloat()
+                )
+                val end = Offset(
+                    x = center.x + (cos(angleRad) * outerTickR).toFloat(),
+                    y = center.y + (sin(angleRad) * outerTickR).toFloat()
+                )
+                drawLine(
+                    color = tickColor,
+                    start = start,
+                    end = end,
+                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Inner orbital track ring
+            val ringRadius = maxRadius - 22.dp.toPx()
+            val ringTopLeft = Offset(center.x - ringRadius, center.y - ringRadius)
+            val ringSize = Size(ringRadius * 2f, ringRadius * 2f)
+            drawCircle(
+                color = outlineColor.copy(alpha = if (isDark) 0.42f else 0.52f),
+                radius = ringRadius,
+                center = center,
+                style = Stroke(width = 2.dp.toPx())
             )
 
-            if (isConnected) {
-                drawRect(
-                    color = accentColor.copy(alpha = 0.45f + breathAlpha * 0.45f),
-                    topLeft = Offset(trackInset, trackInset),
-                    size = trackRectSize,
-                    style = Stroke(width = 2.dp.toPx())
-                )
-            } else if (isConnecting) {
-                drawSquarePerimeterSegment(
-                    left = trackInset,
-                    top = trackInset,
-                    right = w - trackInset,
-                    bottom = h - trackInset,
-                    startFraction = perimeterProgress,
-                    lengthFraction = 0.28f,
-                    color = accentColor,
-                    strokeWidth = 2.4.dp.toPx()
-                )
-            } else if (isError) {
-                drawRect(
-                    color = accentColor.copy(alpha = 0.70f),
-                    topLeft = Offset(trackInset, trackInset),
-                    size = trackRectSize,
-                    style = Stroke(width = 1.8.dp.toPx())
-                )
+            when {
+                isConnected -> {
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.55f + breath * 0.40f),
+                        radius = ringRadius,
+                        center = center,
+                        style = Stroke(width = 3.2.dp.toPx())
+                    )
+                }
+
+                isConnecting -> {
+                    drawArc(
+                        color = accentColor,
+                        startAngle = sweepAngle - 90f,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        topLeft = ringTopLeft,
+                        size = ringSize,
+                        style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+
+                isError -> {
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.72f),
+                        radius = ringRadius,
+                        center = center,
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
+                }
             }
         }
 
-        // Inner Square Monolith Button (142.dp × 142.dp)
-        val slabShape = RoundedCornerShape(4.dp)
-        val slabBorder = specularBorderBrush(
+        // Tactile circular center button (146.dp)
+        val buttonBorder = specularBorderBrush(
             isDark = isDark,
             outline = outlineColor,
             accent = if (isConnected || isConnecting || isError) accentColor else null
@@ -179,13 +220,13 @@ fun ChronometerPowerDial(
         val interactionSource = remember { MutableInteractionSource() }
 
         Surface(
-            shape = slabShape,
+            shape = CircleShape,
             color = Color.Transparent,
-            border = BorderStroke(if (isConnected) 1.5.dp else 1.dp, slabBorder),
-            shadowElevation = if (isDark) 4.dp else 2.dp,
+            border = BorderStroke(if (isConnected) 2.dp else 1.3.dp, buttonBorder),
+            shadowElevation = if (isDark) 10.dp else 6.dp,
             modifier = Modifier
-                .size(142.dp)
-                .clip(slabShape)
+                .size(146.dp)
+                .clip(CircleShape)
                 .clickable(
                     interactionSource = interactionSource,
                     indication = ripple(bounded = true, color = accentColor),
@@ -195,55 +236,38 @@ fun ChronometerPowerDial(
                 .testTag("vpn_connect_button")
         ) {
             Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Brush.verticalGradient(listOf(surfaceTop, surfaceBottom)))
-            ) {
-                // Whisper-subtle tonal sheen
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to accentColor.copy(
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                accentColor.copy(
                                     alpha = when {
-                                        isConnected -> if (isDark) 0.14f else 0.09f
-                                        isConnecting -> if (isDark) 0.10f else 0.07f
-                                        else -> if (isDark) 0.04f else 0.02f
+                                        isConnected -> if (isDark) 0.22f else 0.14f
+                                        isConnecting -> if (isDark) 0.16f else 0.10f
+                                        isError -> if (isDark) 0.15f else 0.10f
+                                        else -> if (isDark) 0.08f else 0.04f
                                     }
                                 ),
-                                0.60f to Color.Transparent,
-                                1.0f to Color.Transparent
+                                Color.Transparent
                             )
                         )
-                )
-
-                // Center Power Command Content
+                    )
+            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 12.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
                     Icon(
                         imageVector = if (isConnected) Icons.Filled.Shield else Icons.Filled.PowerSettingsNew,
                         contentDescription = if (isConnected) strings.disconnectAction else strings.connectAction,
-                        tint = if (isConnected || isConnecting || isError) accentColor else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(34.dp)
+                        tint = if (isConnected || isConnecting || isError) accentColor else MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(38.dp)
                     )
-                    Spacer(Modifier.height(10.dp))
-                    if (isConnecting) {
-                        LinearProgressIndicator(
-                            color = accentColor,
-                            trackColor = accentColor.copy(alpha = 0.20f),
-                            modifier = Modifier
-                                .width(56.dp)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(1.dp))
-                        )
-                        Spacer(Modifier.height(7.dp))
-                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = when {
                             isConnected -> strings.disconnectAction
@@ -251,105 +275,34 @@ fun ChronometerPowerDial(
                             else -> strings.connectAction
                         },
                         style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
-                            letterSpacing = 0.2.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 14.sp
                         ),
                         color = if (isConnected || isConnecting) accentColor else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(3.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = when {
                             isConnected -> "PROTECTED"
                             isConnecting -> "CONNECTING"
                             isError -> "RETRY"
-                            else -> "STANDBY"
+                            else -> "READY"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = MonoFont,
                             fontSize = 9.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 1.4.sp
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
                         ),
                         color = if (isConnected || isConnecting || isError) {
                             accentColor.copy(alpha = 0.85f)
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                         }
                     )
                 }
-
-                // Bottom hairline status accent bar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .align(Alignment.BottomCenter)
-                        .background(
-                            if (isConnected || isConnecting || isError) accentColor
-                            else outlineColor.copy(alpha = 0.55f)
-                        )
-                )
             }
         }
-    }
-}
-
-private fun DrawScope.drawCornerBrackets(
-    left: Float,
-    top: Float,
-    right: Float,
-    bottom: Float,
-    length: Float,
-    color: Color,
-    strokeWidth: Float
-) {
-    drawLine(color, Offset(left, top), Offset(left + length, top), strokeWidth, StrokeCap.Square)
-    drawLine(color, Offset(left, top), Offset(left, top + length), strokeWidth, StrokeCap.Square)
-    drawLine(color, Offset(right, top), Offset(right - length, top), strokeWidth, StrokeCap.Square)
-    drawLine(color, Offset(right, top), Offset(right, top + length), strokeWidth, StrokeCap.Square)
-    drawLine(color, Offset(left, bottom), Offset(left + length, bottom), strokeWidth, StrokeCap.Square)
-    drawLine(color, Offset(left, bottom), Offset(left, bottom - length), strokeWidth, StrokeCap.Square)
-    drawLine(color, Offset(right, bottom), Offset(right - length, bottom), strokeWidth, StrokeCap.Square)
-    drawLine(color, Offset(right, bottom), Offset(right, bottom - length), strokeWidth, StrokeCap.Square)
-}
-
-private fun DrawScope.drawSquarePerimeterSegment(
-    left: Float,
-    top: Float,
-    right: Float,
-    bottom: Float,
-    startFraction: Float,
-    lengthFraction: Float,
-    color: Color,
-    strokeWidth: Float
-) {
-    val edgeLen = right - left
-    val perimeter = edgeLen * 4f
-    var remaining = perimeter * lengthFraction
-    var dist = (startFraction % 1f) * perimeter
-
-    while (remaining > 0.5f) {
-        val normDist = dist % perimeter
-        val edgeIdx = (normDist / edgeLen).toInt().coerceIn(0, 3)
-        val edgeOffset = normDist - edgeIdx * edgeLen
-        val drawLen = minOf(remaining, edgeLen - edgeOffset)
-
-        val (p0, p1) = when (edgeIdx) {
-            0 -> Offset(left + edgeOffset, top) to Offset(left + edgeOffset + drawLen, top)
-            1 -> Offset(right, top + edgeOffset) to Offset(right, top + edgeOffset + drawLen)
-            2 -> Offset(right - edgeOffset, bottom) to Offset(right - edgeOffset - drawLen, bottom)
-            else -> Offset(left, bottom - edgeOffset) to Offset(left, bottom - edgeOffset - drawLen)
-        }
-        drawLine(
-            color = color,
-            start = p0,
-            end = p1,
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Square
-        )
-        dist += drawLen
-        remaining -= drawLen
     }
 }

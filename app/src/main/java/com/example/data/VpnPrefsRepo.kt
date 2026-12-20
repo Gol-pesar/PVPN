@@ -18,9 +18,8 @@ import com.example.model.TlsFragmentMode
 import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.UpstreamProxyType
+import com.example.model.SniSpoofConfig
 import com.example.model.VpnProfile
-import com.example.model.WebCamouflageConfig
-import com.example.model.WebCamouflageLevel
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import kotlinx.coroutines.flow.Flow
@@ -44,7 +43,7 @@ data class StoredSettings(
     val autoFailover: Boolean = false,
     val upstreamProxy: UpstreamProxyConfig = UpstreamProxyConfig(),
     val tlsFragment: TlsFragmentConfig = TlsFragmentConfig(),
-    val webCamouflage: WebCamouflageConfig = WebCamouflageConfig(),
+    val sniSpoof: SniSpoofConfig = SniSpoofConfig(),
     val perAppMode: PerAppMode = PerAppMode.ALL,
     val perAppPackages: Set<String> = emptySet(),
     val themePref: ThemePref = ThemePref.SYSTEM,
@@ -85,30 +84,8 @@ class VpnPrefsRepo(private val context: Context) {
         val TLS_FRAGMENT_LEN_MAX = intPreferencesKey("tls_fragment_len_max")
         val TLS_FRAGMENT_INT_MIN = intPreferencesKey("tls_fragment_int_min")
         val TLS_FRAGMENT_INT_MAX = intPreferencesKey("tls_fragment_int_max")
-        val WEB_CAMO_ENABLED = booleanPreferencesKey("web_camo_enabled")
-        val WEB_CAMO_LEVEL = stringPreferencesKey("web_camo_level")
-        val WEB_CAMO_COVER_TRAFFIC = booleanPreferencesKey("web_camo_cover_traffic")
-        val WEB_CAMO_SHAPE_PACKETS = booleanPreferencesKey("web_camo_shape_packets")
-        val WEB_CAMO_RECYCLE_POOL = booleanPreferencesKey("web_camo_recycle_pool")
-        val WEB_CAMO_COVER_PATH = stringPreferencesKey("web_camo_cover_path")
-        val WEB_CAMO_SNI_SPLIT = booleanPreferencesKey("web_camo_sni_split")
-        val WEB_CAMO_HEDGED_RACE = booleanPreferencesKey("web_camo_hedged_race")
-        val WEB_CAMO_SUBNET_DIVERSITY = booleanPreferencesKey("web_camo_subnet_diversity")
-        val WEB_CAMO_IPV6_ESCAPE = booleanPreferencesKey("web_camo_ipv6_escape")
-        val WEB_CAMO_FORCE_SNI_SPLIT = booleanPreferencesKey("web_camo_force_sni_split")
-        val WEB_CAMO_ADAPTIVE_QUARANTINE = booleanPreferencesKey("web_camo_adaptive_quarantine")
-        val WEB_CAMO_HYDRA_STRIPING = booleanPreferencesKey("web_camo_hydra_striping")
-        val WEB_CAMO_MSS_UPLOAD_SHIELD = booleanPreferencesKey("web_camo_mss_upload_shield")
-        val WEB_CAMO_SAME_SOCKET_PRELUDE = booleanPreferencesKey("web_camo_same_socket_prelude")
-        val WEB_CAMO_GHOST_MORPHING = booleanPreferencesKey("web_camo_ghost_morphing")
-        val WEB_CAMO_ZAPRET_BYTE1 = booleanPreferencesKey("web_camo_zapret_byte1")
-        val WEB_CAMO_CF_MULTI_PORT_HOP = booleanPreferencesKey("web_camo_cf_multi_port_hop")
-        val WEB_CAMO_NOVA_H2_STREAM = booleanPreferencesKey("web_camo_nova_h2_stream")
-        val WEB_CAMO_HYBRID_TCP_DESYNC = booleanPreferencesKey("web_camo_hybrid_tcp_desync")
-        val WEB_CAMO_SPEEDTEST_TLS_MIMIC = booleanPreferencesKey("web_camo_speedtest_tls_mimic")
-        val WEB_CAMO_CASE_MUTATED_SNI = booleanPreferencesKey("web_camo_case_mutated_sni")
-        val WEB_CAMO_DIRECT_FRONTING = booleanPreferencesKey("web_camo_direct_fronting")
-        val WEB_CAMO_FRONTING_SNI = stringPreferencesKey("web_camo_fronting_sni")
+        val SNI_SPOOF_ENABLED = booleanPreferencesKey("sni_spoof_enabled")
+        val SNI_SPOOF_HOST = stringPreferencesKey("sni_spoof_host")
         val PER_APP_MODE = stringPreferencesKey("per_app_mode")
         val PER_APP_PACKAGES = stringPreferencesKey("per_app_packages")
         val THEME_PREF = stringPreferencesKey("theme_pref")
@@ -416,31 +393,8 @@ class VpnPrefsRepo(private val context: Context) {
             prefs[Keys.TLS_FRAGMENT_LEN_MAX] = normFrag.lengthMax
             prefs[Keys.TLS_FRAGMENT_INT_MIN] = normFrag.intervalMinMs
             prefs[Keys.TLS_FRAGMENT_INT_MAX] = normFrag.intervalMaxMs
-            val camo = decoded.webCamouflage
-            prefs[Keys.WEB_CAMO_ENABLED] = camo.enabled
-            prefs[Keys.WEB_CAMO_LEVEL] = camo.level.id
-            prefs[Keys.WEB_CAMO_COVER_TRAFFIC] = camo.sendCoverTraffic
-            prefs[Keys.WEB_CAMO_SHAPE_PACKETS] = camo.shapePackets
-            prefs[Keys.WEB_CAMO_RECYCLE_POOL] = camo.recycleIdlePool
-            prefs[Keys.WEB_CAMO_COVER_PATH] = camo.normalizedCoverPath()
-            prefs[Keys.WEB_CAMO_SNI_SPLIT] = camo.sniSurgicalSplit
-            prefs[Keys.WEB_CAMO_HEDGED_RACE] = camo.hedgedRace
-            prefs[Keys.WEB_CAMO_SUBNET_DIVERSITY] = camo.subnetDiversity
-            prefs[Keys.WEB_CAMO_IPV6_ESCAPE] = camo.ipv6Escape
-            prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] = camo.forceSniSplit
-            prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = camo.adaptiveIpQuarantine
-            prefs[Keys.WEB_CAMO_HYDRA_STRIPING] = camo.hydraEdgeStriping
-            prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] = camo.mssUploadShield
-            prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] = camo.sameSocketWebPrelude
-            prefs[Keys.WEB_CAMO_GHOST_MORPHING] = camo.ghostTlsMorphing
-            prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] = camo.zapretByte1Split
-            prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] = camo.cfMultiPortHop
-            prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] = camo.novaHttp2Stream
-            prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] = camo.hybridTcpDesync
-            prefs[Keys.WEB_CAMO_SPEEDTEST_TLS_MIMIC] = camo.speedtestTlsMimic
-            prefs[Keys.WEB_CAMO_CASE_MUTATED_SNI] = camo.caseMutatedSni
-            prefs[Keys.WEB_CAMO_DIRECT_FRONTING] = camo.enableDirectFronting
-            prefs[Keys.WEB_CAMO_FRONTING_SNI] = camo.frontingSni.trim()
+            prefs[Keys.SNI_SPOOF_ENABLED] = decoded.sniSpoof.enabled
+            prefs[Keys.SNI_SPOOF_HOST] = SniSpoofConfig.normalizeHost(decoded.sniSpoof.sniHost)
             prefs[Keys.PER_APP_MODE] = decoded.perAppMode.id
             prefs[Keys.PER_APP_PACKAGES] = JSONArray(decoded.perAppPackages.sorted()).toString()
             prefs[Keys.THEME_PREF] = decoded.themePref.id
@@ -490,38 +444,16 @@ class VpnPrefsRepo(private val context: Context) {
         }
     }
 
-    suspend fun setWebCamouflage(config: WebCamouflageConfig) {
+    suspend fun setSniSpoof(config: SniSpoofConfig) {
         context.vpnPrefsDataStore.edit { prefs ->
-            prefs[Keys.WEB_CAMO_ENABLED] = config.enabled
-            prefs[Keys.WEB_CAMO_LEVEL] = config.level.id
-            prefs[Keys.WEB_CAMO_COVER_TRAFFIC] = config.sendCoverTraffic
-            prefs[Keys.WEB_CAMO_SHAPE_PACKETS] = config.shapePackets
-            prefs[Keys.WEB_CAMO_RECYCLE_POOL] = config.recycleIdlePool
-            prefs[Keys.WEB_CAMO_COVER_PATH] = config.normalizedCoverPath()
-            prefs[Keys.WEB_CAMO_SNI_SPLIT] = config.sniSurgicalSplit
-            prefs[Keys.WEB_CAMO_HEDGED_RACE] = config.hedgedRace
-            prefs[Keys.WEB_CAMO_SUBNET_DIVERSITY] = config.subnetDiversity
-            prefs[Keys.WEB_CAMO_IPV6_ESCAPE] = config.ipv6Escape
-            prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] = config.forceSniSplit
-            prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] = config.adaptiveIpQuarantine
-            prefs[Keys.WEB_CAMO_HYDRA_STRIPING] = config.hydraEdgeStriping
-            prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] = config.mssUploadShield
-            prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] = config.sameSocketWebPrelude
-            prefs[Keys.WEB_CAMO_GHOST_MORPHING] = config.ghostTlsMorphing
-            prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] = config.zapretByte1Split
-            prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] = config.cfMultiPortHop
-            prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] = config.novaHttp2Stream
-            prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] = config.hybridTcpDesync
-            prefs[Keys.WEB_CAMO_SPEEDTEST_TLS_MIMIC] = config.speedtestTlsMimic
-            prefs[Keys.WEB_CAMO_CASE_MUTATED_SNI] = config.caseMutatedSni
-            prefs[Keys.WEB_CAMO_DIRECT_FRONTING] = config.enableDirectFronting
-            prefs[Keys.WEB_CAMO_FRONTING_SNI] = config.frontingSni.trim()
+            prefs[Keys.SNI_SPOOF_ENABLED] = config.enabled
+            prefs[Keys.SNI_SPOOF_HOST] = SniSpoofConfig.normalizeHost(config.sniHost)
         }
     }
 
-    suspend fun setWebCamouflageEnabled(enabled: Boolean) {
+    suspend fun setSniSpoofEnabled(enabled: Boolean) {
         context.vpnPrefsDataStore.edit { prefs ->
-            prefs[Keys.WEB_CAMO_ENABLED] = enabled
+            prefs[Keys.SNI_SPOOF_ENABLED] = enabled
         }
     }
 
@@ -685,31 +617,9 @@ class VpnPrefsRepo(private val context: Context) {
             intervalMinMs = prefs[Keys.TLS_FRAGMENT_INT_MIN] ?: TlsFragmentConfig.DEFAULT_INTERVAL_MIN_MS,
             intervalMaxMs = prefs[Keys.TLS_FRAGMENT_INT_MAX] ?: TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS
         ).normalized()
-        val webCamoConfig = WebCamouflageConfig(
-            enabled = prefs[Keys.WEB_CAMO_ENABLED] ?: false,
-            level = prefs[Keys.WEB_CAMO_LEVEL]?.let { WebCamouflageLevel.fromId(it) } ?: WebCamouflageLevel.AUTO,
-            sendCoverTraffic = prefs[Keys.WEB_CAMO_COVER_TRAFFIC] ?: false,
-            shapePackets = prefs[Keys.WEB_CAMO_SHAPE_PACKETS] ?: true,
-            recycleIdlePool = prefs[Keys.WEB_CAMO_RECYCLE_POOL] ?: true,
-            customCoverPath = prefs[Keys.WEB_CAMO_COVER_PATH].orEmpty(),
-            sniSurgicalSplit = prefs[Keys.WEB_CAMO_SNI_SPLIT] ?: true,
-            hedgedRace = prefs[Keys.WEB_CAMO_HEDGED_RACE] ?: true,
-            subnetDiversity = prefs[Keys.WEB_CAMO_SUBNET_DIVERSITY] ?: true,
-            ipv6Escape = prefs[Keys.WEB_CAMO_IPV6_ESCAPE] ?: true,
-            adaptiveIpQuarantine = prefs[Keys.WEB_CAMO_ADAPTIVE_QUARANTINE] ?: true,
-            forceSniSplit = prefs[Keys.WEB_CAMO_FORCE_SNI_SPLIT] ?: false,
-            hydraEdgeStriping = prefs[Keys.WEB_CAMO_HYDRA_STRIPING] ?: true,
-            mssUploadShield = prefs[Keys.WEB_CAMO_MSS_UPLOAD_SHIELD] ?: false,
-            sameSocketWebPrelude = prefs[Keys.WEB_CAMO_SAME_SOCKET_PRELUDE] ?: true,
-            ghostTlsMorphing = prefs[Keys.WEB_CAMO_GHOST_MORPHING] ?: true,
-            zapretByte1Split = prefs[Keys.WEB_CAMO_ZAPRET_BYTE1] ?: false,
-            cfMultiPortHop = prefs[Keys.WEB_CAMO_CF_MULTI_PORT_HOP] ?: true,
-            novaHttp2Stream = prefs[Keys.WEB_CAMO_NOVA_H2_STREAM] ?: false,
-            hybridTcpDesync = prefs[Keys.WEB_CAMO_HYBRID_TCP_DESYNC] ?: false,
-            speedtestTlsMimic = prefs[Keys.WEB_CAMO_SPEEDTEST_TLS_MIMIC] ?: true,
-            caseMutatedSni = prefs[Keys.WEB_CAMO_CASE_MUTATED_SNI] ?: true,
-            enableDirectFronting = prefs[Keys.WEB_CAMO_DIRECT_FRONTING] ?: false,
-            frontingSni = prefs[Keys.WEB_CAMO_FRONTING_SNI].orEmpty()
+        val sniSpoofConfig = SniSpoofConfig(
+            enabled = prefs[Keys.SNI_SPOOF_ENABLED] ?: false,
+            sniHost = SniSpoofConfig.normalizeHost(prefs[Keys.SNI_SPOOF_HOST].orEmpty())
         )
         val rawSocks = (prefs[Keys.LOCAL_SOCKS_PORT] ?: VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
         val rawHttp = (prefs[Keys.LOCAL_HTTP_PORT] ?: VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
@@ -731,7 +641,7 @@ class VpnPrefsRepo(private val context: Context) {
             autoFailover = prefs[Keys.AUTO_FAILOVER] ?: false,
             upstreamProxy = upstreamConfig,
             tlsFragment = tlsFragmentConfig,
-            webCamouflage = webCamoConfig,
+            sniSpoof = sniSpoofConfig,
             perAppMode = PerAppMode.fromId(prefs[Keys.PER_APP_MODE]),
             perAppPackages = pkgSet,
             themePref = ThemePref.fromId(prefs[Keys.THEME_PREF]),
@@ -785,32 +695,10 @@ class VpnPrefsRepo(private val context: Context) {
                 }
             )
             root.put(
-                "webCamouflage",
+                "sniSpoof",
                 JSONObject().apply {
-                    put("enabled", settings.webCamouflage.enabled)
-                    put("level", settings.webCamouflage.level.id)
-                    put("sendCoverTraffic", settings.webCamouflage.sendCoverTraffic)
-                    put("shapePackets", settings.webCamouflage.shapePackets)
-                    put("recycleIdlePool", settings.webCamouflage.recycleIdlePool)
-                    put("customCoverPath", settings.webCamouflage.normalizedCoverPath())
-                    put("sniSurgicalSplit", settings.webCamouflage.sniSurgicalSplit)
-                    put("hedgedRace", settings.webCamouflage.hedgedRace)
-                    put("subnetDiversity", settings.webCamouflage.subnetDiversity)
-                    put("ipv6Escape", settings.webCamouflage.ipv6Escape)
-                    put("forceSniSplit", settings.webCamouflage.forceSniSplit)
-                    put("adaptiveIpQuarantine", settings.webCamouflage.adaptiveIpQuarantine)
-                    put("hydraEdgeStriping", settings.webCamouflage.hydraEdgeStriping)
-                    put("mssUploadShield", settings.webCamouflage.mssUploadShield)
-                    put("sameSocketWebPrelude", settings.webCamouflage.sameSocketWebPrelude)
-                    put("ghostTlsMorphing", settings.webCamouflage.ghostTlsMorphing)
-                    put("zapretByte1Split", settings.webCamouflage.zapretByte1Split)
-                    put("cfMultiPortHop", settings.webCamouflage.cfMultiPortHop)
-                    put("novaHttp2Stream", settings.webCamouflage.novaHttp2Stream)
-                    put("hybridTcpDesync", settings.webCamouflage.hybridTcpDesync)
-                    put("speedtestTlsMimic", settings.webCamouflage.speedtestTlsMimic)
-                    put("caseMutatedSni", settings.webCamouflage.caseMutatedSni)
-                    put("enableDirectFronting", settings.webCamouflage.enableDirectFronting)
-                    put("frontingSni", settings.webCamouflage.frontingSni.trim())
+                    put("enabled", settings.sniSpoof.enabled)
+                    put("sniHost", SniSpoofConfig.normalizeHost(settings.sniSpoof.sniHost))
                 }
             )
             root.put("subscriptions", JSONArray(encodeSubscriptions(settings.subscriptions)))
@@ -870,34 +758,10 @@ class VpnPrefsRepo(private val context: Context) {
                 intervalMaxMs = fragObj?.optInt("intervalMaxMs", TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS)
                     ?: TlsFragmentConfig.DEFAULT_INTERVAL_MAX_MS
             ).normalized()
-            val camoObj = root.optJSONObject("webCamouflage")
-            val restoredCamo = WebCamouflageConfig(
-                enabled = camoObj?.optBoolean("enabled", false) ?: false,
-                level = camoObj?.optString("level")?.takeIf { it.isNotBlank() }
-                    ?.let { WebCamouflageLevel.fromId(it) }
-                    ?: WebCamouflageLevel.AUTO,
-                sendCoverTraffic = camoObj?.optBoolean("sendCoverTraffic", false) ?: false,
-                shapePackets = camoObj?.optBoolean("shapePackets", true) ?: true,
-                recycleIdlePool = camoObj?.optBoolean("recycleIdlePool", true) ?: true,
-                customCoverPath = camoObj?.optString("customCoverPath").orEmpty(),
-                sniSurgicalSplit = camoObj?.optBoolean("sniSurgicalSplit", true) ?: true,
-                hedgedRace = camoObj?.optBoolean("hedgedRace", true) ?: true,
-                subnetDiversity = camoObj?.optBoolean("subnetDiversity", true) ?: true,
-                ipv6Escape = camoObj?.optBoolean("ipv6Escape", true) ?: true,
-                adaptiveIpQuarantine = camoObj?.optBoolean("adaptiveIpQuarantine", true) ?: true,
-                forceSniSplit = camoObj?.optBoolean("forceSniSplit", false) ?: false,
-                hydraEdgeStriping = camoObj?.optBoolean("hydraEdgeStriping", true) ?: true,
-                mssUploadShield = camoObj?.optBoolean("mssUploadShield", false) ?: false,
-                sameSocketWebPrelude = camoObj?.optBoolean("sameSocketWebPrelude", true) ?: true,
-                ghostTlsMorphing = camoObj?.optBoolean("ghostTlsMorphing", true) ?: true,
-                zapretByte1Split = camoObj?.optBoolean("zapretByte1Split", false) ?: false,
-                cfMultiPortHop = camoObj?.optBoolean("cfMultiPortHop", true) ?: true,
-                novaHttp2Stream = camoObj?.optBoolean("novaHttp2Stream", false) ?: false,
-                hybridTcpDesync = camoObj?.optBoolean("hybridTcpDesync", false) ?: false,
-                speedtestTlsMimic = camoObj?.optBoolean("speedtestTlsMimic", true) ?: true,
-                caseMutatedSni = camoObj?.optBoolean("caseMutatedSni", true) ?: true,
-                enableDirectFronting = camoObj?.optBoolean("enableDirectFronting", false) ?: false,
-                frontingSni = camoObj?.optString("frontingSni").orEmpty()
+            val sniObj = root.optJSONObject("sniSpoof")
+            val restoredSni = SniSpoofConfig(
+                enabled = sniObj?.optBoolean("enabled", false) ?: false,
+                sniHost = SniSpoofConfig.normalizeHost(sniObj?.optString("sniHost").orEmpty())
             )
             val restoredSocks = root.optInt("localSocksPort", VpnProfile.DEFAULT_SOCKS_PORT).coerceIn(1024, 65535)
             val rawRestoredHttp = root.optInt("localHttpPort", VpnProfile.DEFAULT_HTTP_PORT).coerceIn(1024, 65535)
@@ -919,7 +783,7 @@ class VpnPrefsRepo(private val context: Context) {
                 autoFailover = root.optBoolean("autoFailover", false),
                 upstreamProxy = upstream,
                 tlsFragment = restoredFrag,
-                webCamouflage = restoredCamo,
+                sniSpoof = restoredSni,
                 perAppMode = PerAppMode.fromId(root.optString("perAppMode")),
                 perAppPackages = pkgSet,
                 themePref = ThemePref.fromId(root.optString("themePref")),

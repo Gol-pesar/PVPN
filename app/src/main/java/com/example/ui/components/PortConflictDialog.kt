@@ -103,7 +103,7 @@ fun PortConflictDialog(
                             singleLine = true,
                             isError = parsedSocks == null || !LocalPortChecker.isValidPort(parsedSocks),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("port_conflict_socks_input")
@@ -115,7 +115,7 @@ fun PortConflictDialog(
                             singleLine = true,
                             isError = parsedHttp == null || !LocalPortChecker.isValidPort(parsedHttp) || parsedHttp == parsedSocks,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("port_conflict_http_input")
@@ -139,7 +139,7 @@ fun PortConflictDialog(
                         onConfirmChange(parsedSocks, parsedHttp)
                     }
                 },
-                shape = RoundedCornerShape(3.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.testTag("port_conflict_confirm_button")
             ) {
                 Text(

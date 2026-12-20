@@ -16,17 +16,10 @@ enum class DeployPreset(val id: String) {
     AMIR2("AMIR2"),
     AMIR2_1("AMIR2.1"),
     AMIR4("AMIR4"),
-    RFTP_V1("RFTPv1"),
     CUSTOM("CUSTOM");
 
     val usesAmir2Worker: Boolean
         get() = this == AMIR2 || this == AMIR2_1 || this == AMIR4
-
-    val usesSecretAuth: Boolean
-        get() = usesAmir2Worker || this == RFTP_V1
-
-    val usesBundledWorkerScript: Boolean
-        get() = this == RFTP_V1
 
     val supportsWorkerNat64: Boolean
         get() = this == AMIR2_1 || this == AMIR4
@@ -474,407 +467,6 @@ object CloudflareDeployer {
         return script
     }
 
-    /**
-     * Non-invasively wraps an ES-module Worker's `export default` to add the NOVA HTTP/2 X-STREAM
-     * full-duplex POST route (`POST /api/v2/stream`, `x-palang-stream: 1`) directly bridged into
-     * the Worker's own WebSocket AMIR handler — 100% backwards-compatible with all WebSocket clients!
-     */
-    fun injectNovaXStreamBridge(patched: PatchedWorkerScript): PatchedWorkerScript {
-        val code = patched.code
-        if (code.contains("__palangNovaBridge") || !code.contains("export default")) {
-            return patched
-        }
-        val replaced = code.replaceFirst(
-            Regex("""export\s+default\s+"""),
-            "const __palangOrigWorker = "
-        )
-        if (replaced == code) return patched
-        val bridge = """
-
-// --- PalaNG NOVA HTTP/2 X-STREAM Dual-Mode Bridge (Zero-WebSocket POST /api/v2/stream) ---
-async function __palangNovaBridge(request, env, ctx) {
-  if (request.method === 'POST' && request.headers.get('x-palang-stream') === '1' && request.body) {
-    try {
-      const wsReq = new Request(request.url, {
-        method: 'GET',
-        headers: {
-          'Upgrade': 'websocket',
-          'Sec-WebSocket-Protocol': request.headers.get('sec-websocket-protocol') || 'amir2'
-        }
-      });
-      const origRes = await __palangOrigWorker.fetch(wsReq, env, ctx);
-      const ws = origRes && origRes.webSocket;
-      if (ws) {
-        ws.accept();
-        const { readable, writable } = new TransformStream();
-        const writer = writable.getWriter();
-        ws.addEventListener('message', async (ev) => {
-          try {
-            const raw = ev.data instanceof ArrayBuffer
-              ? new Uint8Array(ev.data)
-              : (ArrayBuffer.isView(ev.data) ? new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength) : new TextEncoder().encode(String(ev.data)));
-            const out = new Uint8Array(4 + raw.byteLength);
-            new DataView(out.buffer).setUint32(0, raw.byteLength, false);
-            out.set(raw, 4);
-            await writer.write(out);
-          } catch (_) { try { ws.close(); } catch (__) {} }
-        });
-        ws.addEventListener('close', () => { try { writer.close(); } catch (_) {} });
-        ws.addEventListener('error', () => { try { writer.abort(); } catch (_) {} });
-        const pumpIn = (async () => {
-          const reader = request.body.getReader();
-          let buf = new Uint8Array(0);
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (!value || !value.byteLength) continue;
-              const merged = new Uint8Array(buf.byteLength + value.byteLength);
-              merged.set(buf, 0);
-              merged.set(value, buf.byteLength);
-              buf = merged;
-              while (buf.byteLength >= 4) {
-                const len = new DataView(buf.buffer, buf.byteOffset, 4).getUint32(0, false);
-                if (len <= 0 || len > 4194304) { ws.close(); return; }
-                if (buf.byteLength < 4 + len) break;
-                ws.send(buf.slice(4, 4 + len));
-                buf = buf.slice(4 + len);
-              }
-            }
-          } catch (_) {} finally { try { ws.close(); } catch (__) {} }
-        })();
-        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(pumpIn);
-        return new Response(readable, {
-          status: 200,
-          headers: {
-            'content-type': 'application/octet-stream',
-            'x-palang-stream': '1',
-            'cache-control': 'private, no-cache',
-            'vary': 'Origin, Sec-Purpose, Purpose, Accept-Encoding',
-            'x-frame-options': 'DENY',
-            'x-content-type-options': 'nosniff',
-            'referrer-policy': 'strict-origin-when-cross-origin',
-            'strict-transport-security': 'max-age=31536000; includeSubDomains; preload'
-          }
-        });
-      }
-    } catch (_) {}
-  }
-  const upgradeHdr = (request.headers.get('upgrade') || '').toLowerCase();
-  if (request.method === 'GET' && upgradeHdr !== 'websocket') {
-    const p = new URL(request.url).pathname;
-    if (p === '/' || p === '/index.html' || p === '/cdn-cgi/health' || p === '/robots.txt') {
-      const html = '<!doctype html><html><head><meta charset="utf-8"><title>Edge Status</title></head><body>ok</body></html>';
-      return new Response(html, {
-        status: 200,
-        headers: {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'private, no-cache',
-          'vary': 'Origin, Sec-Purpose, Purpose, Accept-Encoding',
-          'x-frame-options': 'DENY',
-          'x-content-type-options': 'nosniff',
-          'referrer-policy': 'strict-origin-when-cross-origin',
-          'strict-transport-security': 'max-age=31536000; includeSubDomains; preload',
-          'etag': 'W/"30ce2-WQuSAebT4nZW57H5coIQD27i29A"'
-        }
-      });
-    }
-  }
-  return __palangOrigWorker.fetch(request, env, ctx);
-}
-export default {
-  fetch(request, env, ctx) {
-    return __palangNovaBridge(request, env, ctx);
-  }
-};
-"""
-        return patched.copy(code = replaced + bridge)
-    }
-
-    /**
-     * Generates a self-contained Cloudflare ES Module Worker implementing the RFTPv1 multiplexed
-     * binary protocol:
-     * - Exact 10-byte binary frame header (version, type, flags, streamId, payloadLen, padLen)
-     * - Per-stream random 16-byte nonce -> SHA-256(nonce) key with independent rx/tx XOR offsets
-     * - HMAC-SHA256(SECRET, nonce)[0..15] OPEN verification
-     * - Direct connect() with optional PROXY_IP egress or fallback
-     * - Per-stream ACK/DATA/FIN/RST isolation + carrier PING/PONG + FLAG_PADDED uniformization
-     * - Speedtest-matched 200 OK cover response for normal HTTP GET requests
-     */
-    fun buildRftpV1WorkerScript(secret: String, defaultProxyIp: String = ""): PatchedWorkerScript {
-        val escapedSecret = secret.trim().replace("\\", "\\\\").replace("\"", "\\\"")
-        val escapedProxy = defaultProxyIp.trim().replace("\\", "\\\\").replace("\"", "\\\"")
-        val script = """
-import { connect } from 'cloudflare:sockets';
-
-const DEFAULT_SECRET = "$escapedSecret";
-const DEFAULT_PROXY_IP = "$escapedProxy";
-
-const RFTP_VER = 1;
-const HDR_LEN = 10;
-const T_OPEN = 1;
-const T_ACK = 2;
-const T_DATA = 3;
-const T_FIN = 4;
-const T_RST = 5;
-const T_PING = 6;
-const T_PONG = 7;
-const FLAG_PADDED = 1;
-
-const te = new TextEncoder();
-const td = new TextDecoder();
-
-function encodeRftpFrame(type, streamId, payload, padLen = 0) {
-  const body = payload ? payload : new Uint8Array(0);
-  const pLen = Math.max(0, Math.min(255, padLen | 0));
-  const flags = pLen > 0 ? FLAG_PADDED : 0;
-  const out = new Uint8Array(HDR_LEN + body.length + pLen);
-  const dv = new DataView(out.buffer);
-  out[0] = RFTP_VER;
-  out[1] = type & 0xFF;
-  out[2] = flags;
-  dv.setUint32(3, streamId >>> 0, false);
-  dv.setUint16(7, body.length & 0xFFFF, false);
-  out[9] = pLen;
-  if (body.length > 0) out.set(body, HDR_LEN);
-  if (pLen > 0) crypto.getRandomValues(out.subarray(HDR_LEN + body.length));
-  return out;
-}
-
-function decodeRftpFrame(buf) {
-  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  if (bytes.length < HDR_LEN || bytes[0] !== RFTP_VER) return null;
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const type = bytes[1];
-  const flags = bytes[2];
-  const streamId = dv.getUint32(3, false);
-  const payloadLen = dv.getUint16(7, false);
-  const padLen = (flags & FLAG_PADDED) ? bytes[9] : 0;
-  if (HDR_LEN + payloadLen + padLen > bytes.length) return null;
-  return {
-    type,
-    flags,
-    streamId,
-    payload: bytes.subarray(HDR_LEN, HDR_LEN + payloadLen)
-  };
-}
-
-function xorStreamInPlace(bytes, key, offsetObj, prop) {
-  let off = offsetObj[prop];
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] ^= key[(off + i) & 31];
-  }
-  offsetObj[prop] = off + bytes.length;
-  return bytes;
-}
-
-async function verifyOpenAuth(secret, nonce, authTag) {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    te.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, nonce));
-  let diff = 0;
-  for (let i = 0; i < 16; i++) diff |= (sig[i] ^ authTag[i]);
-  return diff === 0;
-}
-
-function parseProxySpec(raw, fallbackPort) {
-  const s = (raw || '').trim();
-  if (!s) return null;
-  if (s.startsWith('[')) {
-    const end = s.indexOf(']');
-    if (end > 1) {
-      const host = s.slice(1, end);
-      const rest = s.slice(end + 1);
-      const port = rest.startsWith(':') ? (parseInt(rest.slice(1), 10) || fallbackPort) : fallbackPort;
-      return { hostname: host, port };
-    }
-  }
-  const idx = s.lastIndexOf(':');
-  if (idx > 0 && s.indexOf(':') === idx) {
-    const port = parseInt(s.slice(idx + 1), 10);
-    if (port > 0 && port <= 65535) return { hostname: s.slice(0, idx), port };
-  }
-  return { hostname: s, port: fallbackPort };
-}
-
-async function dialOutbound(hostname, port, proxySpec) {
-  try {
-    const sock = connect({ hostname, port });
-    await sock.opened;
-    return sock;
-  } catch (directErr) {
-    const fallback = parseProxySpec(proxySpec, port);
-    if (!fallback || !fallback.hostname) throw directErr;
-    const sock = connect({ hostname: fallback.hostname, port: fallback.port });
-    await sock.opened;
-    return sock;
-  }
-}
-
-export default {
-  async fetch(request, env) {
-    const upgrade = (request.headers.get('Upgrade') || '').toLowerCase();
-    if (upgrade !== 'websocket') {
-      const html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Edge Telemetry</title></head><body><h1>OK</h1></body></html>';
-      return new Response(html, {
-        status: 200,
-        headers: {
-          'content-type': 'text/html; charset=utf-8',
-          'cache-control': 'private, no-cache',
-          'vary': 'Origin, Sec-Purpose, Purpose, Accept-Encoding',
-          'x-frame-options': 'DENY',
-          'x-content-type-options': 'nosniff',
-          'strict-transport-security': 'max-age=31536000; includeSubDomains; preload',
-          'referrer-policy': 'strict-origin-when-cross-origin',
-          'access-control-allow-credentials': 'true'
-        }
-      });
-    }
-
-    const secret = (env && env.SECRET) ? String(env.SECRET) : DEFAULT_SECRET;
-    const defaultProxy = (env && env.PROXY_IP) ? String(env.PROXY_IP) : DEFAULT_PROXY_IP;
-
-    const pair = new WebSocketPair();
-    const client = pair[0];
-    const server = pair[1];
-    server.accept();
-
-    const streams = new Map();
-    const safeSend = (frameBytes) => {
-      try { server.send(frameBytes); } catch (_) {}
-    };
-
-    const closeStream = (streamId, sendType) => {
-      const st = streams.get(streamId);
-      if (!st) return;
-      streams.delete(streamId);
-      try { st.writer && st.writer.close(); } catch (_) {}
-      try { st.socket && st.socket.close(); } catch (_) {}
-      if (sendType) safeSend(encodeRftpFrame(sendType, streamId, null, 0));
-    };
-
-    server.addEventListener('message', async (evt) => {
-      try {
-        const frame = decodeRftpFrame(evt.data);
-        if (!frame) return;
-
-        if (frame.type === T_PING) {
-          safeSend(encodeRftpFrame(T_PONG, 0, frame.payload, 24));
-          return;
-        }
-        if (frame.type === T_PONG) return;
-
-        if (frame.type === T_OPEN) {
-          const p = frame.payload;
-          if (p.length < 36) {
-            safeSend(encodeRftpFrame(T_RST, frame.streamId));
-            return;
-          }
-          const nonce = p.subarray(0, 16);
-          const authTag = p.subarray(16, 32);
-          const okAuth = await verifyOpenAuth(secret, nonce, authTag);
-          if (!okAuth) {
-            safeSend(encodeRftpFrame(T_ACK, frame.streamId, new Uint8Array([1, 65, 85, 84, 72])));
-            return;
-          }
-          const port = (p[32] << 8) | p[33];
-          const hostLen = p[34];
-          if (hostLen <= 0 || 35 + hostLen + 1 > p.length) {
-            safeSend(encodeRftpFrame(T_RST, frame.streamId));
-            return;
-          }
-          const hostname = td.decode(p.subarray(35, 35 + hostLen));
-          const proxyLen = p[35 + hostLen];
-          const reqProxy = proxyLen > 0 ? td.decode(p.subarray(36 + hostLen, 36 + hostLen + proxyLen)) : '';
-          const streamKey = new Uint8Array(await crypto.subtle.digest('SHA-256', nonce));
-
-          try {
-            const socket = await dialOutbound(hostname, port, reqProxy || defaultProxy);
-            const writer = socket.writable.getWriter();
-            const state = { socket, writer, key: streamKey, rxOff: 0, txOff: 0 };
-            streams.set(frame.streamId, state);
-            safeSend(encodeRftpFrame(T_ACK, frame.streamId, new Uint8Array([0]), 16));
-
-            (async () => {
-              const reader = socket.readable.getReader();
-              try {
-                while (true) {
-                  const { value, done } = await reader.read();
-                  if (done) break;
-                  if (value && value.length > 0) {
-                    let pos = 0;
-                    while (pos < value.length) {
-                      const end = Math.min(pos + 32768, value.length);
-                      const chunk = value.slice(pos, end);
-                      xorStreamInPlace(chunk, state.key, state, 'txOff');
-                      const pad = chunk.length <= 1200 ? 16 : 0;
-                      safeSend(encodeRftpFrame(T_DATA, frame.streamId, chunk, pad));
-                      pos = end;
-                    }
-                  }
-                }
-                closeStream(frame.streamId, T_FIN);
-              } catch (_) {
-                closeStream(frame.streamId, T_RST);
-              } finally {
-                try { reader.releaseLock(); } catch (_) {}
-              }
-            })();
-          } catch (err) {
-            const msg = te.encode(String(err && err.message ? err.message : 'connect failed').slice(0, 64));
-            const ack = new Uint8Array(1 + msg.length);
-            ack[0] = 2;
-            ack.set(msg, 1);
-            safeSend(encodeRftpFrame(T_ACK, frame.streamId, ack));
-          }
-          return;
-        }
-
-        if (frame.type === T_DATA) {
-          const st = streams.get(frame.streamId);
-          if (!st || frame.payload.length === 0) return;
-          const plain = frame.payload.slice();
-          xorStreamInPlace(plain, st.key, st, 'rxOff');
-          try {
-            await st.writer.write(plain);
-          } catch (_) {
-            closeStream(frame.streamId, T_RST);
-          }
-          return;
-        }
-
-        if (frame.type === T_FIN || frame.type === T_RST) {
-          closeStream(frame.streamId, 0);
-        }
-      } catch (_) {}
-    });
-
-    const cleanupAll = () => {
-      for (const sid of Array.from(streams.keys())) closeStream(sid, 0);
-    };
-    server.addEventListener('close', cleanupAll);
-    server.addEventListener('error', cleanupAll);
-
-    const headers = new Headers();
-    const reqProto = request.headers.get('Sec-WebSocket-Protocol');
-    if (reqProto) headers.set('Sec-WebSocket-Protocol', reqProto.split(',')[0].trim());
-    return new Response(null, { status: 101, webSocket: client, headers });
-  }
-};
-""".trimIndent()
-        val bindings = LinkedHashMap<String, String>()
-        bindings["SECRET"] = secret.trim()
-        if (defaultProxyIp.trim().isNotEmpty()) {
-            bindings["PROXY_IP"] = defaultProxyIp.trim()
-        }
-        return PatchedWorkerScript(code = script, envBindings = bindings)
-    }
-
     fun makeConfigKey(
         preset: DeployPreset,
         authValue: String,
@@ -883,12 +475,6 @@ export default {
         proxyIp: String,
         nat64Prefix: String = ""
     ): String {
-        if (preset == DeployPreset.RFTP_V1) {
-            val encodedTag = URLEncoder.encode("$workerName RFTPv1", "UTF-8").replace("+", "%20")
-            val ip = proxyIp.trim()
-            val proxyPart = if (ip.isNotEmpty()) "&proxy=$ip" else ""
-            return "rftp://$authValue?wss://$host/&$proxyPart#$encodedTag"
-        }
         if (preset.usesAmir2Worker) {
             val ip = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
             val encodedTag = URLEncoder.encode("$workerName Config", "UTF-8").replace("+", "%20")
@@ -976,7 +562,7 @@ export default {
 
         val cleanName = sanitizeWorkerName(workerName, isFa)
 
-        val resolvedAuth = if (preset.usesSecretAuth) {
+        val resolvedAuth = if (preset.usesAmir2Worker) {
             val secret = authValue.trim().ifEmpty { DEFAULT_AMIR2_SECRET }
             if (!AMIR2_SECRET_REGEX.matches(secret)) {
                 throw IllegalArgumentException(
@@ -994,14 +580,8 @@ export default {
             }
         }
 
-        val cleanProxyIp = if (preset == DeployPreset.RFTP_V1) {
-            proxyIp.trim()
-        } else {
-            proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
-        }
-        if ((preset.usesAmir2Worker || (preset == DeployPreset.RFTP_V1 && cleanProxyIp.isNotEmpty())) &&
-            !PROXY_IP_REGEX.matches(cleanProxyIp)
-        ) {
+        val cleanProxyIp = proxyIp.trim().ifEmpty { DEFAULT_PROXY_IP }
+        if (preset.usesAmir2Worker && !PROXY_IP_REGEX.matches(cleanProxyIp)) {
             throw IllegalArgumentException(
                 if (isFa) "آی‌پی پروکسی معتبر نیست." else "Invalid Proxy IP."
             )
@@ -1021,24 +601,18 @@ export default {
             )
         }
 
-        val patched = if (preset.usesBundledWorkerScript) {
-            onStage(DeployStage.FETCHING_SCRIPT)
-            buildRftpV1WorkerScript(secret = resolvedAuth, defaultProxyIp = cleanProxyIp)
-        } else {
-            val targetScriptUrl = workerUrl.trim().ifEmpty {
-                PRESET_URLS[preset].orEmpty()
-            }
-            val safeRawUrl = validateRemoteScriptUrl(targetScriptUrl, isFa)
+        val targetScriptUrl = workerUrl.trim().ifEmpty {
+            PRESET_URLS[preset].orEmpty()
+        }
+        val safeRawUrl = validateRemoteScriptUrl(targetScriptUrl, isFa)
 
-            onStage(DeployStage.FETCHING_SCRIPT)
-            val rawScript = fetchTextScript(safeRawUrl, isFa)
-            val authPatched = injectAuthWithBindings(rawScript, preset, resolvedAuth, isFa)
-            val nat64Patched = if (preset.supportsWorkerNat64 && cleanNat64.isNotEmpty()) {
-                injectNat64Prefix(authPatched, cleanNat64)
-            } else {
-                authPatched
-            }
-            injectNovaXStreamBridge(nat64Patched)
+        onStage(DeployStage.FETCHING_SCRIPT)
+        val rawScript = fetchTextScript(safeRawUrl, isFa)
+        val authPatched = injectAuthWithBindings(rawScript, preset, resolvedAuth, isFa)
+        val patched = if (preset.supportsWorkerNat64 && cleanNat64.isNotEmpty()) {
+            injectNat64Prefix(authPatched, cleanNat64)
+        } else {
+            authPatched
         }
 
         onStage(DeployStage.PREPARING_SUBDOMAIN)

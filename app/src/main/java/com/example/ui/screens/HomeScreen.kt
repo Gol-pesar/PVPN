@@ -1,13 +1,8 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -38,21 +34,14 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Radar
-import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -68,7 +57,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -86,14 +74,11 @@ import androidx.compose.ui.unit.sp
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
 import com.example.model.GeoLocationInfo
-import com.example.model.SpeedTestStage
+import com.example.model.SniSpoofConfig
 import com.example.model.TlsFragmentConfig
-import com.example.model.TunnelSpeedTestState
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
-import com.example.model.WebCamouflageConfig
-import com.example.model.WebCamouflageLevel
 import com.example.ui.components.BatteryGateCard
 import com.example.ui.components.ChronometerPowerDial
 import com.example.ui.components.PalangHairlineDivider
@@ -113,7 +98,6 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.ln
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeScreen(
     isDark: Boolean,
@@ -123,12 +107,11 @@ fun HomeScreen(
     stats: VpnStats,
     activeProfile: VpnProfile?,
     tlsFragment: TlsFragmentConfig,
-    webCamouflage: WebCamouflageConfig,
+    sniSpoof: SniSpoofConfig,
     localSocksPort: Int,
     isInternetAvailable: Boolean,
     isPinging: Boolean,
     realDelayError: String?,
-    speedTestState: TunnelSpeedTestState,
     geoLocation: GeoLocationInfo?,
     isTestingGeo: Boolean,
     geoError: String?,
@@ -140,13 +123,10 @@ fun HomeScreen(
     onOpenCleanIpScanner: () -> Unit,
     onToggleTlsFragment: (Boolean) -> Unit,
     onOpenTlsFragmentScanner: () -> Unit,
-    onToggleWebCamouflage: (Boolean) -> Unit,
-    onOpenWebCamouflageSettings: () -> Unit,
-    onOpenAutoDetect: () -> Unit,
+    onToggleSniSpoof: (Boolean) -> Unit,
+    onOpenSniSpoofSettings: () -> Unit,
     onPickAmir2Proxy: () -> Unit,
     onTestPing: () -> Unit,
-    onRunSpeedTest: () -> Unit,
-    onStopSpeedTest: () -> Unit,
     onTestGeoLocation: () -> Unit,
     onRequestBatteryExempt: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
@@ -213,7 +193,7 @@ fun HomeScreen(
                 )
             }
 
-            // 1. Centerpiece Hero: Couture Orbital Power Core + Crisp Status Readout
+            // 1. Centerpiece Hero: Classic Circular Power Dial + Crisp Status Readout
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -289,7 +269,7 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Active Server Card (Placed prominently with full, untruncated details)
+            // 2. Active Server Card
             ActiveProfileBoardingCard(
                 isDark = isDark,
                 strings = strings,
@@ -302,7 +282,7 @@ fun HomeScreen(
                 onPickAmir2Proxy = onPickAmir2Proxy
             )
 
-            // 3. Precision 2x2 Telemetry Instrument Panel (Full labels & values, zero ellipsis)
+            // 3. Precision 2x2 Telemetry Instrument Panel
             PalangPanel(
                 isDark = isDark,
                 accentBorder = if (isConnected) connectedAccent.copy(alpha = 0.60f) else null,
@@ -316,7 +296,6 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .height(IntrinsicSize.Min)
                 ) {
-                    // Real Delay Action Cell
                     val pingEnabled = !isPinging && activeProfile != null
                     Row(
                         modifier = Modifier
@@ -333,7 +312,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(3.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
                             ) {
                                 CircularProgressIndicator(
@@ -390,7 +369,6 @@ fun HomeScreen(
                         color = dividerColor
                     )
 
-                    // Exit Geo-Location Action Cell
                     val canTestGeo = isConnected || activeProfile != null
                     Row(
                         modifier = Modifier
@@ -407,7 +385,7 @@ fun HomeScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(38.dp)
-                                    .clip(RoundedCornerShape(3.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
                             ) {
                                 CircularProgressIndicator(
@@ -453,7 +431,7 @@ fun HomeScreen(
 
                 PalangHairlineDivider(isDark = isDark)
 
-                // Bottom Row: Dual-Channel Live Speed Meters with Activity Gauges
+                // Bottom Row: Dual-Channel Live Speed Meters
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -494,252 +472,14 @@ fun HomeScreen(
                         isTestingGeo = isTestingGeo
                     )
                 }
-
-                // Integrated 1-Tap Real Download + Upload + Ping Speed Test Strip
-                PalangHairlineDivider(isDark = isDark)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 13.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = strings.speedTestTitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            val subText = when {
-                                speedTestState.isRunning && speedTestState.stage == SpeedTestStage.PING ->
-                                    strings.speedTestStagePing
-                                speedTestState.isRunning && speedTestState.stage == SpeedTestStage.DOWNLOAD ->
-                                    strings.speedTestStageDownload
-                                speedTestState.isRunning && speedTestState.stage == SpeedTestStage.UPLOAD ->
-                                    strings.speedTestStageUpload
-                                speedTestState.error != null ->
-                                    "${strings.speedTestFailed}: ${speedTestState.error}"
-                                else -> strings.speedTestHint
-                            }
-                            Text(
-                                text = subText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (speedTestState.error != null && !speedTestState.isRunning) {
-                                    errorAccent
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        if (speedTestState.isRunning) {
-                            OutlinedButton(
-                                onClick = onStopSpeedTest,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("home_speed_test_stop_button")
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.secondary
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = strings.speedTestStopAction,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = onRunSpeedTest,
-                                enabled = activeProfile != null,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("home_speed_test_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = strings.speedTestStartAction,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = if (speedTestState.result != null) {
-                                        strings.speedTestRetestAction
-                                    } else {
-                                        strings.speedTestStartAction
-                                    },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-
-                    speedTestState.result?.let { res ->
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("home_speed_test_results")
-                            ) {
-                                PalangStatusPill(
-                                    text = "Ping ${res.pingMs?.let { "$it ms" } ?: "--"}",
-                                    accent = MaterialTheme.colorScheme.secondary,
-                                    isDark = isDark,
-                                    mono = true
-                                )
-                                PalangStatusPill(
-                                    text = "↓ ${res.formattedDownload()}",
-                                    accent = if ((res.downloadKbps ?: 0L) >= 20L) connectedAccent else errorAccent,
-                                    isDark = isDark,
-                                    mono = true
-                                )
-                                PalangStatusPill(
-                                    text = "↑ ${res.formattedUpload()}",
-                                    accent = if ((res.uploadKbps ?: 0L) >= 15L) connectedAccent else errorAccent,
-                                    isDark = isDark,
-                                    mono = true
-                                )
-                            }
-                        }
-                    }
-                }
             }
 
-            // 4. Unified Executive Quick Controls Panel (replaces 4 sprawling stacked cards)
-            var showMoreTools by remember { mutableStateOf(false) }
+            // 4. Clean IP Quick Control Card
             PalangPanel(
                 isDark = isDark,
-                contentPadding = PaddingValues(14.dp)
+                contentPadding = PaddingValues(15.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Row A: Anti-DPI Engine + 1-Tap Speed Auto-Detect
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        PalangIconBadge(
-                            icon = Icons.Filled.Shield,
-                            tint = if (webCamouflage.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            isDark = isDark,
-                            size = 38.dp,
-                            iconSize = 19.dp,
-                            contentDescription = strings.settingsWebCamoTitle
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = strings.settingsWebCamoTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            val detected = stats.antiDpi.detectedModeLabel
-                            if (webCamouflage.enabled && detected.isNotBlank()) {
-                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = detected,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                        color = connectedAccent
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = if (webCamouflage.enabled) webCamouflage.summaryBadgeText() else strings.webCamoHomeOffHint,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = webCamouflage.enabled,
-                            onCheckedChange = onToggleWebCamouflage,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                                checkedTrackColor = MaterialTheme.colorScheme.secondary
-                            ),
-                            modifier = Modifier.testTag("home_web_camo_switch")
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = onOpenAutoDetect,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.secondary,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            shape = RoundedCornerShape(3.dp),
-                            modifier = Modifier
-                                .weight(1.2f)
-                                .heightIn(min = 48.dp)
-                                .testTag("home_auto_detect_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = strings.autoDetectAction,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = strings.autoDetectAction,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = onOpenWebCamouflageSettings,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            shape = RoundedCornerShape(3.dp),
-                            modifier = Modifier
-                                .weight(0.9f)
-                                .heightIn(min = 48.dp)
-                                .testTag("home_web_camo_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Tune,
-                                contentDescription = strings.webCamoHomeConfigureAction,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = strings.webCamoHomeConfigureAction,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-
-                    PalangHairlineDivider(isDark = isDark)
-
-                    // Row B: Clean IP Toggle + Scanner
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -784,7 +524,7 @@ fun HomeScreen(
                     FilledTonalButton(
                         onClick = onOpenCleanIpScanner,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -802,149 +542,207 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+            }
 
-                    PalangHairlineDivider(isDark = isDark)
-
-                    // Collapsible Secondary Tools Accordion (TLS Fragment + Telegram SOCKS5)
+            // 5. SNI Spoof Quick Card
+            PalangPanel(
+                isDark = isDark,
+                accentBorder = if (sniSpoof.isUsable) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f) else null,
+                contentPadding = PaddingValues(15.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable { showMoreTools = !showMoreTools }
-                            .padding(vertical = 4.dp)
-                            .testTag("home_more_tools_toggle"),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = strings.homeMoreToolsLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        PalangIconBadge(
+                            icon = Icons.Filled.Security,
+                            tint = if (sniSpoof.isUsable) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            isDark = isDark,
+                            size = 38.dp,
+                            iconSize = 19.dp,
+                            contentDescription = strings.settingsSniSpoofTitle
                         )
-                        Icon(
-                            imageVector = if (showMoreTools) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = strings.homeMoreToolsLabel,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = showMoreTools,
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                PalangIconBadge(
-                                    icon = Icons.Filled.ContentCut,
-                                    tint = if (tlsFragment.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    isDark = isDark,
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                    contentDescription = strings.settingsTlsFragmentTitle
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = strings.settingsSniSpoofTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (sniSpoof.isUsable) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                     Text(
-                                        text = strings.settingsTlsFragmentTitle,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (tlsFragment.enabled) tlsFragment.summaryText else strings.tlsFragmentHomeOffHint,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = "${strings.sniSpoofHomeActiveLabel}: ${sniSpoof.resolvedSniHost()}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                                Switch(
-                                    checked = tlsFragment.enabled,
-                                    onCheckedChange = onToggleTlsFragment,
-                                    colors = SwitchDefaults.colors(
-                                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                                        checkedTrackColor = MaterialTheme.colorScheme.secondary
-                                    ),
-                                    modifier = Modifier.testTag("home_tls_fragment_switch")
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = onOpenTlsFragmentScanner,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                shape = RoundedCornerShape(3.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("home_tls_fragment_scanner_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Radar,
-                                    contentDescription = strings.tlsFragmentScannerAction,
-                                    modifier = Modifier.size(17.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
+                            } else {
                                 Text(
-                                    text = strings.tlsFragmentScannerAction,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-
-                            PalangHairlineDivider(isDark = isDark)
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .clickable { onOpenTelegramSocks(localSocksPort) }
-                                    .padding(vertical = 4.dp)
-                                    .testTag("telegram_socks_button"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                PalangIconBadge(
-                                    icon = Icons.AutoMirrored.Filled.Send,
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    isDark = isDark,
-                                    size = 36.dp,
-                                    iconSize = 18.dp,
-                                    contentDescription = strings.telegramProxyAction
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = strings.telegramProxyAction,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Text(
-                                            text = "SOCKS5 • 127.0.0.1:$localSocksPort",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                                            color = MaterialTheme.colorScheme.secondary
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                    text = strings.sniSpoofHomeOffHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
+                        Switch(
+                            checked = sniSpoof.enabled,
+                            onCheckedChange = onToggleSniSpoof,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                checkedTrackColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.testTag("home_sni_spoof_switch")
+                        )
                     }
+
+                    OutlinedButton(
+                        onClick = onOpenSniSpoofSettings,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("home_sni_spoof_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = strings.sniSpoofHomeConfigureAction,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.sniSpoofHomeConfigureAction,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // 6. TLS Fragment Quick Card
+            PalangPanel(
+                isDark = isDark,
+                contentPadding = PaddingValues(15.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        PalangIconBadge(
+                            icon = Icons.Filled.ContentCut,
+                            tint = if (tlsFragment.enabled) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            isDark = isDark,
+                            size = 38.dp,
+                            iconSize = 19.dp,
+                            contentDescription = strings.settingsTlsFragmentTitle
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = strings.settingsTlsFragmentTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (tlsFragment.enabled) tlsFragment.summaryText else strings.tlsFragmentHomeOffHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = tlsFragment.enabled,
+                            onCheckedChange = onToggleTlsFragment,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
+                                checkedTrackColor = MaterialTheme.colorScheme.secondary
+                            ),
+                            modifier = Modifier.testTag("home_tls_fragment_switch")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenTlsFragmentScanner,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("home_tls_fragment_scanner_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Radar,
+                            contentDescription = strings.tlsFragmentScannerAction,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = strings.tlsFragmentScannerAction,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            // 7. Telegram SOCKS5 Card
+            PalangPanel(
+                isDark = isDark,
+                contentPadding = PaddingValues(horizontal = 15.dp, vertical = 12.dp),
+                onClick = { onOpenTelegramSocks(localSocksPort) },
+                modifier = Modifier.testTag("telegram_socks_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    PalangIconBadge(
+                        icon = Icons.AutoMirrored.Filled.Send,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        isDark = isDark,
+                        size = 38.dp,
+                        iconSize = 19.dp,
+                        contentDescription = strings.telegramProxyAction
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = strings.telegramProxyAction,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = "SOCKS5 • 127.0.0.1:$localSocksPort",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
 
@@ -992,7 +790,7 @@ private fun SpeedMeterCell(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(24.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(CircleShape)
                     .background(tint.copy(alpha = if (isDark) 0.18f else 0.12f))
             ) {
                 Icon(
@@ -1027,14 +825,14 @@ private fun SpeedMeterCell(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(4.dp)
-                .clip(RoundedCornerShape(1.dp))
+                .clip(RoundedCornerShape(50))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(barFraction)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(1.dp))
+                    .clip(RoundedCornerShape(50))
                     .background(tint.copy(alpha = 0.88f))
             )
         }
@@ -1117,7 +915,7 @@ private fun ActiveProfileBoardingCard(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(2.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                                     ) {
                                         Text(
@@ -1128,7 +926,7 @@ private fun ActiveProfileBoardingCard(
                                         )
                                     }
                                     Surface(
-                                        shape = RoundedCornerShape(2.dp),
+                                        shape = RoundedCornerShape(10.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                                     ) {
                                         Text(
@@ -1159,9 +957,9 @@ private fun ActiveProfileBoardingCard(
                 )
             }
 
-            if (activeProfile != null && activeProfile.protocol.supportsProxyIp) {
+            if (activeProfile != null && activeProfile.protocol.isV2Family) {
                 Surface(
-                    shape = RoundedCornerShape(3.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.80f else 0.92f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1195,7 +993,7 @@ private fun ActiveProfileBoardingCard(
                         FilledTonalButton(
                             onClick = onPickAmir2Proxy,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("home_amir2_proxy_button")
@@ -1238,7 +1036,7 @@ private fun GeoHopInlineSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             Surface(
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .weight(1f)
@@ -1270,7 +1068,7 @@ private fun GeoHopInlineSection(
                 if (isTestingGeo) strings.geoTesting else strings.geoUnavailable
             }
             Surface(
-                shape = RoundedCornerShape(2.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 modifier = Modifier
                     .weight(1f)

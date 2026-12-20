@@ -59,15 +59,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.model.AppLang
-import com.example.model.AutoDetectProbeResult
-import com.example.model.AutoDetectScanState
 import com.example.model.PerAppMode
+import com.example.model.SniSpoofConfig
 import com.example.model.TlsFragmentConfig
 import com.example.model.TunnelMode
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
-import com.example.model.WebCamouflageConfig
 import com.example.ui.components.PalangHairlineDivider
 import com.example.ui.components.PalangIconBadge
 import com.example.ui.components.PalangPanel
@@ -96,8 +94,7 @@ fun SettingsScreen(
     autoFailover: Boolean,
     upstreamProxy: UpstreamProxyConfig,
     tlsFragment: TlsFragmentConfig,
-    webCamouflage: WebCamouflageConfig,
-    autoDetectScanState: AutoDetectScanState,
+    sniSpoof: SniSpoofConfig,
     activeProfile: VpnProfile?,
     perAppMode: PerAppMode,
     perAppCount: Int,
@@ -118,11 +115,9 @@ fun SettingsScreen(
     onSaveTlsFragment: (TlsFragmentConfig) -> Unit,
     onInvalidTlsFragment: () -> Unit,
     onOpenTlsFragmentScanner: () -> Unit,
-    onToggleWebCamouflage: (Boolean) -> Unit,
-    onSaveWebCamouflage: (WebCamouflageConfig) -> Unit,
-    onStartAutoDetect: () -> Unit,
-    onStopAutoDetect: () -> Unit,
-    onApplyAutoDetectResult: (AutoDetectProbeResult) -> Unit,
+    onToggleSniSpoof: (Boolean) -> Unit,
+    onSaveSniSpoof: (SniSpoofConfig) -> Unit,
+    onInvalidSniSpoof: () -> Unit,
     onOpenPerAppDialog: () -> Unit,
     onOpenLogs: () -> Unit,
     onExportBackup: () -> Unit,
@@ -261,7 +256,7 @@ fun SettingsScreen(
                         val socksEndpoint = "$bindHostDisplay:$socksPort"
                         val httpEndpoint = "$bindHostDisplay:$httpPort"
                         Surface(
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = if (allowLan) {
                                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.45f else 0.72f)
                             } else {
@@ -401,17 +396,13 @@ fun SettingsScreen(
             }
 
             item {
-                WebCamouflageSettingsCard(
+                SniSpoofSettingsCard(
                     isDark = isDark,
-                    lang = lang,
                     strings = strings,
-                    webCamouflage = webCamouflage,
-                    autoDetectScanState = autoDetectScanState,
-                    onToggleEnabled = onToggleWebCamouflage,
-                    onSave = onSaveWebCamouflage,
-                    onStartAutoDetect = onStartAutoDetect,
-                    onStopAutoDetect = onStopAutoDetect,
-                    onApplyAutoDetectResult = onApplyAutoDetectResult
+                    sniSpoof = sniSpoof,
+                    onToggleEnabled = onToggleSniSpoof,
+                    onSave = onSaveSniSpoof,
+                    onInvalid = onInvalidSniSpoof
                 )
             }
 
@@ -524,7 +515,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_export_backup_button"),
-                                shape = RoundedCornerShape(3.dp)
+                                shape = RoundedCornerShape(14.dp)
                             ) {
                                 Icon(Icons.Filled.Upload, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -542,7 +533,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_import_backup_button"),
-                                shape = RoundedCornerShape(3.dp)
+                                shape = RoundedCornerShape(14.dp)
                             ) {
                                 Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -695,7 +686,7 @@ fun SettingsScreen(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
                             border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)),
                             modifier = Modifier.fillMaxWidth()
@@ -749,7 +740,7 @@ fun SettingsScreen(
                                     .weight(1.2f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_open_play_store_button"),
-                                shape = RoundedCornerShape(3.dp)
+                                shape = RoundedCornerShape(14.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -771,7 +762,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("settings_share_play_store_button"),
-                                shape = RoundedCornerShape(3.dp)
+                                shape = RoundedCornerShape(14.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Share,

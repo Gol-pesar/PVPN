@@ -109,7 +109,7 @@ fun TlsFragmentScannerDialog(
 
                 if (scanState.targetHost.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -164,7 +164,7 @@ fun TlsFragmentScannerDialog(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("tls_fragment_stop_button"),
-                        shape = RoundedCornerShape(3.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -177,7 +177,7 @@ fun TlsFragmentScannerDialog(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("tls_fragment_start_button"),
-                        shape = RoundedCornerShape(3.dp)
+                        shape = RoundedCornerShape(14.dp)
                     ) {
                         Icon(Icons.Filled.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
@@ -196,14 +196,14 @@ fun TlsFragmentScannerDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(5.dp)
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(RoundedCornerShape(50))
                     )
                 }
 
                 val autoApplied = scanState.autoApplied
                 if (autoApplied != null && !scanState.isScanning) {
                     Surface(
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = goodColor.copy(alpha = 0.14f),
                         border = BorderStroke(1.dp, goodColor.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
@@ -248,7 +248,7 @@ fun TlsFragmentScannerDialog(
 
                 if (scanState.results.isEmpty() && !scanState.isScanning) {
                     Surface(
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -279,7 +279,7 @@ fun TlsFragmentScannerDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("tls_fragment_apply_fastest_button"),
-                            shape = RoundedCornerShape(3.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(Modifier.width(6.dp))
@@ -303,7 +303,7 @@ fun TlsFragmentScannerDialog(
                                 else -> badColor
                             }
                             Surface(
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(
                                     width = if (index == 0) 1.2.dp else 1.dp,
@@ -333,7 +333,7 @@ fun TlsFragmentScannerDialog(
                                             )
                                         }
                                         Surface(
-                                            shape = RoundedCornerShape(2.dp),
+                                            shape = RoundedCornerShape(50),
                                             color = tint.copy(alpha = 0.16f)
                                         ) {
                                             Row(
@@ -344,7 +344,7 @@ fun TlsFragmentScannerDialog(
                                                 Box(
                                                     modifier = Modifier
                                                         .size(6.dp)
-                                                        .clip(RoundedCornerShape(1.dp))
+                                                        .clip(RoundedCornerShape(50))
                                                         .background(tint)
                                                 )
                                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -367,7 +367,7 @@ fun TlsFragmentScannerDialog(
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("tls_fragment_apply_row_$index"),
-                                        shape = RoundedCornerShape(3.dp)
+                                        shape = RoundedCornerShape(12.dp)
                                     ) {
                                         Text(
                                             text = strings.tlsFragmentScannerApplyAction,

@@ -119,7 +119,7 @@ internal fun LocalPortsSettingsCard(
                             fontWeight = FontWeight.Bold
                         ),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("settings_socks_port_input")
@@ -135,7 +135,7 @@ internal fun LocalPortsSettingsCard(
                             fontWeight = FontWeight.Bold
                         ),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(3.dp),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("settings_http_port_input")
@@ -166,7 +166,7 @@ internal fun LocalPortsSettingsCard(
                         contentColor = MaterialTheme.colorScheme.onSecondary
                     ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(3.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1.25f)
                         .heightIn(min = 48.dp)
@@ -189,7 +189,7 @@ internal fun LocalPortsSettingsCard(
                         onSavePorts(VpnProfile.DEFAULT_SOCKS_PORT, VpnProfile.DEFAULT_HTTP_PORT)
                     },
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    shape = RoundedCornerShape(3.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)

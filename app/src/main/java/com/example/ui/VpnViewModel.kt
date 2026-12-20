@@ -16,8 +16,6 @@ import com.example.model.AmirConfigCodec
 import com.example.model.AppColorTheme
 import com.example.model.AppLang
 import com.example.model.AppUpdateInfo
-import com.example.model.AutoDetectProbeResult
-import com.example.model.AutoDetectScanState
 import com.example.model.CleanIpScanState
 import com.example.model.ConfigLatencyState
 import com.example.model.GeoCacheState
@@ -25,21 +23,18 @@ import com.example.model.GeoLocationInfo
 import com.example.model.LogEntry
 import com.example.model.LogLevel
 import com.example.model.PerAppMode
-import com.example.model.SpeedTestStage
+import com.example.model.SniSpoofConfig
 import com.example.model.SubscriptionGroup
 import com.example.model.ThemePref
 import com.example.model.TlsFragmentConfig
 import com.example.model.TlsFragmentProbe
 import com.example.model.TlsFragmentScanState
 import com.example.model.TunnelMode
-import com.example.model.TunnelSpeedTestState
 import com.example.model.UpstreamProxyConfig
 import com.example.model.VpnProfile
 import com.example.model.VpnState
 import com.example.model.VpnStats
-import com.example.model.WebCamouflageConfig
 import com.example.util.UpdateChecker
-import com.example.vpn.AntiDpiAutoDetector
 import com.example.vpn.CleanIpScanner
 import com.example.vpn.CloudflareDeployer
 import com.example.vpn.DeployPreset
@@ -47,7 +42,6 @@ import com.example.vpn.DeployResult
 import com.example.vpn.DeployStage
 import com.example.vpn.TlsFragmentScanner
 import com.example.vpn.TunnelDiagnostics
-import com.example.vpn.TunnelSpeedTester
 import com.example.vpn.VerifiedAccount
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
@@ -141,14 +135,6 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     private val _tlsFragmentScanState = MutableStateFlow(TlsFragmentScanState())
     val tlsFragmentScanState: StateFlow<TlsFragmentScanState> = _tlsFragmentScanState.asStateFlow()
     private var tlsFragmentScanJob: Job? = null
-
-    private val _autoDetectScanState = MutableStateFlow(AutoDetectScanState())
-    val autoDetectScanState: StateFlow<AutoDetectScanState> = _autoDetectScanState.asStateFlow()
-    private var autoDetectJob: Job? = null
-
-    private val _speedTestState = MutableStateFlow(TunnelSpeedTestState())
-    val speedTestState: StateFlow<TunnelSpeedTestState> = _speedTestState.asStateFlow()
-    private var speedTestJob: Job? = null
 
     private val _geoLocation = MutableStateFlow<GeoLocationInfo?>(null)
     val geoLocation: StateFlow<GeoLocationInfo?> = _geoLocation.asStateFlow()
@@ -535,198 +521,32 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setWebCamouflage(config: WebCamouflageConfig, onSaved: () -> Unit = {}) {
+    fun setSniSpoof(config: SniSpoofConfig, onSaved: () -> Unit = {}) {
+        val cleanHost = SniSpoofConfig.normalizeHost(config.sniHost).ifBlank { SniSpoofConfig.DEFAULT_SNI }
+        val normalized = SniSpoofConfig(enabled = config.enabled, sniHost = cleanHost)
         viewModelScope.launch {
-            AntiDpiAutoDetector.clearCache()
-            repo.setWebCamouflage(config)
+            repo.setSniSpoof(normalized)
             VpnStateStore.log(
                 LogLevel.INFO,
-                "WEBSIM",
-                if (config.enabled) "Phantom Anti-DPI enabled: ${config.summaryBadgeText()}"
-                else "Phantom Anti-DPI disabled"
+                "SNI",
+                if (normalized.enabled) "SNI Spoof enabled: ${normalized.resolvedSniHost()}"
+                else "SNI Spoof disabled"
             )
             onSaved()
         }
     }
 
-    fun setWebCamouflageEnabled(enabled: Boolean, onSaved: () -> Unit = {}) {
+    fun setSniSpoofEnabled(enabled: Boolean, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
-            repo.setWebCamouflageEnabled(enabled)
+            repo.setSniSpoofEnabled(enabled)
             VpnStateStore.log(
                 LogLevel.INFO,
-                "WEBSIM",
-                if (enabled) "Phantom Anti-DPI enabled" else "Phantom Anti-DPI disabled"
+                "SNI",
+                if (enabled) "SNI Spoof enabled: ${settings.value.sniSpoof.resolvedSniHost()}"
+                else "SNI Spoof disabled"
             )
             onSaved()
         }
-    }
-
-    fun startAntiDpiAutoDetect(
-        autoApply: Boolean = true,
-        onApplied: (AutoDetectProbeResult) -> Unit = {}
-    ) {
-        if (_autoDetectScanState.value.isScanning) return
-        val activeProfile = settings.value.activeProfile
-        if (activeProfile == null) {
-            _autoDetectScanState.value = AutoDetectScanState(
-                isScanning = false,
-                statusNote = "no_profile"
-            )
-            return
-        }
-        val upstream = settings.value.upstreamProxy
-        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-        autoDetectJob?.cancel()
-        autoDetectJob = viewModelScope.launch {
-            try {
-                val winner = withContext(Dispatchers.IO) {
-                    AntiDpiAutoDetector.detectBestStrategy(
-                        profile = activeProfile,
-                        upstreamProxy = upstream,
-                        isCancelled = { cancelled.get() },
-                        onProgress = { progressState ->
-                            _autoDetectScanState.value = progressState
-                        }
-                    )
-                }
-                if (autoApply && winner != null && !cancelled.get()) {
-                    repo.setWebCamouflage(winner.webCamouflage)
-                    repo.setTlsFragment(winner.tlsFragment)
-                    AntiDpiAutoDetector.cacheWinner(activeProfile.id, winner)
-                    VpnStateStore.setDetectedModeLabel("${winner.labelEn} (${winner.compactSummary()})")
-                    _autoDetectScanState.update {
-                        it.copy(
-                            isScanning = false,
-                            winner = winner,
-                            statusNote = "auto_applied"
-                        )
-                    }
-                    onApplied(winner)
-                } else if (winner == null) {
-                    _autoDetectScanState.update {
-                        it.copy(
-                            isScanning = false,
-                            statusNote = "none_reachable"
-                        )
-                    }
-                }
-            } catch (_: CancellationException) {
-                cancelled.set(true)
-                _autoDetectScanState.update { it.copy(isScanning = false) }
-            } catch (e: Exception) {
-                _autoDetectScanState.update {
-                    it.copy(isScanning = false, statusNote = e.message ?: "error")
-                }
-            }
-        }
-    }
-
-    fun stopAntiDpiAutoDetect() {
-        autoDetectJob?.cancel()
-        autoDetectJob = null
-        _autoDetectScanState.update { it.copy(isScanning = false) }
-    }
-
-    fun applyAutoDetectResult(
-        result: AutoDetectProbeResult,
-        onSaved: () -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            repo.setWebCamouflage(result.webCamouflage)
-            repo.setTlsFragment(result.tlsFragment)
-            settings.value.activeProfile?.id?.let { pid ->
-                AntiDpiAutoDetector.cacheWinner(pid, result)
-            }
-            VpnStateStore.setDetectedModeLabel("${result.labelEn} (${result.compactSummary()})")
-            VpnStateStore.log(
-                LogLevel.SUCCESS,
-                "AUTO",
-                "Applied Speed Auto-Detect strategy: ${result.labelEn} (${result.compactSummary()})"
-            )
-            onSaved()
-        }
-    }
-
-    fun runTunnelSpeedTest() {
-        if (_speedTestState.value.isRunning) return
-        val activeProfile = settings.value.activeProfile ?: return
-        val connectedSocksPort = (vpnState.value as? VpnState.Connected)
-            ?.socksEndpoint
-            ?.substringAfterLast(':')
-            ?.toIntOrNull()
-        val upstream = settings.value.upstreamProxy
-        val tlsFrag = settings.value.tlsFragment
-        val webCamo = settings.value.webCamouflage
-        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
-
-        speedTestJob?.cancel()
-        speedTestJob = viewModelScope.launch {
-            _speedTestState.value = TunnelSpeedTestState(
-                isRunning = true,
-                stage = SpeedTestStage.PING,
-                result = null,
-                error = null
-            )
-            try {
-                val res = withContext(Dispatchers.IO) {
-                    TunnelSpeedTester.runSpeedTest(
-                        profile = activeProfile,
-                        connectedSocksPort = connectedSocksPort,
-                        upstreamProxy = upstream,
-                        tlsFragment = tlsFrag,
-                        webCamouflage = webCamo,
-                        isCancelled = { cancelled.get() },
-                        onStage = { stage, partial ->
-                            _speedTestState.update { current ->
-                                current.copy(
-                                    isRunning = stage != SpeedTestStage.DONE,
-                                    stage = stage,
-                                    result = partial ?: current.result
-                                )
-                            }
-                        }
-                    )
-                }
-                res.fold(
-                    onSuccess = { finalRes ->
-                        finalRes.pingMs?.let { p ->
-                            VpnStateStore.updatePing(p, finalRes.routeLabel)
-                        }
-                        _speedTestState.value = TunnelSpeedTestState(
-                            isRunning = false,
-                            stage = SpeedTestStage.DONE,
-                            result = finalRes,
-                            error = null
-                        )
-                        VpnStateStore.log(
-                            LogLevel.SUCCESS,
-                            "SPEED",
-                            "${activeProfile.name}: ${finalRes.pingMs ?: 0}ms • ↓${finalRes.formattedDownload()} • ↑${finalRes.formattedUpload()} (${finalRes.routeLabel})"
-                        )
-                    },
-                    onFailure = { err ->
-                        val msg = err.message ?: "Speed test failed"
-                        _speedTestState.update {
-                            it.copy(
-                                isRunning = false,
-                                stage = SpeedTestStage.IDLE,
-                                error = msg
-                            )
-                        }
-                        VpnStateStore.log(LogLevel.ERROR, "SPEED", "${activeProfile.name}: $msg")
-                    }
-                )
-            } catch (_: CancellationException) {
-                cancelled.set(true)
-                _speedTestState.update { it.copy(isRunning = false, stage = SpeedTestStage.IDLE) }
-            }
-        }
-    }
-
-    fun stopTunnelSpeedTest() {
-        speedTestJob?.cancel()
-        speedTestJob = null
-        _speedTestState.update { it.copy(isRunning = false, stage = SpeedTestStage.IDLE) }
     }
 
     fun startTlsFragmentScan(
@@ -968,7 +788,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             ?.toIntOrNull()
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
-        val webCamo = settings.value.webCamouflage
+        val sniSpoof = settings.value.sniSpoof
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
@@ -976,7 +796,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     connectedSocksPort = connectedSocksPort,
                     upstreamProxy = upstream,
                     tlsFragment = tlsFrag,
-                    webCamouflage = webCamo
+                    sniSpoof = sniSpoof
                 )
             }
             result.fold(
@@ -1014,7 +834,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
-        val webCamo = settings.value.webCamouflage
+        val sniSpoof = settings.value.sniSpoof
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 TunnelDiagnostics.measureRealDelay(
@@ -1022,7 +842,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                     connectedSocksPort = connectedSocksPort,
                     upstreamProxy = upstream,
                     tlsFragment = tlsFrag,
-                    webCamouflage = webCamo
+                    sniSpoof = sniSpoof
                 )
             }
             result.fold(
@@ -1059,7 +879,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
-        val webCamo = settings.value.webCamouflage
+        val sniSpoof = settings.value.sniSpoof
         viewModelScope.launch {
             val semaphore = Semaphore(4)
             coroutineScope {
@@ -1071,7 +891,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                                 connectedSocksPort = null,
                                 upstreamProxy = upstream,
                                 tlsFragment = tlsFrag,
-                                webCamouflage = webCamo
+                                sniSpoof = sniSpoof
                             )
                             result.fold(
                                 onSuccess = { res ->
@@ -1166,7 +986,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
         }
         val upstream = settings.value.upstreamProxy
         val tlsFrag = settings.value.tlsFragment
-        val webCamo = settings.value.webCamouflage
+        val sniSpoof = settings.value.sniSpoof
         viewModelScope.launch {
             val semaphore = Semaphore(4)
             coroutineScope {
@@ -1178,7 +998,7 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                                 connectedSocksPort = null,
                                 upstreamProxy = upstream,
                                 tlsFragment = tlsFrag,
-                                webCamouflage = webCamo
+                                sniSpoof = sniSpoof
                             )
                             result.fold(
                                 onSuccess = { res ->
@@ -1345,14 +1165,10 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectSignupPreset(preset: DeployPreset) {
         _signupState.update { current ->
-            val nextUrl = if (preset.usesBundledWorkerScript) {
-                ""
-            } else {
-                CloudflareDeployer.PRESET_URLS[preset] ?: current.workerUrl
-            }
+            val nextUrl = CloudflareDeployer.PRESET_URLS[preset] ?: current.workerUrl
             val curAuth = current.authValue.trim()
             val nextAuth = when (preset) {
-                DeployPreset.AMIR2, DeployPreset.AMIR2_1, DeployPreset.AMIR4, DeployPreset.RFTP_V1 -> {
+                DeployPreset.AMIR2, DeployPreset.AMIR2_1, DeployPreset.AMIR4 -> {
                     if (curAuth.isEmpty() || curAuth.contains('-')) CloudflareDeployer.DEFAULT_AMIR2_SECRET else curAuth
                 }
                 DeployPreset.AMIR1, DeployPreset.CUSTOM -> {

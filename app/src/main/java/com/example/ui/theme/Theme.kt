@@ -21,14 +21,14 @@ import com.example.model.AppColorTheme
 import com.example.model.ThemePref
 
 /**
- * Crisp architectural square & rectangular shapes applied globally across Material 3 components.
+ * Classic rounded Material 3 shapes for PalaNG.
  */
 val PalangShapes = Shapes(
-    extraSmall = RoundedCornerShape(2.dp),
-    small = RoundedCornerShape(3.dp),
-    medium = RoundedCornerShape(4.dp),
-    large = RoundedCornerShape(4.dp),
-    extraLarge = RoundedCornerShape(6.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 private fun buildLightColorScheme(colorTheme: AppColorTheme): ColorScheme {
@@ -114,8 +114,7 @@ fun PalangTheme(
 }
 
 /**
- * Calm, distraction-free executive matte obsidian / alabaster canvas.
- * Removes busy drafting grids & crosshairs in favor of a whisper-subtle top tonal elevation.
+ * Clean classic PalaNG backdrop with soft ambient accent glow at the top (no illustration or grid).
  */
 @Composable
 fun LeopardBackdrop(
@@ -137,9 +136,9 @@ fun LeopardBackdrop(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.0f to accent.copy(alpha = if (isDark) 0.055f else 0.035f),
-                        0.24f to accent.copy(alpha = if (isDark) 0.015f else 0.01f),
-                        0.55f to Color.Transparent,
+                        0.0f to accent.copy(alpha = if (isDark) 0.14f else 0.08f),
+                        0.28f to accent.copy(alpha = if (isDark) 0.04f else 0.025f),
+                        0.58f to Color.Transparent,
                         1.0f to Color.Transparent
                     )
                 )
@@ -149,18 +148,18 @@ fun LeopardBackdrop(
 }
 
 /**
- * Understated hairline border brush for square & rectangular executive panels.
+ * Smooth specular border brush for classic rounded PalaNG cards.
  */
 fun specularBorderBrush(
     isDark: Boolean,
     outline: Color,
     accent: Color? = null
 ): Brush {
-    val top = accent?.copy(alpha = if (isDark) 0.70f else 0.62f)
-        ?: outline.copy(alpha = if (isDark) 0.90f else 0.92f)
-    val mid = accent?.copy(alpha = if (isDark) 0.45f else 0.40f)
-        ?: outline.copy(alpha = if (isDark) 0.68f else 0.76f)
-    val bottom = accent?.copy(alpha = if (isDark) 0.30f else 0.28f)
-        ?: outline.copy(alpha = if (isDark) 0.50f else 0.62f)
+    val top = accent?.copy(alpha = if (isDark) 0.62f else 0.55f)
+        ?: outline.copy(alpha = if (isDark) 0.85f else 0.90f)
+    val mid = accent?.copy(alpha = if (isDark) 0.35f else 0.32f)
+        ?: outline.copy(alpha = if (isDark) 0.55f else 0.68f)
+    val bottom = accent?.copy(alpha = if (isDark) 0.20f else 0.20f)
+        ?: outline.copy(alpha = if (isDark) 0.38f else 0.50f)
     return Brush.verticalGradient(listOf(top, mid, bottom))
 }

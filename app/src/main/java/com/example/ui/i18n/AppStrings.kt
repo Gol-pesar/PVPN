@@ -53,7 +53,6 @@ interface AppStrings {
     val protocolAmir2Name: String
     val protocolAmir21Name: String
     val protocolAmir4Name: String
-    val protocolRftp1Name: String
     val protocolSelectorTitle: String
     val secretHint: String
     val proxyDomainHint: String
@@ -167,7 +166,6 @@ interface AppStrings {
     val signupPresetAmir2: String
     val signupPresetAmir21: String
     val signupPresetAmir4: String
-    val signupPresetRftp1: String
     val signupPresetCustom: String
     val signupWorkerNameLabel: String
     val signupWorkerUrlLabel: String
@@ -330,94 +328,17 @@ interface AppStrings {
     val settingsPlayStoreOpenErrorToast: String
     val settingsPlayStoreShareChooser: String
     val guideOpenPlayStoreChip: String
-    val settingsWebCamoTitle: String
-    val settingsWebCamoSubtitle: String
-    val settingsWebCamoLevelLabel: String
-    val settingsWebCamoLevelAuto: String
-    val settingsWebCamoLevelLight: String
-    val settingsWebCamoLevelBalanced: String
-    val settingsWebCamoLevelStrict: String
-    val settingsWebCamoLevelWarfare: String
-    val settingsWebCamoHedgedRaceTitle: String
-    val settingsWebCamoHedgedRaceSubtitle: String
-    val settingsWebCamoSubnetDivTitle: String
-    val settingsWebCamoSubnetDivSubtitle: String
-    val settingsWebCamoIpv6EscapeTitle: String
-    val settingsWebCamoIpv6EscapeSubtitle: String
-    val settingsWebCamoSniSplitTitle: String
-    val settingsWebCamoSniSplitSubtitle: String
-    val settingsWebCamoForceSniTitle: String
-    val settingsWebCamoForceSniSubtitle: String
-    val settingsWebCamoIpQuarantineTitle: String
-    val settingsWebCamoIpQuarantineSubtitle: String
-    val settingsWebCamoCoverTrafficTitle: String
-    val settingsWebCamoCoverTrafficSubtitle: String
-    val settingsWebCamoPacketShapingTitle: String
-    val settingsWebCamoPacketShapingSubtitle: String
-    val settingsWebCamoPoolRecycleTitle: String
-    val settingsWebCamoPoolRecycleSubtitle: String
-    val settingsWebCamoCoverPathLabel: String
-    val settingsWebCamoCoverPathHint: String
-    val settingsWebCamoSaveApply: String
-    val settingsWebCamoSavedToast: String
-    val webCamoHomeOffHint: String
-    val webCamoHomeActivePill: String
-    val webCamoHomeAutoPill: String
-    val webCamoHomeWarfarePill: String
-    val webCamoHomeConfigureAction: String
-    val webCamoLiveTelemetryLabel: String
-    val settingsWebCamoHydraTitle: String
-    val settingsWebCamoHydraSubtitle: String
-    val settingsWebCamoMssUploadTitle: String
-    val settingsWebCamoMssUploadSubtitle: String
-    val settingsWebCamoTrojanPreludeTitle: String
-    val settingsWebCamoTrojanPreludeSubtitle: String
-    val settingsWebCamoGhostMorphTitle: String
-    val settingsWebCamoGhostMorphSubtitle: String
-    val settingsWebCamoZapretByte1Title: String
-    val settingsWebCamoZapretByte1Subtitle: String
-    val settingsWebCamoMultiPortTitle: String
-    val settingsWebCamoMultiPortSubtitle: String
-    val settingsWebCamoH2StreamTitle: String
-    val settingsWebCamoH2StreamSubtitle: String
-    val settingsWebCamoHybridDesyncTitle: String
-    val settingsWebCamoHybridDesyncSubtitle: String
-    val settingsWebCamoSpeedtestTlsTitle: String
-    val settingsWebCamoSpeedtestTlsSubtitle: String
-    val settingsWebCamoCaseSniTitle: String
-    val settingsWebCamoCaseSniSubtitle: String
-    val settingsWebCamoFrontingTitle: String
-    val settingsWebCamoFrontingSubtitle: String
-    val settingsWebCamoFrontingSniLabel: String
-    val settingsWebCamoFrontingSniHint: String
-    val homeQuickToolsTitle: String
-    val homeMoreToolsLabel: String
-    val settingsAdvancedEngineTitle: String
-    val settingsAdvancedEngineSubtitle: String
-    val autoDetectAction: String
-    val autoDetectTitle: String
-    val autoDetectSubtitle: String
-    val autoDetectStartAction: String
-    val autoDetectStopAction: String
-    val autoDetectScanning: String
-    val autoDetectAutoApplyLabel: String
-    val autoDetectNoResults: String
-    val autoDetectNoneReachable: String
-    val autoDetectNoProfile: String
-    val autoDetectWinnerTag: String
-    val autoDetectApplyAction: String
-    val autoDetectAppliedToast: String
-    val autoDetectAutoAppliedBanner: String
-    val autoDetectUnreachable: String
-    val speedTestTitle: String
-    val speedTestHint: String
-    val speedTestStartAction: String
-    val speedTestRetestAction: String
-    val speedTestStopAction: String
-    val speedTestStagePing: String
-    val speedTestStageDownload: String
-    val speedTestStageUpload: String
-    val speedTestFailed: String
+    val settingsSniSpoofTitle: String
+    val settingsSniSpoofSubtitle: String
+    val settingsSniSpoofHostLabel: String
+    val settingsSniSpoofHostPlaceholder: String
+    val settingsSniSpoofPresetsLabel: String
+    val settingsSniSpoofSaveApply: String
+    val settingsSniSpoofSavedToast: String
+    val settingsSniSpoofInvalidToast: String
+    val sniSpoofHomeOffHint: String
+    val sniSpoofHomeActiveLabel: String
+    val sniSpoofHomeConfigureAction: String
 
     fun colorThemeName(theme: AppColorTheme): String = when (theme) {
         AppColorTheme.PUMPKIN -> themePumpkinName
@@ -482,7 +403,6 @@ private object FaStrings : AppStrings {
     override val protocolAmir2Name = "AMIR2"
     override val protocolAmir21Name = "AMIR2.1"
     override val protocolAmir4Name = "AMIR4"
-    override val protocolRftp1Name = "RFTPv1"
     override val protocolSelectorTitle = "نوع پروتکل"
     override val secretHint = "کلید رمز (Secret)"
     override val proxyDomainHint = "دامنه دریافت Proxy IP (DoH)"
@@ -512,11 +432,11 @@ private object FaStrings : AppStrings {
     override val themeModeSystem = "خودکار سیستم"
     override val themeModeLight = "روشن"
     override val themeModeDark = "تاریک"
-    override val themePumpkinName = "تیتانیوم کلاسیک"
-    override val themeEmeraldName = "زمرد مات"
-    override val themeCobaltName = "فولاد آبی"
-    override val themeCrimsonName = "زرشکی سنگین"
-    override val themeAmethystName = "برنز اصیل"
+    override val themePumpkinName = "کدو حلوایی (پیش‌فرض)"
+    override val themeEmeraldName = "زمردی"
+    override val themeCobaltName = "آبی کوبالت"
+    override val themeCrimsonName = "یاقوتی"
+    override val themeAmethystName = "بنفش آمتیست"
     override val closeAction = "بستن"
     override val themeSystemDesc = "تم مطابق تنظیمات سیستم"
     override val themeDarkDesc = "حالت تاریک"
@@ -596,7 +516,6 @@ private object FaStrings : AppStrings {
     override val signupPresetAmir2 = "AMIR2 (رمز)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
     override val signupPresetAmir4 = "AMIR4"
-    override val signupPresetRftp1 = "RFTPv1 (مالتی‌پلکس)"
     override val signupPresetCustom = "لینک دلخواه"
     override val signupWorkerNameLabel = "نام ورکر"
     override val signupWorkerUrlLabel = "لینک فایل ورکر در GitHub"
@@ -759,94 +678,17 @@ private object FaStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "امکان باز کردن صفحه گوگل پلی وجود ندارد"
     override val settingsPlayStoreShareChooser = "اشتراک‌گذاری لینک نصب PalaNG"
     override val guideOpenPlayStoreChip = "نصب از گوگل پلی"
-    override val settingsWebCamoTitle = "موتور انقلابی ضد DPI پالنگ نوا (PalaNG NOVA)"
-    override val settingsWebCamoSubtitle = "جریان تمام‌دوپلکس HTTP/2 X-STREAM (بدون WebSocket)، پرش چندپورت HTTPS کلودفلر، برش دوگانه رکورد+TCP، تروجان-وب و فریم شبح"
-    override val settingsWebCamoLevelLabel = "حالت عملکرد موتور ضد DPI"
-    override val settingsWebCamoLevelAuto = "تشخیص خودکار دانلود و آپلود (Auto)"
-    override val settingsWebCamoLevelLight = "سبک (سریع)"
-    override val settingsWebCamoLevelBalanced = "متعادل"
-    override val settingsWebCamoLevelStrict = "سخت‌گیرانه"
-    override val settingsWebCamoLevelWarfare = "حداکثری (آفتاب‌پرست)"
-    override val settingsWebCamoHedgedRaceTitle = "مسابقه موازی اتصال (Phantom Race)"
-    override val settingsWebCamoHedgedRaceSubtitle = "۲ تا ۳ مسیر مختلف را با تاخیر ۱۸۰ تا ۳۵۰ میلی‌ثانیه همزمان تست می‌کند؛ اولین مسیر پاسخ‌گو فوراً برنده می‌شود تا گیرکردن اتصال و لاست پکت حذف شود"
-    override val settingsWebCamoSubnetDivTitle = "تنوع رنج /24 کلودفلر (Subnet Diversity)"
-    override val settingsWebCamoSubnetDivSubtitle = "پخش اتصال‌ها بین ۱۰ رنج مجزای /24 کلودفلر تا محدودیت یک رنج آی‌پی کل اتصال شما را کند نکند"
-    override val settingsWebCamoIpv6EscapeTitle = "مسیر گریز IPv6 (Dual-Stack Escape)"
-    override val settingsWebCamoIpv6EscapeSubtitle = "در صورت وجود IPv6 روی اینترنت شما، همزمان مسیر IPv6 کلودفلر را در کنار IPv4 تست می‌کند تا از شلوغی و محدودیت CGNAT IPv4 فرار کند"
-    override val settingsWebCamoSniSplitTitle = "برش هوشمند آفتاب‌پرست SNI (Chameleon)"
-    override val settingsWebCamoSniSplitSubtitle = "در صورت مسدودسازی SNI، رکورد ClientHello را به ۲ تا ۴ قطعه متغیر پیش از SNI و درون نام دامنه می‌شکند بدون افت سرعت پس از اتصال"
-    override val settingsWebCamoForceSniTitle = "اجبار دائمی برش آفتاب‌پرست SNI"
-    override val settingsWebCamoForceSniSubtitle = "فقط زمانی فعال کنید که مطمئنید اپراتور روی همه دامنه‌ها SNI را مسدود کرده است"
-    override val settingsWebCamoIpQuarantineTitle = "شکننده گیرکردن اتصال و نگهبان /24 (Stall-Breaker)"
-    override val settingsWebCamoIpQuarantineSubtitle = "سرعت واقعی KB/s و گیرکردن آپلود/دانلود میانه اتصال را رصد می‌کند و ساب‌نت‌های بلک‌هول‌شده را فوراً از استخر اتصال تخلیه و قرنطینه می‌کند"
-    override val settingsWebCamoCoverTrafficTitle = "ترافیک پوششی آرام وب (اختیاری)"
-    override val settingsWebCamoCoverTrafficSubtitle = "در صورت نیاز، هر ۴۰ ثانیه یک درخواست سبک صفحه وب در پس‌زمینه ارسال می‌کند (پیش‌فرض خاموش برای حداکثر سرعت)"
-    override val settingsWebCamoPacketShapingTitle = "فریم‌بندی پرسرعت بدون تاخیر (Zero-Sleep Burst)"
-    override val settingsWebCamoPacketShapingSubtitle = "بسته‌های تصادفی ۱۲ تا ۵۶ کیلوبایتی بدون هیچ توقف مصنوعی برای حفظ حداکثر سرعت آپلود و دانلود"
-    override val settingsWebCamoPoolRecycleTitle = "استخر اتصال آرام و ضد تایم‌اوت"
-    override val settingsWebCamoPoolRecycleSubtitle = "بازسازی منظم اتصال‌های بیکار بدون فشار به CGNAT اپراتور"
-    override val settingsWebCamoCoverPathLabel = "مسیر صفحه پوششی دلخواه (اختیاری)"
-    override val settingsWebCamoCoverPathHint = "مثلاً /index.html یا خالی برای پیش‌فرض"
-    override val settingsWebCamoSaveApply = "ذخیره و اعمال"
-    override val settingsWebCamoSavedToast = "تنظیمات موتور ضد DPI ذخیره و اعمال شد"
-    override val webCamoHomeOffHint = "خاموش (اتصال مستقیم پایه) • برای تست واقعی دانلود و آپلود بهترین حالت روی دکمه زیر بزنید"
-    override val webCamoHomeActivePill = "فانتوم ضد DPI"
-    override val webCamoHomeAutoPill = "ضد DPI خودکار"
-    override val webCamoHomeWarfarePill = "آفتاب‌پرست حداکثری"
-    override val webCamoHomeConfigureAction = "تنظیمات ضد DPI"
-    override val webCamoLiveTelemetryLabel = "آمار زنده موتور ضد DPI"
-    override val settingsWebCamoHydraTitle = "توزیع چندگانه /24 هایدرا (Hydra Striping)"
-    override val settingsWebCamoHydraSubtitle = "هر اسلات استخر اتصال روی یک رنج /24 کاملاً مجزای کلودفلر باز می‌شود تا همزمان چند جریان بدون محدودیت سرعت یک آی‌پی کار کنند"
-    override val settingsWebCamoMssUploadTitle = "سپر آپلود MSS (ضد محدودیت آپلود)"
-    override val settingsWebCamoMssUploadSubtitle = "ارسال آپلود در قطعات متغیر ۱.۳ تا ۳.۸ کیلوبایتی هم‌تراز با MSS شبکه برای جلوگیری از افت و دراپ شدید آپلود روی اپراتورها"
-    override val settingsWebCamoTrojanPreludeTitle = "تروجان-وب: بازکردن صفحه روی همان سوکت"
-    override val settingsWebCamoTrojanPreludeSubtitle = "ابتدا یک درخواست واقعی GET / مرورگر کروم روی همان سوکت TLS می‌فرستد و پس از دریافت صفحه، اتصال را روی همان سوکت به WebSocket ارتقا می‌دهد تا DPI آن را وب‌گردی عادی تشخیص دهد"
-    override val settingsWebCamoGhostMorphTitle = "فریم شبح ضد تشخیص TLS-در-TLS (Ghost-Framing)"
-    override val settingsWebCamoGhostMorphSubtitle = "فریم‌های کنترلی PONG تصادفی و شکست نامتقارن ۴ بسته اول را درون همان بافر ارسال ادغام می‌کند تا الگوی سایز TLS-در-TLS کاملاً نابود شود (بدون ۱ میلی‌ثانیه تاخیر)"
-    override val settingsWebCamoZapretByte1Title = "برش زاپرت 1+SNI (Zapret Desync)"
-    override val settingsWebCamoZapretByte1Subtitle = "علاوه بر برش نام دامنه SNI، بایت اول ClientHello را در رکورد جداگانه و اتمیک می‌شکند تا فیلترهای سخت‌گیر SNI را خنثی کند"
-    override val settingsWebCamoMultiPortTitle = "پرش چندپورت HTTPS کلودفلر (Multi-Port Hop)"
-    override val settingsWebCamoMultiPortSubtitle = "اتصال‌ها را روی پورت‌های رسمی کلودفلر (8443، 2053، 2083، 2087، 2096 و 443) پخش می‌کند تا از محدودکننده هوشمند پورت ۴۴۳ اپراتور فرار کند"
-    override val settingsWebCamoH2StreamTitle = "تونل تمام‌دوپلکس HTTP/2 X-STREAM (بدون WebSocket)"
-    override val settingsWebCamoH2StreamSubtitle = "به‌جای WebSocket 101، با ALPN h2 واقعی و درخواست عادی POST /api/v2/stream با پدینگ تصادفی HTTP/2 متصل می‌شود (نیازمند ورکر ساخته‌شده با نسخه جدید؛ در غیر این صورت خودکار به WebSocket برمی‌گردد)"
-    override val settingsWebCamoHybridDesyncTitle = "برش دوگانه رکورد TLS + سگمنت TCP (Hybrid Desync)"
-    override val settingsWebCamoHybridDesyncSubtitle = "رکورد ClientHello را هم در لایه TLS و هم در میانه SNI روی دو سگمنت مجزای TCP با تاخیر ۱-۲ میلی‌ثانیه می‌شکند بدون تغییر بایت‌های TLS 1.3"
-    override val settingsWebCamoSpeedtestTlsTitle = "شبیه‌ساز دقیق TLS 1.3 اسپیدتست + Mirror-Decoy"
-    override val settingsWebCamoSpeedtestTlsSubtitle = "دقیقاً با TLSv1.3 و رمزنگاری TLS_AES_128_GCM_SHA256 و ALPN http/1.1 متصل می‌شود و روی همان IP کلودفلر یک بازدید واقعی www.speedtest.net (200 OK) در پس‌زمینه اجرا می‌کند"
-    override val settingsWebCamoCaseSniTitle = "مخفی‌سازی SNI با ترکیب حروف بزرگ و کوچک (Case-SNI)"
-    override val settingsWebCamoCaseSniSubtitle = "نام دامنه SNI را به‌صورت تصادفی با حروف بزرگ/کوچک (مثل Www.speedtest.net یا WoRkErS.dEv) ارسال می‌کند تا فیلترهای حساس به حروف DPI را دور بزند"
-    override val settingsWebCamoFrontingTitle = "فریب مستقیم SNI با دامنه مجاز (Direct Fronting)"
-    override val settingsWebCamoFrontingSubtitle = "در TLS ClientHello نام دامنه مجاز کلودفلر (مثل www.speedtest.net) را می‌فرستد و آدرس ورکر را داخل HTTP رمزنگاری‌شده پنهان می‌کند (در صورت خطای ۴۰۳ روی ورکر رایگان، خودکار و بدون قطعی برمی‌گردد)"
-    override val settingsWebCamoFrontingSniLabel = "دامنه مجاز فریب SNI / Mirror-Decoy"
-    override val settingsWebCamoFrontingSniHint = "مثلاً www.speedtest.net"
-    override val homeQuickToolsTitle = "کنترل سریع مسیر"
-    override val homeMoreToolsLabel = "ابزارهای تکمیلی (فرگمنت و تلگرام)"
-    override val settingsAdvancedEngineTitle = "تنظیمات پیشرفته موتور"
-    override val settingsAdvancedEngineSubtitle = "پارامترهای تخصصی شبکه، پورت، هدر و مالتی‌پلکس"
-    override val autoDetectAction = "تست خودکار سرعت و NOVA"
-    override val autoDetectTitle = "تشخیص خودکار بر اساس سرعت دانلود و آپلود (NOVA)"
-    override val autoDetectSubtitle = "۷ استراتژی انقلابی (شبیه‌ساز TLS 1.3 اسپیدتست، فریب مستقیم SNI، جریان HTTP/2 X-STREAM، برش دوگانه رکورد+TCP، سپر آپلود MSS، فرگمنت TCP و مستقیم پایه) را با دانلود و آپلود واقعی می‌سنجد و سریع‌ترین را انتخاب می‌کند"
-    override val autoDetectStartAction = "شروع تست دانلود، آپلود و انتخاب خودکار"
-    override val autoDetectStopAction = "توقف تست"
-    override val autoDetectScanning = "در حال تست واقعی پینگ، دانلود و آپلود ۷ حالت..."
-    override val autoDetectAutoApplyLabel = "اعمال خودکار سریع‌ترین حالت دانلود و آپلود پس از پایان تست"
-    override val autoDetectNoResults = "چون پینگ به‌تنهایی کافی نیست، این تست سرعت واقعی دانلود و آپلود هر ۷ حالت را می‌سنجد و بهترین را فعال می‌کند."
-    override val autoDetectNoneReachable = "هیچ حالتی پاسخ نداد. اینترنت، کانفیگ فعال یا آی‌پی تمیز را بررسی کنید."
-    override val autoDetectNoProfile = "ابتدا یک کانفیگ فعال انتخاب کنید."
-    override val autoDetectWinnerTag = "سریع‌ترین"
-    override val autoDetectApplyAction = "اعمال"
-    override val autoDetectAppliedToast = "سریع‌ترین حالت فعال شد"
-    override val autoDetectAutoAppliedBanner = "سریع‌ترین حالت بر اساس دانلود و آپلود واقعی انتخاب شد"
-    override val autoDetectUnreachable = "بدون پاسخ"
-    override val speedTestTitle = "تست واقعی سرعت دانلود و آپلود"
-    override val speedTestHint = "سنجش واقعی پینگ، دانلود و آپلود از درون تونل"
-    override val speedTestStartAction = "تست دانلود و آپلود"
-    override val speedTestRetestAction = "تست مجدد"
-    override val speedTestStopAction = "توقف"
-    override val speedTestStagePing = "در حال سنجش پینگ واقعی..."
-    override val speedTestStageDownload = "در حال تست سرعت دانلود..."
-    override val speedTestStageUpload = "در حال تست سرعت آپلود..."
-    override val speedTestFailed = "تست سرعت ناموفق بود"
+    override val settingsSniSpoofTitle = "جعل SNI (SNI Spoof)"
+    override val settingsSniSpoofSubtitle = "در Handshake رمزنگاری TLS یک دامنه مجاز (مثل www.speedtest.net) ارسال می‌کند و آدرس ورکر را داخل هدر رمزنگاری‌شده پنهان نگه می‌دارد"
+    override val settingsSniSpoofHostLabel = "دامنه جعلی SNI"
+    override val settingsSniSpoofHostPlaceholder = "www.speedtest.net"
+    override val settingsSniSpoofPresetsLabel = "دامنه‌های پیشنهادی آماده"
+    override val settingsSniSpoofSaveApply = "ذخیره و اعمال SNI Spoof"
+    override val settingsSniSpoofSavedToast = "تنظیمات SNI Spoof ذخیره شد"
+    override val settingsSniSpoofInvalidToast = "دامنه SNI معتبر وارد کنید (مثلاً www.speedtest.net)"
+    override val sniSpoofHomeOffHint = "خاموش • برای ارسال SNI دلخواه در TLS فعال کنید"
+    override val sniSpoofHomeActiveLabel = "SNI فعال"
+    override val sniSpoofHomeConfigureAction = "تنظیم SNI"
 }
 
 @Immutable
@@ -898,7 +740,6 @@ private object EnStrings : AppStrings {
     override val protocolAmir2Name = "AMIR2"
     override val protocolAmir21Name = "AMIR2.1"
     override val protocolAmir4Name = "AMIR4"
-    override val protocolRftp1Name = "RFTPv1"
     override val protocolSelectorTitle = "Protocol Version"
     override val secretHint = "Secret Key"
     override val proxyDomainHint = "Proxy IP Domain (DoH)"
@@ -928,11 +769,11 @@ private object EnStrings : AppStrings {
     override val themeModeSystem = "System Auto"
     override val themeModeLight = "Light"
     override val themeModeDark = "Dark"
-    override val themePumpkinName = "Brushed Titanium"
-    override val themeEmeraldName = "Matte Pine"
-    override val themeCobaltName = "Steel Slate"
-    override val themeCrimsonName = "Oxblood"
-    override val themeAmethystName = "Brushed Bronze"
+    override val themePumpkinName = "Pumpkin (Default)"
+    override val themeEmeraldName = "Emerald"
+    override val themeCobaltName = "Cobalt"
+    override val themeCrimsonName = "Crimson"
+    override val themeAmethystName = "Amethyst"
     override val closeAction = "Close"
     override val themeSystemDesc = "Follow system theme"
     override val themeDarkDesc = "Dark theme"
@@ -1012,7 +853,6 @@ private object EnStrings : AppStrings {
     override val signupPresetAmir2 = "AMIR2 (Secret)"
     override val signupPresetAmir21 = "AMIR2.1 (NAT64)"
     override val signupPresetAmir4 = "AMIR4"
-    override val signupPresetRftp1 = "RFTPv1 (Mux)"
     override val signupPresetCustom = "Custom URL"
     override val signupWorkerNameLabel = "Worker Name"
     override val signupWorkerUrlLabel = "GitHub Worker URL"
@@ -1175,92 +1015,15 @@ private object EnStrings : AppStrings {
     override val settingsPlayStoreOpenErrorToast = "Could not open Google Play"
     override val settingsPlayStoreShareChooser = "Share PalaNG install link"
     override val guideOpenPlayStoreChip = "Google Play"
-    override val settingsWebCamoTitle = "PalaNG NOVA Anti-DPI Engine"
-    override val settingsWebCamoSubtitle = "HTTP/2 Full-Duplex X-STREAM (zero WebSocket), Cloudflare Multi-Port HTTPS Hopping, Hybrid Record+TCP Desync, Trojan-Web & Ghost-Framing"
-    override val settingsWebCamoLevelLabel = "Anti-DPI Engine Mode"
-    override val settingsWebCamoLevelAuto = "Auto-Detect Speed (DL + UL)"
-    override val settingsWebCamoLevelLight = "Light (Fast)"
-    override val settingsWebCamoLevelBalanced = "Balanced"
-    override val settingsWebCamoLevelStrict = "Strict"
-    override val settingsWebCamoLevelWarfare = "Chameleon (Max)"
-    override val settingsWebCamoHedgedRaceTitle = "Staggered Hedged Racing (Phantom Race)"
-    override val settingsWebCamoHedgedRaceSubtitle = "Races 2-3 distinct routes with 180-350ms stagger; first to complete TLS + WS 101 wins immediately to eliminate stalls and packet loss"
-    override val settingsWebCamoSubnetDivTitle = "Cloudflare /24 Subnet Diversity"
-    override val settingsWebCamoSubnetDivSubtitle = "Spreads connections across 10 independent Cloudflare /24 prefixes so throttling on one IPv4 block cannot slow your tunnel"
-    override val settingsWebCamoIpv6EscapeTitle = "IPv6 Escape Hatch (Dual-Stack)"
-    override val settingsWebCamoIpv6EscapeSubtitle = "When your ISP provides IPv6, races Cloudflare IPv6 edge alongside IPv4 to bypass congested IPv4 CGNAT and shapers"
-    override val settingsWebCamoSniSplitTitle = "Chameleon Multi-Cut SNI Split"
-    override val settingsWebCamoSniSplitSubtitle = "Dynamically splits ClientHello across 2-4 shifting TLS records (pre-SNI + inside hostname) only when needed, with zero post-handshake overhead"
-    override val settingsWebCamoForceSniTitle = "Force Chameleon SNI Split Always"
-    override val settingsWebCamoForceSniSubtitle = "Enable only if your carrier blocks plain SNI on every domain"
-    override val settingsWebCamoIpQuarantineTitle = "Active Stall-Breaker & /24 Guard"
-    override val settingsWebCamoIpQuarantineSubtitle = "Detects live upload/download stalls and low sustained KB/s per /24 subnet, immediately quarantining and evicting dead pooled sockets"
-    override val settingsWebCamoCoverTrafficTitle = "Calm Background Web Cover (Optional)"
-    override val settingsWebCamoCoverTrafficSubtitle = "Optionally sends a light browser request every ~40s (OFF by default for peak speed)"
-    override val settingsWebCamoPacketShapingTitle = "Zero-Sleep Randomized Burst Framing"
-    override val settingsWebCamoPacketShapingSubtitle = "Randomizes 12-56 KB frames with zero artificial sleeps to preserve full upload and download speed"
-    override val settingsWebCamoPoolRecycleTitle = "Calm Anti-Throttle Socket Pool"
-    override val settingsWebCamoPoolRecycleSubtitle = "Refreshes aging idle connections smoothly without flooding carrier CGNAT tables"
-    override val settingsWebCamoCoverPathLabel = "Custom Cover Page Path (Optional)"
-    override val settingsWebCamoCoverPathHint = "e.g. /index.html or leave blank for default"
-    override val settingsWebCamoSaveApply = "Save & Apply"
-    override val settingsWebCamoSavedToast = "Anti-DPI engine settings saved and applied"
-    override val webCamoHomeOffHint = "OFF (Baseline direct) • Tap Auto-Detect below to benchmark real Download & Upload speed"
-    override val webCamoHomeActivePill = "Phantom"
-    override val webCamoHomeAutoPill = "Auto Anti-DPI"
-    override val webCamoHomeWarfarePill = "Chameleon Max"
-    override val webCamoHomeConfigureAction = "Anti-DPI Settings"
-    override val webCamoLiveTelemetryLabel = "Live Anti-DPI Engine Stats"
-    override val settingsWebCamoHydraTitle = "Hydra Multi-/24 Pool Striping"
-    override val settingsWebCamoHydraSubtitle = "Pins each pre-warmed pool slot to a strictly distinct Cloudflare /24 subnet so parallel app flows bypass single-IPv4 throttles"
-    override val settingsWebCamoMssUploadTitle = "MSS Upload Shield (Anti-Throttle)"
-    override val settingsWebCamoMssUploadSubtitle = "Flushes upload chunks in 1.3-3.8 KB MSS-aligned frames to prevent asymmetric carrier upload tail-drop and blackholing"
-    override val settingsWebCamoTrojanPreludeTitle = "Trojan-Web Same-Socket HTTP Prelude"
-    override val settingsWebCamoTrojanPreludeSubtitle = "Fetches a real Chrome GET / keep-alive page on the same TLS socket before upgrading to WebSocket so DPI classifies the flow as ordinary web browsing"
-    override val settingsWebCamoGhostMorphTitle = "Ghost-Framing Anti-TLS-in-TLS Morph"
-    override val settingsWebCamoGhostMorphSubtitle = "Coalesces random RFC 6455 PONG chaff and splits the first 4 packets inside the same write buffer to destroy TLS-in-TLS size fingerprints with zero sleep"
-    override val settingsWebCamoZapretByte1Title = "Zapret 1+SNI Atomic Desync"
-    override val settingsWebCamoZapretByte1Subtitle = "Splits ClientHello at byte 1-2 plus inside the SNI hostname using single-write atomic TLS records to defeat strict SNI DPI"
-    override val settingsWebCamoMultiPortTitle = "Cloudflare Multi-Port HTTPS Hopping"
-    override val settingsWebCamoMultiPortSubtitle = "Rotates across official Cloudflare HTTPS ports (8443, 2053, 2083, 2087, 2096, 443) to escape port-443 carrier stateful DPI throttlers"
-    override val settingsWebCamoH2StreamTitle = "NOVA HTTP/2 Full-Duplex X-STREAM (Zero-WS)"
-    override val settingsWebCamoH2StreamSubtitle = "Negotiates real ALPN h2 and streams over a standard padded HTTP/2 POST /api/v2/stream with zero WebSocket Upgrade (requires newly deployed Worker; auto-falls back to WS if older)"
-    override val settingsWebCamoHybridDesyncTitle = "Hybrid TLS Record + TCP Segment Desync"
-    override val settingsWebCamoHybridDesyncSubtitle = "Splits ClientHello at both the TLS record layer and across 2 TCP segments inside the SNI with 1-2ms micro-jitter while keeping TLS 1.3 transcript hashes 100% valid"
-    override val settingsWebCamoSpeedtestTlsTitle = "Speedtest TLS 1.3 Mimic + Mirror-Decoy"
-    override val settingsWebCamoSpeedtestTlsSubtitle = "Pins TLSv1.3 + TLS_AES_128_GCM_SHA256 + http/1.1 ALPN and runs an async real www.speedtest.net (200 OK) warmup on the exact same Cloudflare Clean IP"
-    override val settingsWebCamoCaseSniTitle = "Case-Mutated SNI Cloaking (Www / WoRkErS)"
-    override val settingsWebCamoCaseSniSubtitle = "Randomizes ASCII casing in TLS SNI (like Www.speedtest.net or WoRkErS.dEv) to evade exact-case DPI filters while remaining 100% RFC 6066 compliant"
-    override val settingsWebCamoFrontingTitle = "Direct Decoy-SNI Fronting (www.speedtest.net)"
-    override val settingsWebCamoFrontingSubtitle = "Sends a whitelisted Cloudflare SNI in TLS ClientHello while routing your Worker Host inside encrypted HTTP (auto-heals silently on HTTP 403/421 for free workers.dev)"
-    override val settingsWebCamoFrontingSniLabel = "Decoy SNI / Mirror-Decoy Domain"
-    override val settingsWebCamoFrontingSniHint = "e.g. www.speedtest.net"
-    override val homeQuickToolsTitle = "Quick Route Controls"
-    override val homeMoreToolsLabel = "More Tools (Fragment & Telegram)"
-    override val settingsAdvancedEngineTitle = "Advanced Engine Parameters"
-    override val settingsAdvancedEngineSubtitle = "Low-level transport, port hopping, framing & pool controls"
-    override val autoDetectAction = "Auto-Detect NOVA Speed"
-    override val autoDetectTitle = "NOVA Speed-Verified Auto-Detect (DL + UL)"
-    override val autoDetectSubtitle = "Benchmarks 7 breakthrough strategies (Speedtest TLS 1.3 Mimic, Direct Fronting, HTTP/2 X-STREAM, Hybrid Record+TCP Desync, MSS Upload Shield, TCP Frag, Direct Baseline) with real Download + Upload + Ping"
-    override val autoDetectStartAction = "Test Download, Upload & Auto-Select"
-    override val autoDetectStopAction = "Stop Test"
-    override val autoDetectScanning = "Testing real Ping, Download & Upload across 7 modes..."
-    override val autoDetectAutoApplyLabel = "Auto-apply fastest Download & Upload mode when finished"
-    override val autoDetectNoResults = "Because ping alone can be misleading, this benchmarks real Download & Upload speed across all 7 modes and picks the true fastest."
-    override val autoDetectNoneReachable = "No mode responded. Check your internet, active config, or Clean IP."
-    override val autoDetectNoProfile = "Please select an active config first."
-    override val autoDetectWinnerTag = "FASTEST"
-    override val autoDetectApplyAction = "Apply"
-    override val autoDetectAppliedToast = "Activated fastest mode"
-    override val autoDetectAutoAppliedBanner = "Fastest verified Download & Upload mode activated"
-    override val autoDetectUnreachable = "No reply"
-    override val speedTestTitle = "Real Download & Upload Speed Test"
-    override val speedTestHint = "Measures live Ping, Download & Upload throughput through your tunnel"
-    override val speedTestStartAction = "Test Download & Upload"
-    override val speedTestRetestAction = "Retest"
-    override val speedTestStopAction = "Stop"
-    override val speedTestStagePing = "Measuring real ping..."
-    override val speedTestStageDownload = "Testing download speed..."
-    override val speedTestStageUpload = "Testing upload speed..."
-    override val speedTestFailed = "Speed test failed"
+    override val settingsSniSpoofTitle = "SNI Spoof"
+    override val settingsSniSpoofSubtitle = "Sends a custom spoofed SNI hostname (e.g. www.speedtest.net) in the TLS ClientHello while keeping your real Worker Host inside the encrypted HTTP Upgrade header"
+    override val settingsSniSpoofHostLabel = "Spoofed SNI Hostname"
+    override val settingsSniSpoofHostPlaceholder = "www.speedtest.net"
+    override val settingsSniSpoofPresetsLabel = "Quick Presets"
+    override val settingsSniSpoofSaveApply = "Save & Apply SNI Spoof"
+    override val settingsSniSpoofSavedToast = "SNI Spoof settings saved"
+    override val settingsSniSpoofInvalidToast = "Enter a valid domain name (e.g. www.speedtest.net)"
+    override val sniSpoofHomeOffHint = "OFF • Enable to send a custom spoofed SNI in TLS"
+    override val sniSpoofHomeActiveLabel = "Active SNI"
+    override val sniSpoofHomeConfigureAction = "Configure"
 }

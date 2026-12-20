@@ -16,7 +16,6 @@ object AmirConfigCodec {
     const val SCHEME_V2 = "amir2://"
     const val SCHEME_V2_1 = "amir2.1://"
     const val SCHEME_V4 = "amir4://"
-    const val SCHEME_RFTP = "rftp://"
     private const val SCHEME_V2_1_ALIAS = "amir21://"
 
     fun encode(profile: VpnProfile): String {
@@ -25,14 +24,7 @@ object AmirConfigCodec {
         val cleanIp = if (profile.useCleanIp) profile.cleanIp.trim() else ""
         val encodedName = URLEncoder.encode(profile.name.trim().ifEmpty { "PalaNG" }, "UTF-8")
             .replace("+", "%20")
-        return if (profile.protocol.isRftpV1) {
-            val extra = buildString {
-                if (profile.proxyIp.trim().isNotEmpty()) {
-                    append("&proxy=").append(URLEncoder.encode(profile.proxyIp.trim(), "UTF-8"))
-                }
-            }
-            "$SCHEME_RFTP$secret?$workerUrl&$cleanIp$extra#$encodedName"
-        } else if (profile.protocol.isV2Family) {
+        return if (profile.protocol.isV2Family) {
             val scheme = when (profile.protocol) {
                 AmirProtocolType.AMIR4 -> SCHEME_V4
                 AmirProtocolType.AMIR2_1 -> SCHEME_V2_1
@@ -56,14 +48,13 @@ object AmirConfigCodec {
     fun decode(rawInput: String): Result<VpnProfile> {
         val line = rawInput.trim()
         val (protocol, schemeLen) = when {
-            line.startsWith(SCHEME_RFTP, ignoreCase = true) -> AmirProtocolType.RFTP_V1 to SCHEME_RFTP.length
             line.startsWith(SCHEME_V4, ignoreCase = true) -> AmirProtocolType.AMIR4 to SCHEME_V4.length
             line.startsWith(SCHEME_V2_1, ignoreCase = true) -> AmirProtocolType.AMIR2_1 to SCHEME_V2_1.length
             line.startsWith(SCHEME_V2_1_ALIAS, ignoreCase = true) -> AmirProtocolType.AMIR2_1 to SCHEME_V2_1_ALIAS.length
             line.startsWith(SCHEME_V2, ignoreCase = true) -> AmirProtocolType.AMIR2 to SCHEME_V2.length
             line.startsWith(SCHEME, ignoreCase = true) -> AmirProtocolType.AMIR to SCHEME.length
             else -> return Result.failure(
-                IllegalArgumentException("Invalid link (must start with amir://, amir2://, amir2.1://, amir4://, or rftp://)")
+                IllegalArgumentException("Invalid link (must start with amir://, amir2://, amir2.1://, or amir4://)")
             )
         }
         val body = line.substring(schemeLen)
@@ -148,8 +139,7 @@ object AmirConfigCodec {
                     it.startsWith(SCHEME_V2, ignoreCase = true) ||
                     it.startsWith(SCHEME_V2_1, ignoreCase = true) ||
                     it.startsWith(SCHEME_V2_1_ALIAS, ignoreCase = true) ||
-                    it.startsWith(SCHEME_V4, ignoreCase = true) ||
-                    it.startsWith(SCHEME_RFTP, ignoreCase = true)
+                    it.startsWith(SCHEME_V4, ignoreCase = true)
             }
             .mapNotNull { decode(it).getOrNull() }
             .toList()

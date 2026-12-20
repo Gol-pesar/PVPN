@@ -1,6 +1,5 @@
 package com.example.data
 
-import com.example.model.AntiDpiStats
 import com.example.model.LogEntry
 import com.example.model.LogLevel
 import com.example.model.VpnState
@@ -33,23 +32,7 @@ object VpnStateStore {
     private val prevTx = AtomicLong(0L)
     private val activeTunnels = AtomicInteger(0)
     private val totalTunnels = AtomicLong(0L)
-    private val hedgedWins = AtomicLong(0L)
-    private val sniSplits = AtomicLong(0L)
-    private val ipv6Escapes = AtomicLong(0L)
-    private val quarantinedIps = AtomicLong(0L)
-    private val coverSessions = AtomicLong(0L)
-    @Volatile
-    private var detectedModeLabel: String = ""
     private val logSeq = AtomicLong(1L)
-
-    private fun currentAntiDpiSnapshot(): AntiDpiStats = AntiDpiStats(
-        hedgedWins = hedgedWins.get(),
-        sniSplits = sniSplits.get(),
-        ipv6Escapes = ipv6Escapes.get(),
-        quarantinedIps = quarantinedIps.get(),
-        coverSessions = coverSessions.get(),
-        detectedModeLabel = detectedModeLabel
-    )
 
     fun setState(newState: VpnState) {
         _state.value = newState
@@ -73,11 +56,6 @@ object VpnStateStore {
         prevTx.set(0L)
         activeTunnels.set(0)
         totalTunnels.set(0L)
-        hedgedWins.set(0L)
-        sniSplits.set(0L)
-        ipv6Escapes.set(0L)
-        quarantinedIps.set(0L)
-        coverSessions.set(0L)
         _stats.update {
             it.copy(
                 rxBytes = 0L,
@@ -86,36 +64,9 @@ object VpnStateStore {
                 txBps = 0L,
                 activeTunnels = 0,
                 totalTunnels = 0L,
-                connectedSinceMs = System.currentTimeMillis(),
-                antiDpi = currentAntiDpiSnapshot()
+                connectedSinceMs = System.currentTimeMillis()
             )
         }
-    }
-
-    fun setDetectedModeLabel(label: String) {
-        detectedModeLabel = label
-        _stats.update { it.copy(antiDpi = currentAntiDpiSnapshot()) }
-    }
-
-    fun recordHedgedWin() {
-        hedgedWins.incrementAndGet()
-    }
-
-    fun recordSniSplit() {
-        sniSplits.incrementAndGet()
-    }
-
-    fun recordIpv6Escape() {
-        ipv6Escapes.incrementAndGet()
-    }
-
-    fun recordIpQuarantine() {
-        quarantinedIps.incrementAndGet()
-        _stats.update { it.copy(antiDpi = currentAntiDpiSnapshot()) }
-    }
-
-    fun recordCoverSession() {
-        coverSessions.incrementAndGet()
     }
 
     fun addRx(bytes: Long) {
@@ -155,8 +106,7 @@ object VpnStateStore {
                 rxBps = rxDelta,
                 txBps = txDelta,
                 activeTunnels = activeTunnels.get().coerceAtLeast(0),
-                totalTunnels = totalTunnels.get(),
-                antiDpi = currentAntiDpiSnapshot()
+                totalTunnels = totalTunnels.get()
             )
         }
     }

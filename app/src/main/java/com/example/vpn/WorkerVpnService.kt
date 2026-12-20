@@ -236,10 +236,7 @@ class WorkerVpnService : VpnService() {
             listOf(activeProfile)
         }
 
-        if (!isRestart) {
-            AntiDpiFlowGuard.clearTransientQuarantines()
-            DirectAmirDialer.clearTransientPenalties()
-        } else {
+        if (isRestart) {
             VpnStateStore.log(LogLevel.INFO, "VPN", "Restarting tunnel with updated settings...")
         }
 
@@ -257,10 +254,9 @@ class WorkerVpnService : VpnService() {
 
             val rustReady = runCatching { RustCoreBridge.isAvailable }.getOrDefault(false)
             val useRust = rustReady &&
-                !candidate.protocol.isRftpV1 &&
                 !settings.bypassIran &&
                 !settings.tlsFragment.isUsable &&
-                !settings.webCamouflage.isActive
+                !settings.sniSpoof.isUsable
             val connected = if (useRust) {
                 val rustAttempt = try {
                     tryStartNativeRustVpn(candidate, settings, mode)
@@ -314,95 +310,24 @@ class WorkerVpnService : VpnService() {
     ): Result<Unit> {
         val protoTag = profile.protocol.displayName
         val upstream = settings.upstreamProxy
-        var effectiveCamo = settings.webCamouflage
-        var effectiveFrag = settings.tlsFragment
-
-        if (!effectiveCamo.isActive) {
-            VpnStateStore.setDetectedModeLabel("")
-        } else if (effectiveCamo.effectiveAutoDetect && !effectiveFrag.isUsable) {
-            val cached = AntiDpiAutoDetector.getCachedWinner(profile.id)
-            val chosen = if (cached != null) {
-                VpnStateStore.log(
-                    LogLevel.INFO,
-                    "AUTO",
-                    "Using cached fastest mode: ${cached.labelEn} (${cached.compactSummary()})"
-                )
-                cached
-            } else {
-                VpnStateStore.log(
-                    LogLevel.INFO,
-                    "AUTO",
-                    "Auto-Detect benchmarking Download + Upload + Ping across 6 strategies..."
-                )
-                AntiDpiAutoDetector.detectBestStrategy(
-                    profile = profile,
-                    upstreamProxy = upstream,
-                    socketProtector = { sock -> protect(sock) },
-                    isCancelled = { userRequestedDisconnect }
-                )
-            }
-            if (userRequestedDisconnect) {
-                teardown()
-                return Result.failure(IllegalStateException("Disconnected by user"))
-            }
-            if (chosen != null) {
-                effectiveCamo = chosen.webCamouflage
-                effectiveFrag = chosen.tlsFragment
-                VpnStateStore.setDetectedModeLabel("${chosen.labelEn} (${chosen.compactSummary()})")
-            }
-        }
+        val tlsFrag = settings.tlsFragment
+        val sniSpoof = settings.sniSpoof
 
         val upstreamNote = if (upstream.isUsable) " via Upstream ${upstream.endpointSummary}" else ""
         val bypassNote = if (settings.bypassIran) " [Bypass .ir]" else ""
-        val fragNote = if (effectiveFrag.isUsable) " [TLS Fragment ${effectiveFrag.summaryText}]" else ""
-        val camoNote = if (effectiveCamo.isActive) " [Phantom ${effectiveCamo.summaryBadgeText()}]" else ""
-        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag)$fragNote$camoNote -> ${profile.workerHost}$upstreamNote$bypassNote")
+        val fragNote = if (tlsFrag.isUsable) " [TLS Fragment ${tlsFrag.summaryText}]" else ""
+        val sniNote = if (sniSpoof.isUsable) " [SNI Spoof ${sniSpoof.resolvedSniHost()}]" else ""
+        VpnStateStore.log(LogLevel.INFO, "VPN", "Connecting ${profile.name} ($protoTag)$fragNote$sniNote -> ${profile.workerHost}$upstreamNote$bypassNote")
 
-        var dialer = DirectAmirDialer(
+        val dialer = DirectAmirDialer(
             socketProtector = { sock -> protect(sock) },
             upstreamProxy = upstream,
-            tlsFragment = effectiveFrag,
-            webCamouflage = effectiveCamo
+            tlsFragment = tlsFrag,
+            sniSpoof = sniSpoof
         )
         activeDialer = dialer
 
-        var ping = dialer.measureLatency(profile)
-        // If AUTO mode used a stale cached winner that stopped working on this network, re-probe live once!
-        if (ping.isFailure && settings.webCamouflage.effectiveAutoDetect && !settings.tlsFragment.isUsable && !userRequestedDisconnect) {
-            AntiDpiAutoDetector.invalidateWinner(profile.id)
-            VpnStateStore.log(LogLevel.WARN, "AUTO", "Cached mode failed; re-running live Download/Upload Auto-Detect...")
-            val fresh = AntiDpiAutoDetector.detectBestStrategy(
-                profile = profile,
-                upstreamProxy = upstream,
-                socketProtector = { sock -> protect(sock) },
-                isCancelled = { userRequestedDisconnect }
-            )
-            if (fresh != null) {
-                effectiveCamo = fresh.webCamouflage
-                effectiveFrag = fresh.tlsFragment
-                VpnStateStore.setDetectedModeLabel("${fresh.labelEn} (${fresh.compactSummary()})")
-                dialer = DirectAmirDialer(
-                    socketProtector = { sock -> protect(sock) },
-                    upstreamProxy = upstream,
-                    tlsFragment = effectiveFrag,
-                    webCamouflage = effectiveCamo
-                )
-                activeDialer = dialer
-                ping = dialer.measureLatency(profile)
-            }
-        } else if (ping.isFailure && !settings.webCamouflage.isActive && effectiveFrag.isUsable && !userRequestedDisconnect) {
-            // If Anti-DPI is OFF and a stale TLS Fragment preset failed, retry clean direct baseline once
-            VpnStateStore.log(LogLevel.WARN, "VPN", "Direct connect with TLS Fragment failed; retrying pure baseline...")
-            effectiveFrag = com.example.model.TlsFragmentConfig(enabled = false)
-            dialer = DirectAmirDialer(
-                socketProtector = { sock -> protect(sock) },
-                upstreamProxy = upstream,
-                tlsFragment = effectiveFrag,
-                webCamouflage = com.example.model.WebCamouflageConfig(enabled = false)
-            )
-            activeDialer = dialer
-            ping = dialer.measureLatency(profile)
-        }
+        val ping = dialer.measureLatency(profile)
 
         val routeLabel = ping.fold(
             onSuccess = { res ->

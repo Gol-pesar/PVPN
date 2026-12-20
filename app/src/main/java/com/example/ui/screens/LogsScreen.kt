@@ -102,7 +102,7 @@ fun LogsScreen(
                         if (onBack != null) {
                             Surface(
                                 onClick = onBack,
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (isDark) 0.72f else 0.9f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                                 modifier = Modifier
@@ -149,7 +149,7 @@ fun LogsScreen(
                                     }
                                     onCopyLogs(text)
                                 },
-                                shape = RoundedCornerShape(3.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.78f else 0.92f),
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
                                 modifier = Modifier
@@ -178,7 +178,7 @@ fun LogsScreen(
                         }
                         Surface(
                             onClick = onClearLogs,
-                            shape = RoundedCornerShape(3.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = errColor.copy(alpha = if (isDark) 0.14f else 0.10f),
                             border = BorderStroke(1.dp, errColor.copy(alpha = 0.45f)),
                             modifier = Modifier
@@ -235,19 +235,19 @@ fun LogsScreen(
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .clip(RoundedCornerShape(1.dp))
+                                    .clip(RoundedCornerShape(50))
                                     .background(errColor.copy(alpha = 0.85f))
                             )
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .clip(RoundedCornerShape(1.dp))
+                                    .clip(RoundedCornerShape(50))
                                     .background(warnColor.copy(alpha = 0.85f))
                             )
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .clip(RoundedCornerShape(1.dp))
+                                    .clip(RoundedCornerShape(50))
                                     .background(okColor.copy(alpha = 0.85f))
                             )
                             Spacer(Modifier.width(6.dp))
@@ -316,7 +316,7 @@ fun LogsScreen(
                                 }
                                 Surface(
                                     modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(3.dp),
+                                    shape = RoundedCornerShape(14.dp),
                                     color = if (isDark) {
                                         Color(0xFF0E141F)
                                     } else {
@@ -340,7 +340,7 @@ fun LogsScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .clip(RoundedCornerShape(6.dp))
                                                     .background(tagColor.copy(alpha = if (isDark) 0.18f else 0.13f))
                                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                                             ) {
