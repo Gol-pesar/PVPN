@@ -1182,10 +1182,10 @@ impl AmirDialer {
         is_tls: bool,
         attempt: &SniAttempt,
     ) -> Result<RawWsStream, DialAttemptError> {
-        let is_spoof_stage = matches!(
-            attempt.kind,
-            SniAttemptKind::CustomSpoof | SniAttemptKind::SameZoneSpoof
-        );
+        let is_spoof_stage = match attempt.kind {
+            SniAttemptKind::CustomSpoof | SniAttemptKind::SameZoneSpoof => true,
+            SniAttemptKind::Direct | SniAttemptKind::SplitWorkerSni => false,
+        };
 
         let stream = if is_tls {
             let effective_sni = attempt.sni_host.as_str();

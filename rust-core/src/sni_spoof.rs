@@ -4,6 +4,7 @@ use rustls::client::WebPkiServerVerifier;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, Error as RustlsError, RootCertStore, SignatureScheme};
 use std::collections::VecDeque;
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::os::unix::io::AsRawFd;
 use std::pin::Pin;
@@ -365,7 +366,7 @@ impl SniSplitTcpStream {
     fn poll_drain_pending(&mut self, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         loop {
             if let Some(sleep) = self.pacing_sleep.as_mut() {
-                match sleep.as_mut().poll(cx) {
+                match Future::poll(sleep.as_mut(), cx) {
                     Poll::Pending => return Poll::Pending,
                     Poll::Ready(()) => {
                         self.pacing_sleep = None;
